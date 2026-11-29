@@ -2178,6 +2178,10 @@ function operationsReportPanel(tenantId,content){
      actionNotice('Follow-ups already due',data.leadPipeline.dueFollowups),
      actionNotice('Unknown provider outcomes requiring manual review',jobs.unknown)
     ]),
+    ...(data.deliveryHealth?[node('p',{role:'status',text:'WhatsApp due: '+data.deliveryHealth.overdueWhatsApp+
+      (data.deliveryHealth.oldestDueAt?' · oldest due '+formatIst(data.deliveryHealth.oldestDueAt):'')+
+      ' · Open minute holds: '+data.deliveryHealth.openMinuteHolds+
+      (data.deliveryHealth.oldestHeldAt?' · oldest hold '+formatIst(data.deliveryHealth.oldestHeldAt):'')})]:[]),
     ...(data.providerReview.needsManualReconciliation?[node('p',{class:'banner err',role:'status',text:data.providerReview.notice})]:[])
    );
   }catch(error){
@@ -2813,19 +2817,22 @@ async function usageAndExport(tenantId,content,role){
   if(role!=='client_admin')return;
   const info=node('p',{class:'note',text:'Export leads privately in JSON pages (up to 200 per file). Lead notes and recordings are not included.'});
   const exportBtn=btn('Export next 200 leads (private JSON)',async()=>{
+    if(exportBtn.disabled)return;
+    exportBtn.disabled=true;
     try{
       const result=await api('/v1/human/exports/leads?tenantId='+encodeURIComponent(tenantId)+
-        '&limit=200&offset='+String(offset));
+        '&limit=200&cursor='+encodeURIComponent(cursor));
       const file=new Blob([JSON.stringify(result,null,2)],{type:'application/json'});
       const href=URL.createObjectURL(file),anchor=document.createElement('a');
       anchor.href=href;anchor.download='ar3d-leads-'+tenantId.slice(0,8)+'-offset-'+offset+'.json';
       document.body.append(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(href);
+      cursor=result.nextCursor;
       offset+=result.leads.length;
-      exportBtn.disabled=offset>=result.total||result.leads.length===0;
+      exportBtn.disabled=!cursor;
       info.textContent='Exported '+result.leads.length+' lead records. '+Math.max(0,result.total-offset)+' left. Keep files private.';
-    }catch(e){asError(e)}
+    }catch(e){exportBtn.disabled=false;asError(e)}
   },true);
-  let offset=0;
+  let offset=0,cursor='start';
   card.append(info,exportBtn);
 }
 // CRM workflows: CSV/XLSX Preview/Import, statuses, notes and requested site visits.

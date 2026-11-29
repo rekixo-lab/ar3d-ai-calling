@@ -20,6 +20,9 @@ export function validateSmokeBase(raw){
 export async function smoke(base,fetchFn=fetch,{checkPlivoAnswer=true}={}){
   const origin=validateSmokeBase(base);
   const checks=[
+    ['/',200,'text/html',async r=>(await r.text()).includes('<title>AR3D AI Calling | AI telecalling software</title>')],
+    ['/pricing',200,'text/html',async r=>(await r.text()).includes('<title>Pricing | AR3D AI Calling</title>')],
+    ['/voices',200,'text/html',async r=>(await r.text()).includes('<title>Voices | AR3D AI Calling</title>')],
     ['/health',200,'application/json',async r=>{
       const body=await r.json();return body.service==='AR3D AI Calling'&&body.status==='foundation';
     }],

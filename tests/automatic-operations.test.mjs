@@ -60,6 +60,9 @@ test('Maintenance never requires providers, payments or extra operator secrets',
 
 test('Periodic monitor is secretless, GET-only and checks the exact Calling origin',async()=>{
   const content={
+    '/':[200,'text/html','<title>AR3D AI Calling | AI telecalling software</title>'],
+    '/pricing':[200,'text/html','<title>Pricing | AR3D AI Calling</title>'],
+    '/voices':[200,'text/html','<title>Voices | AR3D AI Calling</title>'],
     '/health':[200,'application/json',JSON.stringify({service:'AR3D AI Calling',status:'foundation'})],
     '/app':[200,'text/html','<html>AR3D AI Calling</html>'],
     '/app/assets/style.css':[200,'text/css',css],
@@ -88,7 +91,7 @@ test('Periodic monitor is secretless, GET-only and checks the exact Calling orig
     o.method==='GET'&&o.redirect==='error'&&o.cache==='no-store'));
   const yaml=readFileSync('.github/workflows/monitor-production.yml','utf8');
   assert.match(yaml,/schedule:/);
-  assert.match(yaml,/cron: '23 \*\/6 \* \* \*'/);
+  assert.match(yaml,/cron: '8,23,38,53 \* \* \* \*'/);
   assert.match(yaml,/contents: read/);
   assert.doesNotMatch(yaml,/secrets\.|wrangler deploy|d1 execute|authorization:|curl .*POST/i);
 });

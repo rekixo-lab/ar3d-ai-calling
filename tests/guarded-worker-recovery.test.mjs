@@ -70,7 +70,7 @@ test('recovery cannot target another Worker or accept missing CI credentials',as
 test('guarded deployment checks secret names before publishing and preserves existing vars',()=>{
  const yaml=readFileSync('.github/workflows/deploy-production.yml','utf8');
  assert.match(yaml,/Verify isolated auth secrets and recover last verified version if necessary/);
- assert.match(yaml,/wrangler@4 deploy --keep-vars --config wrangler\.jsonc/);
+ assert.match(yaml,/wrangler@4\.169\.0 deploy --keep-vars --config wrangler\.jsonc/);
  assert.match(yaml,/steps\.auth\.outputs\.recovered != 'true'/);
  assert.match(yaml,/Mark rollback-only recovery as not a new release/);
  assert.doesNotMatch(yaml,/LOGIN_RATE_LIMIT_SECRET:|MFA_ENCRYPTION_KEY:|printenv|set -x/);

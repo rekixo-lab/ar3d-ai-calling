@@ -1,3 +1,4 @@
+import {providerAllowsCall} from './provider-dnd.mjs';
 // Shared phone questionnaire with a separately approved internal pilot and customer campaigns.
 import {signalProviderThrottle} from './capacity-signals.mjs';
 import {isSchoolVoiceSession,serveSchoolVoiceAudio,handleSchoolVoiceCallback} from './industry-school-voice-callback.mjs';
@@ -99,7 +100,7 @@ function configuration(env){
 }
 
 export async function approvedCampaignPhone(env){
- if(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled')return null;
+ if(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||typeof env.CALLING_DND_SERVICE?.fetch!=='function')return null;
  const config=configuration(env);
  if(!config)return null;
  // Campaign speech changes require separate operator review of disclosure
@@ -402,16 +403,17 @@ export async function reserveCampaignQuestionnaire(control,config,job,now){
  return id;
 }
 
-export async function submitScriptedPhone(control,config,id,destination,maxSeconds,fetcher,{commercial=false,beforeSubmit=null,whatsapp=false}={}){
+export async function submitScriptedPhone(control,config,id,destination,maxSeconds,fetcher,{commercial=false,beforeSubmit=null,whatsapp=false,dnd=null}={}){
  // ring_timeout stops unanswered ringing; hangup_on_ring schedules a hangup
  // from the start of ringing even if the recipient has answered (6000).
  try{
+  const permitted=!commercial||(dnd&&await providerAllowsCall(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination}));
   const gate=commercial?await campaignDispatchInterlock(control):{paused:false,providerBlocked:false};
   if(gate.providerBlocked){
    const stopped=await control.prepare("UPDATE scripted_phone_pilots SET phase='rejected' WHERE id=? AND phase='requested' AND provider_request_id IS NULL AND provider_call_id IS NULL").bind(id).run();
    return stopped.meta.changes===1?'rejected':'unknown';
   }
-  if(gate.paused||(commercial&&beforeSubmit&&!await beforeSubmit())){
+  if(!permitted||gate.paused||(commercial&&(!beforeSubmit||!await beforeSubmit()))){
    // No carrier POST has been attempted. Release only an untouched session.
    const stopped=await control.prepare("UPDATE scripted_phone_pilots SET phase='rejected',survey_json=json_set(survey_json,'$.phoneMeta.preSubmissionBlocked',1) WHERE id=? AND phase='requested' AND provider_request_id IS NULL AND provider_call_id IS NULL").bind(id).run();
    return stopped.meta.changes===1?'cancelled':'unknown';

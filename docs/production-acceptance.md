@@ -1,0 +1,40 @@
+# Commercial launch acceptance
+
+Start with one consenting Hindi property-enquiry client on the provider-approved route. The release deploys software. Commercial traffic requires separate tenant clearance, funding, and a carrier suppression decision. Record provider approvals and evidence in the private operator system. Keep telephone numbers, recordings, credentials, and customer records out of GitHub.
+
+| Area | Evidence to retain privately | Release decision |
+| --- | --- | --- |
+| Carrier and consent | Written caller ID and traffic-category approval, per-purpose consent, revocation, independent DND decision, recording notice | Missing, expired, or mismatched evidence blocks dialing |
+| Hindi survey | Consenting speakers, noisy and mixed-language samples, refusal, corrected budget and date, human review of stored answers | Zero incorrect opt-outs and zero unreviewed wrong critical values in acceptance calls |
+| Billing | Same tenant and job across CRM result, signed hangup, verified Plivo CDR, billed seconds, currency, rate and closed hold | One charge per accepted call, match provider rounding and settle late CDRs. Reconcile no-answer and ambiguous attempts before release |
+| WhatsApp | Client-owned Meta account, approved template, recipient permission, delivered event, reply and opt-out | No duplicate sends. Initial target is 95% of eligible follow-ups submitted within five minutes. Report provider delivery separately |
+| Scale | Peak traffic and a second tenant in an isolated load test, oldest due item, expired messages, D1 operation count, provider rate limit | Publish only the volume measured. Retain the default single tenant and send per tick until measured |
+| Personal notices | Separate trusted identity and service-of-record issuers, current record, verified recipient and cancellation | No private speech for a wrong recipient, stale notice, withdrawn permission or an unavailable issuer |
+| Inbound and WhatsApp voice | Approved incoming number or WhatsApp sender, staffed destination, permission, handoff and after-hours fallback | Advertise each channel only after independent end-to-end acceptance |
+| Languages and accessibility | Hear actual phone audio for each offered language. Exercise key actions by keyboard, screen reader and narrow viewport | Browser samples are previews. Publish the live language list per client |
+| Recovery and privacy | Encrypted snapshots, key recovery, deletion and opt-out register, billing reconciliation after restore | Isolated restore only. Confirm every class of data before re-enabling dispatch |
+| Incident handling | Owner for stalled queue, unknown outcome, late CDR, provider fault, wrong-recipient report, or unexplained debit | Pause affected dispatch. Preserve evidence, reconcile records and have operator review before resumption |
+
+## Private service bindings
+
+The deploy workflow accepts two GitHub environment variables set to the literal value `true` after the named Workers exist in the Calling account. Configure the services without public routes. Secrets belong to the service that needs them.
+
+* `AR3D_DND_BINDING_READY` binds `ar3d-calling-dnd`. Its authoritative source must be the provider-approved suppression service. The Worker receives a private POST at `/v1/check` with tenantId, destination, purpose and a one-use nonce. Only a JSON 200 response that echoes all four fields, has decision "allowed" and expiresAt within the next 60 seconds permits submission. A provider outage, blocked recipient, or missing configuration must deny clearance. A local allowlist cannot establish a carrier decision.
+* `AR3D_NOTICE_BINDINGS_READY` binds `ar3d-calling-notice-record` and `ar3d-calling-notice-identity`. Configure each tenant's separate issuer keys and connect its real appointment, bank, loan, or insurance system. Use the payloads, purpose scopes, proof expiry and signature verification in `industry-notice-connectors.mjs` and `industry-verified-notice.mjs`.
+
+## Capacity and operations
+
+The member-scoped operations report shows outstanding minute holds, due WhatsApp messages and the oldest timestamps. Public reachability runs every 15 minutes. Keep a private alert on due-message age and unsettled CDR age. Default throughput is at most 30 scheduled message attempts per hour across all tenants. Worker variables `AR3D_WHATSAPP_TENANTS_PER_TICK` and `AR3D_WHATSAPP_SENDS_PER_TENANT` permit bounded batches up to four each. Use the measured D1 budget, number of connected tenants and provider limits before increasing either. Billing-pulse mismatches require operator review. Treat any duplicate debit or dispatch after opt-out as a release blocker.
+
+## Isolated disaster-recovery drill
+
+Proposed pilot targets are a recovery point within 15 minutes and a four-hour recovery time. Measure these before committing them to a client. The two D1 exports are sequential. Record the capture window and keep dispatch paused in the restored environment while reconciling it. Include any provisioned dedicated tenant databases separately.
+
+1. Prepare an operator-only local directory and a separate 0600 file with a 32-byte random key. Escrow the recovery key through the approved secret manager. Use the existing backup-export command with the exact Calling databases. It now restores each dump in memory before saving its encrypted archive.
+2. Configure a bucket-read-only rclone remote named `callingr2` for the Calling account. Run `python3 scripts/backup-r2-local.py PRIVATE_DIRECTORY KEY_FILE`. This copies the Calling bucket into a new encrypted local snapshot and compares downloaded contents. Schedule snapshots using the operator's protected backup host and verify available capacity and snapshot retention.
+3. Run the same command with `--restore-from SNAPSHOT_DIRECTORY` to restore into a new private directory. Run the D1 archive's verify-restore command. Recover to an isolated target with telecom and messaging credentials absent. Test object metadata, recordings, prompts, applications, policy requests and dedicated stores as applicable.
+4. Match a sample of CRM jobs, signed sessions, payment records and provider evidence, including writes from the capture window. Replay current suppression and erasure decisions from the independent private register. Verify a restored contact who opted out cannot enter a calling queue. Record actual recovery point, elapsed time, discrepancies, operator and date.
+
+## Erasure and retention
+
+The current deletion endpoint inventories dependencies. An operator must verify the requester and tenant, check legal holds and billing retention, suppress further contact, reconcile active jobs and identify copies across CRM, provider, R2, exports and backup sets. Keep the smallest suppression record required to prevent future contact. Record deletion receipts and exceptions without copying raw personal data into the log. Use a synthetic case for the first end-to-end drill. Set client-specific retention periods before activating destructive maintenance. An inventory or policy request alone does not complete an erasure.

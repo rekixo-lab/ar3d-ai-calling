@@ -191,10 +191,13 @@ export async function sendReply(env,member,db,data,user,{now=Date.now(),fetcher=
 }
 export async function runWhatsAppCron(env,{now=Date.now(),fetcher=fetch,maxTenants=1,maxSends=1,origin='https://aicalling.ar3dstudio.in'}={}){
  if(!Number.isSafeInteger(now)||now<0)throw Error('invalid WhatsApp cron timestamp');
- // Keep this independent cron within a free-tier D1 invocation budget.
- maxTenants=1;maxSends=1;
+ // The deployment owner opts into larger batches after measuring the D1 plan.
+ // One tenant exception must not starve the other companies selected this tick.
+ const bounded=(value,limit)=>/^[1-9]$/.test(String(value))?Math.min(Number(value),limit):1;
+ maxTenants=bounded(env.AR3D_WHATSAPP_TENANTS_PER_TICK,4);
+ maxSends=bounded(env.AR3D_WHATSAPP_SENDS_PER_TENANT,4);
  const rows=await env.CONTROL_DB.prepare("SELECT c.*,t.id AS tenant_id,t.display_name,t.storage_mode,t.dedicated_binding,t.status AS tenant_status FROM whatsapp_connections c JOIN tenants t ON t.id=c.tenant_id WHERE c.status='connected' AND c.webhook_verified_at IS NOT NULL AND t.status IN('trial','active') AND NOT("+PENDING_INBOUND_SQL+") ORDER BY COALESCE(c.last_polled_at,''),c.tenant_id LIMIT ?").bind(maxTenants).all();
- let sent=0,queued=0,checked=0;
+ let sent=0,queued=0,checked=0,failed=0;
  for(const connection of rows.results||[]){
   const tid=connection.tenant_id;
   await env.CONTROL_DB.prepare('UPDATE whatsapp_connections SET last_polled_at=? WHERE tenant_id=?').bind(iso(now),tid).run();
@@ -207,7 +210,8 @@ export async function runWhatsAppCron(env,{now=Date.now(),fetcher=fetch,maxTenan
    const due=await db.prepare("SELECT * FROM whatsapp_messages WHERE tenant_id=? AND status IN('scheduled','pending_setup') AND kind!='reply' AND due_at<=? ORDER BY CASE WHEN status='scheduled' THEN 0 ELSE 1 END,due_at,id LIMIT ?").bind(tid,iso(now),maxSends).all();
    for(const message of due.results||[]){const result=await dispatchMessage(env,member,db,connection,rules,message,{now,fetcher,origin});if(result.sent)sent++;}
    checked++;
-  }catch{console.error('AR3D WhatsApp scheduled operation unavailable');}
+  }catch{failed++;}
  }
+ if(failed)throw Error('AR3D WhatsApp tenant processing failed');
  return {whatsapp:{tenantsChecked:checked,queued,submitted:sent}};
 }

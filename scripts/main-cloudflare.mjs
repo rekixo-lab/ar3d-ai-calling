@@ -745,6 +745,14 @@ async function run() {
   const credentials = getCredentials(process.env);
   const template = JSON.parse(readFileSync('wrangler.example.jsonc', 'utf8'));
   const { config, modes } = await inspectCloudflare({ credentials, mode, template });
+  if(process.env.AR3D_DND_BINDING_READY==='true'){
+    config.services=[{binding:'CALLING_DND_SERVICE',service:'ar3d-calling-dnd'}];
+  }
+  if(process.env.AR3D_NOTICE_BINDINGS_READY==='true'){
+    config.services=[...(config.services||[]),
+      {binding:'INDUSTRY_NOTICE_RECORD_SERVICE',service:'ar3d-calling-notice-record'},
+      {binding:'INDUSTRY_NOTICE_IDENTITY_SERVICE',service:'ar3d-calling-notice-identity'}];
+  }
   const state = verifiedSchemaState(modes);
   writeFileSync('wrangler.jsonc', JSON.stringify(config, null, 2));
   // Safe output for GitHub Actions step conditions: state only, never any

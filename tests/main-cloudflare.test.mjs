@@ -438,7 +438,7 @@ test('funding settings migrate only the exact prior Control schema and keep depl
  const {readFileSync}=await import('node:fs');
  const flow=readFileSync('.github/workflows/deploy-production.yml','utf8');
  const migration='migrations/control/0030_calling_funding_settings.sql';
- assert.match(flow,/schema_state == 'control_funding_settings_upgrade'\s+run: npx --yes wrangler@4 d1 execute ar3d-calling-control[^\n]*0030_calling_funding_settings\.sql/);
+ assert.match(flow,/schema_state == 'control_funding_settings_upgrade'\s+run: npx --yes wrangler@4\.169\.0 d1 execute ar3d-calling-control[^\n]*0030_calling_funding_settings\.sql/);
  assert.equal(flow.split(migration).length-1,2,'funding migration runs on exact upgrade and fresh initialization only');
  assert.match(flow,/Initialize NEW AR3D Calling Control D1 database[\s\S]*0030_calling_funding_settings\.sql[\s\S]*Initialize NEW AR3D Calling Shared CRM D1 database/);
 });
@@ -505,7 +505,7 @@ test('manual balance migration accepts only the exact previous schema and verifi
  }finally{db.close()}
  const flow=readFileSync('.github/workflows/deploy-production.yml','utf8');
  const migration='migrations/control/0031_manual_provider_balances.sql';
- assert.match(flow,/schema_state == 'control_manual_balances_upgrade'\s+run: npx --yes wrangler@4 d1 execute ar3d-calling-control[^\n]*0031_manual_provider_balances\.sql/);
+ assert.match(flow,/schema_state == 'control_manual_balances_upgrade'\s+run: npx --yes wrangler@4\.169\.0 d1 execute ar3d-calling-control[^\n]*0031_manual_provider_balances\.sql/);
  assert.equal(flow.split(migration).length-1,2,'only exact upgrade and fresh initialization apply the migration');
  assert.match(flow,/Initialize NEW AR3D Calling Control D1 database[\s\S]*0031_manual_provider_balances\.sql[\s\S]*Initialize NEW AR3D Calling Shared CRM D1 database/);
 });

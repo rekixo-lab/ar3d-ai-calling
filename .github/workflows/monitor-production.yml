@@ -2,7 +2,7 @@ name: AR3D AI Calling - production read-only monitor
 
 on:
   schedule:
-    - cron: '23 */6 * * *'
+    - cron: '8,23,38,53 * * * *'
   workflow_dispatch:
 
 permissions:

@@ -36,7 +36,7 @@ export function buildPlivoReadinessSnapshot(env){
  ].map(([id,present,label])=>({id,configured:Boolean(present),label}));
  const engineering=[
   {id:'open_conversation',ready:false,label:'Optional later upgrade: open-ended real-time conversation is not part of the agreed fixed-question v1'},
-  {id:'provider_dnd',ready:false,label:'Independently verified provider DND/suppression lookup is not integrated'},
+  {id:'provider_dnd',ready:typeof env?.CALLING_DND_SERVICE?.fetch==='function',label:'Private carrier suppression connector configured; each commercial call requires a fresh matching decision'},
   {id:'privacy_disaster_recovery',ready:false,label:'Production PII deletion, scheduled backup and verified restore drill are not signed off'},
   {id:'billing',ready:false,label:'Manual minute ledger, holds and matched CDR reconciliation are implemented; provider funding, actual commercial settlement and cost acceptance still require verification. External payments are out of scope.'}
  ];

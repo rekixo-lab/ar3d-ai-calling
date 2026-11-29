@@ -100,3 +100,22 @@ test('export and usage endpoints require human session',async()=>{
     assert.equal(r.status,401);
   }
 });
+
+test('cursor pages keep the initial membership through a concurrent backdated import',async()=>{
+  const {fixture:real,tid,client,at}=await import('./helpers/calling-fixture.mjs');
+  const {handleDataPortabilityRequest}=await import('../src/data-portability-routes.mjs');
+  const f=real();
+  try{
+    const insert=(id,mobile)=>f.r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,'Example',?,'excel',?,?)").run(tid,id,mobile,at,at);
+    insert('second','+919000000002');
+    const page=async cursor=>handleDataPortabilityRequest(req('/v1/human/exports/leads?tenantId='+tid+'&limit=1&cursor='+encodeURIComponent(cursor)),f.env,client);
+    const first=await (await page('start')).json();
+    assert.equal(first.total,2);
+    insert('later','+919000000003');
+    const second=await (await page(first.nextCursor)).json();
+    assert.equal(second.total,2);assert.equal(second.nextCursor,null);
+    assert.equal(new Set([...first.leads,...second.leads].map(x=>x.id)).size,2);
+    assert.ok(!second.leads.some(x=>x.id==='later'));
+    assert.equal((await page('broken')).status,400);
+  }finally{f.close()}
+});
