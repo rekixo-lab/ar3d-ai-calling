@@ -16,6 +16,17 @@ const favicon=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
 </svg>`;
 const assets=new Map([['/favicon.svg',['image/svg+xml',favicon]],['/',['text/html',landingHtml]],['/policies',['text/html',policyHtml]],['/policies.css',['text/css',policyCss]],['/policy-request.js',['text/javascript',policyJs]],['/motion.js',['text/javascript',motionJs]],['/landing.css',['text/css',landingCss]],['/landing.js',['text/javascript',landingJs]]]);
 const purposes=new Set(applicationPurposes);
+// Earlier forms and saved inbox entries used the displayed Hindi label as the value.
+const previousPurposes=new Map([
+ ['एडमिशन पूछताछ','Admissions enquiry'],['अपॉइंटमेंट रिमाइंडर','Appointment reminder'],
+ ['प्रॉपर्टी पूछताछ','Property enquiry'],['वित्तीय सेवा सूचना','Financial service notice'],
+ ['बैंकिंग सेवा सूचना','Banking service notice'],['पॉलिसी नवीनीकरण','Policy renewal'],
+ ['साइट विज़िट फ़ॉलो-अप','Site visit follow-up'],['अन्य व्यावसायिक उपयोग','Other business use'],
+ ['गोपनीयता या डेटा','Privacy or data'],['सहमति वापस लेना','Withdraw consent'],
+ ['अनचाही कॉल या संदेश','Unwanted calls or messages'],['बिलिंग या रिफंड','Billing or refunds'],
+ ['सुरक्षा','Security'],['सामग्री और कॉपीराइट','Content and copyright'],['अन्य शिकायत','Other complaint']
+]);
+const englishPurpose=value=>previousPurposes.get(value)??value;
 const requestPattern=/^(\d{13})-([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/;
 function field(value,max){
  return typeof value==='string'&&value.trim().length>0&&value.trim().length<=max&&!/[\u0000-\u001f\u007f]/.test(value)?value.trim():null;
@@ -44,13 +55,14 @@ export async function publicLanding(req,env){
  try{email=validEmail(field(data?.email,180))}catch{return json({error:'invalid email'},400)}
  const name=field(data?.name,100),company=field(data?.company,140),city=field(data?.city,100);
  if(!match||Math.abs(Number(match[1])-now)>86400000)return json({error:'invalid request'},400);
+ const purpose=englishPurpose(data.purpose);
  let details;
  if(isPolicy){
   const message=typeof data.message==='string'?data.message.trim():null;
-  if(!message||message.length<8||message.length>500||!requestKinds.includes(data.purpose))return json({error:'invalid request'},400);
+  if(!message||message.length<8||message.length>500||!requestKinds.includes(purpose))return json({error:'invalid request'},400);
   details={kind:'policy',message};
  }else{
-  if(!name||!company||!city||!/^(?:\+91|91)?[6-9]\d{9}$/.test(mobile||'')||!purposes.has(data.purpose)||data.consent!==true)return json({error:'invalid application'},400);
+  if(!name||!company||!city||!/^(?:\+91|91)?[6-9]\d{9}$/.test(mobile||'')||!purposes.has(purpose)||data.consent!==true)return json({error:'invalid application'},400);
   details={name,company,city,mobile:'+91'+mobile.slice(-10),consent:'application_contact_v1'};
  }
  try{
@@ -59,7 +71,7 @@ export async function publicLanding(req,env){
   if(!gate.allowed)return json({error:gate.error},gate.status);
   const reference=(isPolicy?'REQ-':'AR-')+match[2].toUpperCase();
   const key=prefix+String(9999999999999-Number(match[1])).padStart(13,'0')+'-'+(isPolicy?'policy-':'')+match[2];
-  const record={reference,...details,email,purpose:data.purpose,submittedAt:new Date(now).toISOString()};
+  const record={reference,...details,email,purpose,submittedAt:new Date(now).toISOString()};
   const saved=await env.RECORDINGS.put(key,JSON.stringify(record),{onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:'application/json'}});
   return json({reference},saved?201:200);
  }catch{return json({error:'application service unavailable'},503)}
@@ -74,7 +86,9 @@ export async function listClientApplications(req,env,user){
   const records=await Promise.all(page.objects.map(async object=>{
    if(!object.key.startsWith(prefix))throw Error('invalid application key');
    const item=await env.RECORDINGS.get(object.key);
-   return item?item.json():null;
+   if(!item)return null;
+   const record=await item.json();
+   return {...record,purpose:englishPurpose(record.purpose)};
   }));
   return json({applications:records.filter(Boolean),cursor:page.truncated?page.cursor:null});
  }catch{return json({error:'applications unavailable'},503)}
