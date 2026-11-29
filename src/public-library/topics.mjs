@@ -1045,7 +1045,7 @@ export const paths = `/
 /blog/top-ai-call-center-companies-india
 /blog/voice-ai-for-bfsi-india
 /blog/best-telecalling-apps-india
-/blog/exotel-vs-knowlarity-vs-ozonetel-vs-myoperator
+/blog/comparing-indian-cloud-telephony-providers
 /blog/vapi-vs-bolna-vs-retell-for-india
 /blog/neodove-vs-telecrm-vs-ai-calling
 /blog/ai-voice-agent-use-cases-india
@@ -1159,7 +1159,7 @@ export const paths = `/
 /compare/vs/omnidimension
 /compare/vs/bland-ai
 /compare/vs/synthflow
-/compare/vs/exotel
+/compare/vs/hosted-telephony-provider
 /compare/vs/ozonetel
 /compare/vs/knowlarity
 /compare/vs/gnani-ai
@@ -1191,7 +1191,7 @@ export const paths = `/
 /alternatives/haptik
 /alternatives/yellow-ai
 /alternatives/gnani-ai
-/alternatives/exotel
+/alternatives/hosted-telephony-provider
 /alternatives/ozonetel
 /alternatives/knowlarity
 /alternatives/edesy
