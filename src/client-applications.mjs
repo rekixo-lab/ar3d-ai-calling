@@ -1,3 +1,5 @@
+import {demosJs} from './public-demos.mjs';
+import {libraryAsset} from './public-library/routes.mjs';
 import {geistFont} from './geist-font.mjs';
 import {policyHtml,policyCss,policyJs,motionJs,requestKinds} from './public-policies.mjs';
 import {landingImages} from './landing-images.mjs';
@@ -15,7 +17,7 @@ const favicon=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
  <rect width="32" height="32" rx="9" fill="url(#brand)"/>
  <path d="M10 13v6m6-12v18m6-15v12" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"/>
 </svg>`;
-const assets=new Map([...detailPages,['/favicon.svg',['image/svg+xml',favicon]],['/',['text/html',landingHtml]],['/policies',['text/html',policyHtml]],['/policies.css',['text/css',policyCss]],['/policy-request.js',['text/javascript',policyJs]],['/motion.js',['text/javascript',motionJs]],['/homepage.css',['text/css',homepageCss]],['/landing.css',['text/css',homepageCss]],['/landing.js',['text/javascript',landingJs]]]);
+const assets=new Map([...detailPages,['/demos.js',['text/javascript',demosJs]],['/favicon.svg',['image/svg+xml',favicon]],['/',['text/html',landingHtml]],['/policies',['text/html',policyHtml]],['/policies.css',['text/css',policyCss]],['/policy-request.js',['text/javascript',policyJs]],['/motion.js',['text/javascript',motionJs]],['/homepage.css',['text/css',homepageCss]],['/landing.css',['text/css',homepageCss]],['/landing.js',['text/javascript',landingJs]]]);
 const purposes=new Set(applicationPurposes);
 // Earlier forms and saved inbox entries used the displayed Hindi label as the value.
 const previousPurposes=new Map([
@@ -33,7 +35,9 @@ function field(value,max){
  return typeof value==='string'&&value.trim().length>0&&value.trim().length<=max&&!/[\u0000-\u001f\u007f]/.test(value)?value.trim():null;
 }
 export async function publicLanding(req,env){
- const path=new URL(req.url).pathname,asset=assets.get(path);
+ const url=new URL(req.url),path=url.pathname,asset=assets.get(path);
+ const library=libraryAsset(req,url);
+ if(library)return library;
  const isFont=path==='/fonts/geist-1.9.2.woff2';
  if(isFont||Object.hasOwn(landingImages,path)){
   if(!['GET','HEAD'].includes(req.method))return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
