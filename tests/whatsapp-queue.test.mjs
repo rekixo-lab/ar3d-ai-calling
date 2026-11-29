@@ -6,7 +6,7 @@ import worker from '../src/index.mjs';
 import {enqueueWhatsAppTick,handleWhatsAppQueue,WHATSAPP_TICK_QUEUE,WHATSAPP_TICK_INTERVAL_MS} from '../src/whatsapp-queue.mjs';
 
 const NOW=Date.parse('2026-11-26T12:02:00.000Z');
-const tick=(slot=NOW)=>({version:1,type:'ar3d.whatsapp.tick',slotStartMs:slot});
+const tick=(slot=NOW)=>({version:2,type:'ar3d.whatsapp.tick',slotStartMs:slot,pass:0});
 function message(body=tick()){
  const state={acks:0,retries:[]};
  return {body,state,ack(){state.acks++;},retry(options){state.retries.push(options);}};
@@ -25,17 +25,17 @@ function fixture(){
  return {env:{CONTROL_DB},sqlite,get queries(){return queries;}};
 }
 
-test('existing minute cron publishes small ticks every two minutes with zero SQL work',async()=>{
+test('existing minute cron publishes small ticks every minute with zero SQL work',async()=>{
  const sent=[],env={WHATSAPP_TICKS:{async send(body,options){sent.push({body,options});}},CONTROL_DB:{prepare(){throw Error('producer must not query');}}};
  assert.equal((await enqueueWhatsAppTick({cron:'* * * * *',scheduledTime:NOW},env)).queued,true);
  assert.deepEqual(sent,[{body:tick(),options:{contentType:'json'}}]);
  for(const controller of [
-  {cron:'* * * * *',scheduledTime:NOW+60000},
   {cron:'*/2 * * * *',scheduledTime:NOW},
   {cron:'* * * * *',scheduledTime:-1},
   {cron:'* * * * *',scheduledTime:NaN}
  ])assert.equal((await enqueueWhatsAppTick(controller,env)).queued,false);
- assert.equal(sent.length,1);
+ assert.equal((await enqueueWhatsAppTick({cron:'* * * * *',scheduledTime:NOW+60000},env)).queued,true);
+ assert.equal(sent.length,2);
  assert.equal((await enqueueWhatsAppTick({cron:'* * * * *',scheduledTime:NOW},{})).reason,'queue_not_configured');
 });
 
@@ -58,7 +58,7 @@ test('durable slot claim prevents duplicate and simultaneous deliveries from dis
   handleWhatsAppQueue(batch([b]),f.env,{now:NOW,dispatch})
  ]);
  assert.equal(dispatches,1);assert.equal(a.state.acks,1);assert.equal(b.state.acks,1);
- assert.equal(f.sqlite.prepare('SELECT outcome FROM whatsapp_dispatch_ticks').get().outcome,'completed');
+ assert.equal(f.sqlite.prepare('SELECT outcome FROM whatsapp_dispatch_passes').get().outcome,'completed');
  const c=message();const result=await handleWhatsAppQueue(batch([c]),f.env,{now:NOW+1000,dispatch});
  assert.equal(result.whatsappQueue.duplicates,1);assert.equal(dispatches,1);
 });
@@ -69,7 +69,7 @@ test('claimed slots never rerun after ambiguous work; the next fresh slot can re
  const a=message();await handleWhatsAppQueue(batch([a]),f.env,{now:NOW,dispatch});
  const replay=message();await handleWhatsAppQueue(batch([replay]),f.env,{now:NOW+1000,dispatch});
  assert.equal(dispatches,1);assert.equal(a.state.acks,1);assert.equal(replay.state.acks,1);
- assert.equal(f.sqlite.prepare('SELECT outcome FROM whatsapp_dispatch_ticks').get().outcome,'failed');
+ assert.equal(f.sqlite.prepare('SELECT outcome FROM whatsapp_dispatch_passes').get().outcome,'failed');
  await handleWhatsAppQueue(batch([message(tick(NOW+WHATSAPP_TICK_INTERVAL_MS))]),f.env,{now:NOW+WHATSAPP_TICK_INTERVAL_MS,dispatch});
  assert.equal(dispatches,2);
 });
@@ -83,7 +83,7 @@ test('D1 claim failures retry before dispatch and cannot turn into an unclaimed 
 test('stale, future and malformed ticks are discarded without D1; other queues remain untouched',async()=>{
  const f=fixture(),messages=[
   message(tick(NOW-WHATSAPP_TICK_INTERVAL_MS)),message(tick(NOW+WHATSAPP_TICK_INTERVAL_MS)),
-  message({...tick(),slotStartMs:NOW+1}),message({...tick(),version:2}),
+  message({...tick(),slotStartMs:NOW+1}),message({...tick(),version:3}),
   message({...tick(),tenantId:'untrusted'}),message(null)
  ];
  const result=await handleWhatsAppQueue(batch(messages),f.env,{now:NOW,dispatch:async()=>{throw Error('must not dispatch');}});
@@ -101,10 +101,10 @@ test('consumer bounds each invocation even if batch configuration drifts',async(
 
 test('tick retention cleanup deletes at most twenty old slots and preserves current dedupe',async()=>{
  const f=fixture(),old=NOW-3*86400000;
- for(let i=0;i<25;i++)f.sqlite.prepare("INSERT INTO whatsapp_dispatch_ticks(slot_start_ms,claimed_at,outcome) VALUES(?,'old','completed')").run(old+i*WHATSAPP_TICK_INTERVAL_MS);
+ for(let i=0;i<25;i++)f.sqlite.prepare("INSERT INTO whatsapp_dispatch_passes(slot_start_ms,claimed_at,outcome) VALUES(?,'old','completed')").run(old+i*WHATSAPP_TICK_INTERVAL_MS);
  await handleWhatsAppQueue(batch([message()]),f.env,{now:NOW,dispatch:async()=>{}});
- assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM whatsapp_dispatch_ticks').get().n,6);
- assert.ok(f.sqlite.prepare('SELECT slot_start_ms FROM whatsapp_dispatch_ticks WHERE slot_start_ms=?').get(NOW));assert.equal(f.queries,3);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM whatsapp_dispatch_passes').get().n,6);
+ assert.ok(f.sqlite.prepare('SELECT slot_start_ms FROM whatsapp_dispatch_passes WHERE slot_start_ms=?').get(NOW));assert.equal(f.queries,3);
 });
 
 test('unconnected queue processing makes no network request and has only four D1 statements',async()=>{
@@ -123,6 +123,36 @@ test('a tenant CRM processing error persists a failed tick and acknowledges it o
  }};
  f.env.CRM_DB={prepare(){throw Error('synthetic unavailable database')}};
  await handleWhatsAppQueue(batch([msg]),f.env,{now:NOW});
- assert.equal(f.sqlite.prepare('SELECT outcome FROM whatsapp_dispatch_ticks').get().outcome,'failed');
+ assert.equal(f.sqlite.prepare('SELECT outcome FROM whatsapp_dispatch_passes').get().outcome,'failed');
  assert.equal(msg.state.acks,1);
+});
+
+test('pre-upgrade queue messages reuse their original durable claim',async()=>{
+ const f=fixture();
+ const old={version:1,type:'ar3d.whatsapp.tick',slotStartMs:NOW};
+ f.sqlite.prepare("INSERT INTO whatsapp_dispatch_ticks VALUES(?,'old',NULL,'claimed')").run(NOW);
+ const replay=await handleWhatsAppQueue(batch([message(old)]),f.env,{now:NOW,dispatch:async()=>assert.fail('already claimed')});
+ assert.equal(replay.whatsappQueue.duplicates,1);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM whatsapp_dispatch_passes').get().n,0);
+});
+
+test('idle multi-client minutes stop after the initial pass',async()=>{
+ const f=fixture();
+ let enqueued=0;f.env.WHATSAPP_TICKS={async send(){enqueued++;}};
+ await handleWhatsAppQueue(batch([message()]),f.env,{now:NOW,dispatch:async()=>({whatsapp:{submitted:0,queued:0,moreTenants:true}})});
+ assert.equal(enqueued,0);
+});
+
+test('an ambiguous continuation publish is deduplicated and a fresh minute can proceed',async()=>{
+ const f=fixture(),pending=[];
+ f.env.WHATSAPP_TICKS={async send(body){pending.push(body);throw Error('lost publish acknowledgement')}};
+ const dispatch=async()=>({whatsapp:{submitted:1,moreTenants:true}});
+ await handleWhatsAppQueue(batch([message()]),f.env,{now:NOW,dispatch});
+ assert.equal(f.sqlite.prepare('SELECT outcome FROM whatsapp_dispatch_passes').get().outcome,'failed');
+ await handleWhatsAppQueue(batch([message()]),f.env,{now:NOW,dispatch});
+ assert.equal(pending.length,1);
+ assert.equal(pending[0].pass,1);
+ const next=NOW+60000;
+ await handleWhatsAppQueue(batch([message(tick(next))]),f.env,{now:next,dispatch});
+ assert.equal(pending.length,2);
 });

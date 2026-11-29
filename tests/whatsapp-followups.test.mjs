@@ -6,7 +6,7 @@ import {encryptCredentials,decryptCredentials,verifySignature,normalizeTemplate,
 import {handleWhatsAppRequest,handleWhatsAppWebhook,runWhatsAppCron} from '../src/whatsapp-routes.mjs';
 import {enqueueMessage,dispatchMessage,reconcileAcceptedCalls,reconcileVisits,sendReply} from '../src/whatsapp-dispatch.mjs';
 import {statusTransition,applyPendingStatusEvents} from '../src/whatsapp-webhook.mjs';
-import {handleWhatsAppQueue,WHATSAPP_TICK_QUEUE} from '../src/whatsapp-queue.mjs';
+import {enqueueWhatsAppTick,handleWhatsAppQueue,WHATSAPP_TICK_QUEUE} from '../src/whatsapp-queue.mjs';
 
 const T='11111111-1111-4111-8111-111111111111',OTHER='22222222-2222-4222-8222-222222222222',L='33333333-3333-4333-8333-333333333333',C='44444444-4444-4444-8444-444444444444',P='55555555-5555-4555-8555-555555555555',V='66666666-6666-4666-8666-666666666666';
 const NOW=Date.parse('2026-11-26T12:00:00.000Z'),AT=iso(NOW),user={id:'client-a',globalRole:'user'};
@@ -277,7 +277,7 @@ test('worst-case queue dispatch with accepted call, visit, brochure and status r
  await job(f,{dueAt:iso(NOW-1000)});
  f.db.reset();f.control.reset();let posts=0;
  let acknowledged=0;
- const queueBatch={queue:WHATSAPP_TICK_QUEUE,messages:[{body:{version:1,type:'ar3d.whatsapp.tick',slotStartMs:NOW},ack(){acknowledged++;},retry(){throw Error('unexpected retry');}}]};
+ const queueBatch={queue:WHATSAPP_TICK_QUEUE,messages:[{body:{version:2,type:'ar3d.whatsapp.tick',slotStartMs:NOW,pass:0},ack(){acknowledged++;},retry(){throw Error('unexpected retry');}}]};
  const result=await handleWhatsAppQueue(queueBatch,f.env,{now:NOW,fetcher:async(url,init)=>{
   if(init.method==='GET')return Response.json({data:[{id:'123',name:'property_details',status:'APPROVED',language:'hi',category:'MARKETING',components:[{type:'HEADER',format:'DOCUMENT'},{type:'BODY',text:template().body}]}]});
   posts++;return Response.json({messages:[{id:'wamid.worst-case'}]});
@@ -479,24 +479,46 @@ test('a simultaneous 16-client backlog routes each send once under repeated queu
   f.db.sqlite.prepare('UPDATE leads SET mobile_e164=? WHERE tenant_id=?').run('+'+mobile,tenant);
   await job(f,{tenantId:tenant});
  }
- const submissions=[];
+ const submissions=[],acceptedAt=[],pending=[];
+ f.env.WHATSAPP_TICKS={async send(body){pending.push(structuredClone(body));}};
+ const timed=process.env.AR3D_WA_TIMED_DRILL==='1';
+ const start=performance.now();
+ const wait=async ms=>{if(timed&&ms>0)await new Promise(resolve=>setTimeout(resolve,ms));};
+ let clock=NOW,maxQueries=0,duplicates=0;
+ async function advance(ms){
+  await wait(ms);
+  clock=timed?NOW+Math.floor(performance.now()-start):clock+ms;
+ }
  const fetcher=async(url,init)=>{
+  await advance(500); // simulated provider round trip
   if(init.method==='GET')return templateResponse();
   const sender=new URL(url).pathname.split('/').at(-2);
   submissions.push([sender,JSON.parse(init.body).to.replace(/^\+/,'')]);
+  acceptedAt.push(clock);
   return Response.json({messages:[{id:'wamid.fixture.'+submissions.length}]});
  };
- let maxQueries=0;
- for(let slot=0;slot<16;slot++){
-  const now=NOW+slot*120000;
-  const batch={queue:WHATSAPP_TICK_QUEUE,messages:[{body:{version:1,type:'ar3d.whatsapp.tick',slotStartMs:now},ack(){},retry(){throw Error('unexpected retry')}}]};
-  f.db.reset();f.control.reset();
-  assert.equal((await handleWhatsAppQueue(batch,f.env,{now,fetcher})).whatsappQueue.processed,1);
-  assert.equal((await handleWhatsAppQueue(batch,f.env,{now,fetcher})).whatsappQueue.duplicates,1);
-  maxQueries=Math.max(maxQueries,f.db.queries+f.control.queries);
+ // All are due just after the preceding cron. Exercise the real producer, consumer
+ // and continuation messages, including queue wait and a duplicate of every pass.
+ for(let minute=1;minute<=5&&submissions.length<16;minute++){
+  const scheduledTime=NOW+minute*60000;
+  await advance(scheduledTime-clock);
+  await enqueueWhatsAppTick({cron:'* * * * *',scheduledTime},f.env);
+  let passes=0;
+  while(pending.length){
+   assert.ok(++passes<=4);
+   await advance(2000);
+   const batch={queue:WHATSAPP_TICK_QUEUE,messages:[{body:pending.shift(),ack(){},retry(){throw Error('unexpected retry')}}]};
+   f.db.reset();f.control.reset();
+   assert.equal((await handleWhatsAppQueue(batch,f.env,{now:clock,fetcher})).whatsappQueue.processed,1);
+   duplicates+=(await handleWhatsAppQueue(batch,f.env,{now:clock,fetcher})).whatsappQueue.duplicates;
+   maxQueries=Math.max(maxQueries,f.db.queries+f.control.queries);
+  }
  }
  assert.deepEqual(submissions.sort(),[...senders].sort());
  assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM whatsapp_messages WHERE status='submitted'").get().n,16);
+ assert.equal(duplicates,16);
+ const latest=Math.max(...acceptedAt)-NOW;
+ assert.ok(latest<=300000,'last provider submission took '+latest+'ms');
  assert.ok(maxQueries<=50);
- t.diagnostic('16 clients, 16 slots, 16 duplicate deliveries, max D1 queries incl. replay: '+maxQueries);
+ t.diagnostic('16 clients; first/last mock provider acceptance in ms: '+(acceptedAt[0]-NOW)+'/'+latest+'; duplicates suppressed: '+duplicates+'; max D1 queries incl. replay: '+maxQueries);
 });
