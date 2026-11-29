@@ -2246,6 +2246,12 @@ function campaignResultsPanel(tenantId,content,role){
    parts.push(e.audioReceived?'Answer audio received by the app':'No answer audio recorded in the app');
   }
   if(Number.isSafeInteger(duration)&&duration>=0)parts.push('Reported duration: '+duration+' seconds');
+  if(r.cdrVerifiedAt){
+   parts.push('Verified provider bill: '+r.providerBilledSeconds+' seconds · '+formatIst(r.cdrVerifiedAt));
+   if(e?.reservationState==='settled'){
+    parts.push(e.chargedSeconds===r.providerBilledSeconds?'Wallet matches the provider bill':'Wallet mismatch — review before billing');
+   }else parts.push('Wallet settlement pending review');
+  }
   if(r.errorCode)parts.push('Reason: '+r.errorCode);
   parts.push('Call reference: '+r.id);
   const details=node('details',{},[node('summary',{text:'View call details'}),...parts.map(text=>node('p',{class:'muted',text}))]);

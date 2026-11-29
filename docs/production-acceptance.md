@@ -38,3 +38,7 @@ Proposed pilot targets are a recovery point within 15 minutes and a four-hour re
 ## Erasure and retention
 
 The current deletion endpoint inventories dependencies. An operator must verify the requester and tenant, check legal holds and billing retention, suppress further contact, reconcile active jobs and identify copies across CRM, provider, R2, exports and backup sets. Keep the smallest suppression record required to prevent future contact. Record deletion receipts and exceptions without copying raw personal data into the log. Use a synthetic case for the first end-to-end drill. Set client-specific retention periods before activating destructive maintenance. An inventory or policy request alone does not complete an erasure.
+
+## Voice quality evidence
+
+Use a private 0600 JSON file with one entry per independently reviewed pilot. Each entry contains a unique pseudonymous `case`, an `expected` object from the listener, a `stored` object from CRM, a Boolean `expectedOptOut`, and the observed Boolean `suppressed`. Include critical fields such as budget, location, date and interest using the CRM's normalized types. Run `python3 scripts/verify-pilot-answers.py PRIVATE_JSON`. Any differing answer or opt-out fails the batch. Store the original consent and listening evidence privately. A passing score is meaningful only for the reviewed sample.
