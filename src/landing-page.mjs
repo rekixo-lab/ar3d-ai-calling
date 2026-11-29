@@ -35,7 +35,7 @@ export const siteFooter=`<footer class="directory"><div class="wrap foot-grid"><
 export const landingHtml=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#fcfcfe"><title>AR3D AI Calling | AI telecalling software</title><meta name="description" content="Explore AI telecalling for your business, hear example conversations and design a calling brief."><link rel="canonical" href="https://aicalling.ar3dstudio.in/"><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/homepage.css"><script defer src="/demos.js"></script><script defer src="/landing.js"></script></head><body>
 ${siteHeader}
 <main><section class="hero"><div class="hero-inner"><div class="language-badge"><span class="sound">${icon(channels[2][2])}</span><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><b lang="hi">&#2344;&#2350;&#2360;&#2381;&#2340;&#2375;</b><span>7 demo languages</span><a href="#industries">▶ Hear a call</a></div>
-<h1>AI telecalling software.</h1><p class="subtitle"><em>Natural-sounding</em> voice agents for Indian teams.</p>
+<h1>AI telecalling software.</h1><p class="subtitle"><em>Natural-sounding</em> voice agents for India.</p>
 <div class="channel-strip">${channelLinks}</div>
 <form id="builder"><div class="prompt-head"><label for="brief">What should your AI telecaller do?</label><label class="language">in <select aria-label="Calling brief language" id="language">${options}</select></label></div>
 <textarea id="brief" maxlength="500" required placeholder="e.g. Call new property leads, ask about their budget and arrange a site visit."></textarea>

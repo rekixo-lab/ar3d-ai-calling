@@ -206,4 +206,14 @@ section.wrap,.tint{padding-block:44px}
 @media(min-width:1000px){.voice-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.voice{padding:20px}}
 @media(prefers-reduced-motion:no-preference){.action-node,.voice{transition:transform .22s,box-shadow .22s}.action-node:hover,.voice:hover{transform:translateY(-3px);box-shadow:0 8px 24px #21143512}.call-orb{animation:orbPulse 2.8s ease-in-out infinite alternate}@keyframes orbPulse{to{box-shadow:0 0 0 17px #8f68db10,0 0 0 32px #8f68db08}}}
 @media(max-width:640px){.action-map{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:16px}.action-core{grid-area:auto;grid-column:1/-1;padding:16px}.action-node:nth-child(n){grid-column:auto;font-size:14px;gap:6px;padding:10px}.action-node:after{display:none}.call-orb{width:56px;height:56px}.data-flow{gap:8px;justify-content:flex-start}.voice-grid{display:grid;grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:86%;overflow-x:auto;scroll-snap-type:x mandatory;padding:3px 0 12px}.voice{scroll-snap-align:center}}
+
+@media(max-width:640px){
+ #builder{padding-top:20px}
+ .prompt-head>label[for=brief]{position:absolute;top:20px;left:20px;right:20px;pointer-events:none}
+ #builder:has(#brief:focus) .prompt-head>label[for=brief],#builder:has(#brief:not(:placeholder-shown)) .prompt-head>label[for=brief]{clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ #brief{height:128px;margin:0 0 0 -4px;padding:28px 4px 0;font-size:19px;line-height:1.4}
+ #brief:focus,#brief:not(:placeholder-shown){padding-top:0}
+ #brief::placeholder{font-size:14px;line-height:1.4}
+ .builder-actions{margin-top:8px;min-height:48px}
+}
 `;
