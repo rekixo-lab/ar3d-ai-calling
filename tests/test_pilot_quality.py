@@ -19,3 +19,8 @@ class VoiceAcceptance(unittest.TestCase):
         self.assertTrue(module.evaluate([call])["passed"])
         with self.assertRaises(ValueError):
             module.evaluate([call, call])
+
+    def test_json_numbers_and_booleans_stay_distinct_in_nested_answers(self):
+        self.assertFalse(module.same_json_value({"accepted": [True]}, {"accepted": [1]}))
+        self.assertFalse(module.same_json_value(0, False))
+        self.assertTrue(module.same_json_value([120.0], [120]))

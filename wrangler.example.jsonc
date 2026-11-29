@@ -4,6 +4,7 @@
   "main": "./src/index.mjs",
   "compatibility_date": "2026-11-17",
   "workers_dev": false,
+  "assets": {"directory": "./public"},
   "vars": {
     "AR3D_PLIVO_CALLER_NUMBER": "+918065491333",
     "AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED": "enabled"

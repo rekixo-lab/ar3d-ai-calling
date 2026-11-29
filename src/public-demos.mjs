@@ -41,10 +41,10 @@ export function voiceGallery(){
 export const demosJs=`
 const locales=${JSON.stringify(locales)},conversations=${JSON.stringify(conversations)},samples=${JSON.stringify(galleryScripts)};
 const conversation=document.querySelector('#conversation-lang'),sampleLang=document.querySelector('#sample-lang');
-let active=null;
+let active=null,player=null;
 function stop(){
  if(!active)return;
- active.textContent='▶ Play example';active=null;window.speechSynthesis?.cancel();
+ active.textContent='▶ Play example';active=null;player.onended=null;player.onerror=null;player.pause();player=null;
 }
 function renderConversation(){
  const box=document.getElementById('messages');
@@ -65,14 +65,15 @@ for(const button of document.querySelectorAll('[data-select]'))button.onclick=()
 for(const button of document.querySelectorAll('[data-sample]'))button.onclick=()=>{
  const wasActive=active===button;stop();if(wasActive)return;
  const script=button.parentElement.querySelector('.sample-script'),status=document.getElementById('sample-status');
- const showText=()=>{script.parentElement.open=true;status.textContent='Audio is unavailable for this language on this device. The transcript is open.'};
- if(!window.speechSynthesis){showText();return}
- const voice=speechSynthesis.getVoices().find(v=>v.lang.split(/[-_]/)[0]===script.lang.split('-')[0]);
- if(!voice){showText();return}
- const utterance=new SpeechSynthesisUtterance(script.textContent);utterance.lang=script.lang;utterance.voice=voice;
- active=button;button.textContent='■ Stop example';status.textContent='';
- utterance.onend=utterance.onerror=e=>{if(active!==button)return;button.textContent='▶ Play example';active=null;if(e.type==='error')showText()};
- speechSynthesis.speak(utterance);
+ const audio=new Audio('/voice-examples/v1/'+script.lang.split('-')[0]+'/'+button.dataset.sample+'.mp3');
+ active=button;player=audio;button.textContent='■ Stop example';status.textContent='';
+ audio.onended=()=>{if(player===audio)stop()};
+ const failed=()=>{
+  if(player!==audio)return;
+  stop();script.parentElement.open=true;
+  status.textContent='Audio could not load. The transcript is open. Select Play example to retry.';
+ };
+ audio.onerror=failed;audio.play().catch(failed);
 };
-window.speechSynthesis?.getVoices();window.addEventListener('pagehide',stop);
+window.addEventListener('pagehide',stop);
 `;

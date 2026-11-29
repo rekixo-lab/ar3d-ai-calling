@@ -1,5 +1,6 @@
 import {publicLanding} from './client-applications.mjs';
 import {handleScriptedPhoneCallback} from './scripted-phone-pilot.mjs';
+import {handleInboundTeamCall} from './inbound-team.mjs';
 import {handleUnavailableInboundVoice} from './plivo-inbound-unavailable.mjs';
 import {handleHumanRequest} from './human-routes.mjs';
 import {handleCallingCron} from './calling-schedule.mjs';
@@ -180,6 +181,7 @@ export default {
     if(whatsAppWebhook)return whatsAppWebhook;
     // A fixed Answer URL is mandatory for a Plivo Voice Application.
     // This intentionally does not accept or redirect inbound callers.
+    if(path==='/v1/provider/plivo/inbound-team')return handleInboundTeamCall(req,env);
     const inboundUnavailable=handleUnavailableInboundVoice(req);
     if(inboundUnavailable)return inboundUnavailable;
     const scriptedPhone=await handleScriptedPhoneCallback(req,env);

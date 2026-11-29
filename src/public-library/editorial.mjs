@@ -95,7 +95,7 @@ const featureNotes={
 const channelNotes={
  'voice-broadcasting':'A recorded announcement can communicate a uniform notice. Test audibility and reach; it cannot collect open-ended answers.',
  'ivr':'A fixed menu works for a small set of routes. Test a wrong selection, no input and a request for a person.',
- 'inbound':'Inbound calling needs an enabled business number, a destination and an after-hours fallback. AR3D access and routing depend on the approved account configuration.',
+ 'inbound':'The public inbound number is not accepting customer calls yet. Contact our team to arrange an approved number, staffed destination and after-hours routing.',
  'chatbot':'Text can preserve written instructions and links, while phone conversations help customers answer aloud. Compare resolution for the same question.',
  'human':'A staffed team can negotiate and exercise judgement. Score agent referrals by how much context reaches the person taking over.',
  'dialer':'A dialler controls attempts and connections. Test the conversation and post-call record separately from connection throughput.',

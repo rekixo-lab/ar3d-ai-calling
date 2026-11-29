@@ -46,7 +46,7 @@ export async function publicLanding(req,env){
  }
  if(asset){
   if(!['GET','HEAD'].includes(req.method))return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
-  return new Response(req.method==='HEAD'?null:asset[1],{headers:{...headers,'Content-Type':asset[0]+';charset=utf-8','Content-Security-Policy':"default-src 'none'; img-src 'self'; font-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+  return new Response(req.method==='HEAD'?null:asset[1],{headers:{...headers,'Content-Type':asset[0]+';charset=utf-8','Content-Security-Policy':"default-src 'none'; img-src 'self'; font-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
  }
  const isPolicy=path==='/v1/public/policy-requests';
  if(!isPolicy&&path!=='/v1/public/client-applications')return null;

@@ -460,14 +460,17 @@ test('one platform setup onboards client numbers using scoped Meta signup codes'
  assert.equal(stored.webhook_verified_at,null);
 });
 
-test('a simultaneous 16-client backlog routes each send once under repeated queue delivery',async t=>{
+test('a simultaneous 16-client backlog routes each send once under repeated queue delivery', t=>checkBacklog(t,false));
+test('a due message behind fifteen idle tenants reaches the provider within five minutes', t=>checkBacklog(t,true));
+
+async function checkBacklog(t,sparse){
  const f=fixture();
  await ready(f);
  const senders=new Map([['987654321','919876543210']]);
  await job(f);
  for(let index=1;index<16;index++){
   const tenant=crypto.randomUUID(),sender=String(800000000+index),mobile=String(919000000000+index);
-  senders.set(sender,mobile);
+  if(!sparse)senders.set(sender,mobile);
   f.control.sqlite.prepare("INSERT INTO tenants(id,slug,display_name,plan_code,storage_mode,status,created_at,updated_at) VALUES(?,?,?,'starter','shared','active',?,?)").run(tenant,'tenant-'+index,'Fixture '+index,AT,AT);
   const cipher=await encryptCredentials(f.env,tenant,{accessToken:'fixture-token-'+index,appSecret:'a'.repeat(32)});
   f.control.sqlite.prepare("INSERT INTO whatsapp_connections(tenant_id,messaging_account_id,phone_number_id,display_phone,status,credentials_ciphertext,verify_token_hash,templates_json,webhook_verified_at,connected_at,updated_at) VALUES(?,?,?,?,'connected',?,?,?,?,?,?)").run(tenant,sender,sender,'+'+mobile,cipher,'hash'+index,JSON.stringify([template()]),AT,AT,AT);
@@ -477,8 +480,9 @@ test('a simultaneous 16-client backlog routes each send once under repeated queu
    f.db.sqlite.prepare('INSERT INTO '+table+' ('+cols.join(',')+') SELECT '+select.join(',')+' FROM '+table+' WHERE tenant_id=?').run(tenant,T);
   }
   f.db.sqlite.prepare('UPDATE leads SET mobile_e164=? WHERE tenant_id=?').run('+'+mobile,tenant);
-  await job(f,{tenantId:tenant});
+  if(!sparse)await job(f,{tenantId:tenant});
  }
+ if(sparse)f.control.sqlite.prepare('UPDATE whatsapp_connections SET last_polled_at=? WHERE tenant_id=?').run(new Date(NOW-60000).toISOString(),T);
  const submissions=[],acceptedAt=[],pending=[];
  f.env.WHATSAPP_TICKS={async send(body){pending.push(structuredClone(body));}};
  const timed=process.env.AR3D_WA_TIMED_DRILL==='1';
@@ -499,7 +503,7 @@ test('a simultaneous 16-client backlog routes each send once under repeated queu
  };
  // All are due just after the preceding cron. Exercise the real producer, consumer
  // and continuation messages, including queue wait and a duplicate of every pass.
- for(let minute=1;minute<=5&&submissions.length<16;minute++){
+ for(let minute=1;minute<=5&&submissions.length<senders.size;minute++){
   const scheduledTime=NOW+minute*60000;
   await advance(scheduledTime-clock);
   await enqueueWhatsAppTick({cron:'* * * * *',scheduledTime},f.env);
@@ -515,10 +519,10 @@ test('a simultaneous 16-client backlog routes each send once under repeated queu
   }
  }
  assert.deepEqual(submissions.sort(),[...senders].sort());
- assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM whatsapp_messages WHERE status='submitted'").get().n,16);
+ assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM whatsapp_messages WHERE status='submitted'").get().n,senders.size);
  assert.equal(duplicates,16);
  const latest=Math.max(...acceptedAt)-NOW;
  assert.ok(latest<=300000,'last provider submission took '+latest+'ms');
  assert.ok(maxQueries<=50);
  t.diagnostic('16 clients; first/last mock provider acceptance in ms: '+(acceptedAt[0]-NOW)+'/'+latest+'; duplicates suppressed: '+duplicates+'; max D1 queries incl. replay: '+maxQueries);
-});
+}

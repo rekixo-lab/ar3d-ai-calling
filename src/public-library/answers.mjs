@@ -2,7 +2,7 @@ export const answers = {
   "what-is-outpero": "AR3D AI Calling organises business calling briefs, campaigns and follow-up records. Teams apply for access with their company details and intended use.",
   "what-is-swara-ai": "Choose the customer’s language in the voice gallery. Listen on the handset your customers use, then run a controlled call with the configured production voice to check pronunciation, interruptions and corrected fields.",
   "is-outpero-an-indian-company": "AR3D serves Indian business calling workflows. Use the contracting entity named in your agreement for company information and invoicing.",
-  "how-do-i-sign-up-for-outpero": "Select Get started, describe the calling purpose and complete the application. Approved teams receive a sign-in invitation by email.",
+  "how-do-i-sign-up-for-outpero": "Select Get started, describe the calling purpose and complete the application. After approval, our team shares a private sign-in link with your account contact.",
   "will-ai-replace-telecallers-in-india": "Assign routine information gathering to the agent and keep negotiation, exceptions and customer complaints with your team. Measure the change in workload during a pilot.",
   "how-do-customers-react-to-ai-phone-calls": "Ask a short feedback question and count opt-outs and requests for a person. Responses from your actual customers are more informative than assumed preferences.",
   "should-i-tell-customers-its-an-ai-calling": "Identify the business, the automated assistant and why you are calling in the opening sentence. Give the recipient a simple way to stop or request a person.",

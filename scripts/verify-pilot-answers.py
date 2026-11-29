@@ -5,6 +5,17 @@ import json
 import pathlib
 
 
+def same_json_value(reference, observed):
+    if isinstance(reference, dict):
+        return isinstance(observed, dict) and reference.keys() == observed.keys() and all(
+            same_json_value(value, observed[key]) for key, value in reference.items())
+    if isinstance(reference, list):
+        return isinstance(observed, list) and len(reference) == len(observed) and all(
+            same_json_value(left, right) for left, right in zip(reference, observed))
+    # JSON numbers share one type. Python also compares booleans equal to 0 or 1.
+    return isinstance(reference, bool) == isinstance(observed, bool) and reference == observed
+
+
 def evaluate(calls):
     if not isinstance(calls, list) or not calls:
         raise ValueError("Supply a nonempty list of independently reviewed calls")
@@ -24,7 +35,7 @@ def evaluate(calls):
         counts["optOutMismatches"] += call["expectedOptOut"] != call["suppressed"]
         for field, value in expected.items():
             counts["fieldsChecked"] += 1
-            counts["answerMismatches"] += field not in stored or stored[field] != value
+            counts["answerMismatches"] += field not in stored or not same_json_value(value, stored[field])
     return {**counts, "passed": not counts["optOutMismatches"] and not counts["answerMismatches"]}
 
 

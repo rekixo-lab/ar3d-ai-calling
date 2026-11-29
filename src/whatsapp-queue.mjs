@@ -70,9 +70,8 @@ export async function handleWhatsAppQueue(batch,env,{
    const result=await dispatch(env,{now,fetcher,maxTenants:1,maxSends:1,queueMinute:legacy?undefined:slot});
    const work=result?.whatsapp;
    if(work?.failed)outcome='failed';
-   // Only fan out from an active minute. Idle connections keep their normal fair rotation.
-   const active=work?.submitted>0||work?.queued>0||message.body.pass>0;
-   if(!legacy&&active&&work?.moreTenants&&message.body.pass+1<MAX_PASSES){
+   // A tenant with no due messages can precede one with urgent work.
+   if(!legacy&&work?.moreTenants&&message.body.pass+1<MAX_PASSES){
     await env.WHATSAPP_TICKS.send({...message.body,pass:message.body.pass+1},{contentType:'json'});
    }
   }catch{

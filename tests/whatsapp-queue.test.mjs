@@ -136,11 +136,11 @@ test('pre-upgrade queue messages reuse their original durable claim',async()=>{
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM whatsapp_dispatch_passes').get().n,0);
 });
 
-test('idle multi-client minutes stop after the initial pass',async()=>{
+test('an idle first tenant still schedules the next eligible tenant',async()=>{
  const f=fixture();
  let enqueued=0;f.env.WHATSAPP_TICKS={async send(){enqueued++;}};
  await handleWhatsAppQueue(batch([message()]),f.env,{now:NOW,dispatch:async()=>({whatsapp:{submitted:0,queued:0,moreTenants:true}})});
- assert.equal(enqueued,0);
+ assert.equal(enqueued,1);
 });
 
 test('an ambiguous continuation publish is deduplicated and a fresh minute can proceed',async()=>{
