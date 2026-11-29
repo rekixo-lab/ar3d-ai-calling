@@ -272,12 +272,14 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
     db.prepare(`SELECT j.id,j.lead_id AS leadId,l.name,c.name AS campaign,j.state,j.provider_status AS outcome,
      j.duration_seconds AS durationSeconds,j.error_code AS errorCode,j.updated_at AS updatedAt,
      j.created_at AS createdAt,j.reserved_at AS reservedAt,${targetColumns},
+     v.billed_seconds AS providerBilledSeconds,v.verified_at AS cdrVerifiedAt,
      a.answers_json AS answersJson,a.saved_to_lead AS savedToLead,a.captured_at AS capturedAt,l.updated_at AS leadUpdatedAt,
      EXISTS(SELECT 1 FROM crm_audit_events e WHERE e.tenant_id=j.tenant_id AND e.action='calling.partial_reviewed' AND e.target_id=j.id) AS partialReviewed
      FROM calling_jobs j JOIN calling_runs r ON r.tenant_id=j.tenant_id AND r.id=j.run_id
      JOIN call_campaign_drafts c ON c.tenant_id=r.tenant_id AND c.id=r.campaign_id
      JOIN leads l ON l.tenant_id=j.tenant_id AND l.id=j.lead_id
      LEFT JOIN scripted_call_results a ON a.tenant_id=j.tenant_id AND a.job_id=j.id
+     LEFT JOIN verified_provider_call_costs v ON v.tenant_id=j.tenant_id AND v.job_id=j.id
      WHERE j.tenant_id=? AND (? IS NULL OR r.campaign_id=?)
      ORDER BY j.created_at DESC,j.id DESC LIMIT ? OFFSET ?`).bind(tid,campaign,campaign,limit,offset).all(),
     db.prepare('SELECT COUNT(*) AS total '+scope).bind(tid,campaign,campaign).first()

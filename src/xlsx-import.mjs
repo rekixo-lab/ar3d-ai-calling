@@ -114,19 +114,20 @@ function firstSheetPath(book,rels){
 }
 function sheetCells(sheet,strings){
   const rows=[];let previous=0,headerWidth=0;
-  const rowTag=/<(?:[\w-]+:)?row\b([^>]*)>([\s\S]*?)<\/(?:[\w-]+:)?row\s*>/g;
+  const rowTag=/<(?:[\w-]+:)?row\b([^>]*?)(?:\s*\/>|>([\s\S]*?)<\/(?:[\w-]+:)?row\s*>)/g;
   for(const m of sheet.matchAll(rowTag)){
     const rn=Number(attr(m[1],'r'));
     if(!Number.isInteger(rn)||rn<1||rn<=previous||rn>MAX_CSV_ROWS+1)fail('invalid or excessive worksheet rows');
     previous=rn;const cols=[],seen=new Set();
-    const cellRe=/<(?:[\w-]+:)?c\b([^>]*)>([\s\S]*?)<\/(?:[\w-]+:)?c\s*>/g;
-    for(const c of m[2].matchAll(cellRe)){
+    const cellRe=/<(?:[\w-]+:)?c\b([^>]*?)(?:\s*\/>|>([\s\S]*?)<\/(?:[\w-]+:)?c\s*>)/g;
+    for(const c of (m[2]||'').matchAll(cellRe)){
       const ref=attr(c[1],'r'),cm=/^([A-Z]{1,3})(\d+)$/.exec(ref||'');
       if(!cm||Number(cm[2])!==rn)fail('cell address missing or inconsistent');
       let col=0;for(const ch of cm[1])col=col*26+(ch.charCodeAt(0)-64);
       if(col<1||col>MAX_COLUMNS||seen.has(col))fail('excessive or duplicate worksheet columns');
       seen.add(col);
       if(/<(?:[\w-]+:)?f(?:\s|>)/i.test(c[2]))fail('formula cells not accepted; paste values and retry');
+      if(c[2]===undefined)continue;
       const t=attr(c[1],'t')||'n';let val='';
       if(t==='inlineStr'){val=textRuns(childValue(c[2],'is')||'')}
       else {

@@ -4,7 +4,7 @@ import {join,resolve,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {getCredentials,inspectCloudflare,verifiedSchemaState} from './main-cloudflare.mjs';
-import {sealBackup,openBackup} from './backup-archive.mjs';
+import {sealBackup,openBackup,verifyRestore} from './backup-archive.mjs';
 const repo=realpathSync(fileURLToPath(new URL('..',import.meta.url))),MAX=64*1024*1024;
 function privateOutside(path,dir){
  const p=realpathSync(path),s=statSync(p);
@@ -34,7 +34,9 @@ export async function exportCallingBackup({directory,keyPath,environment=process
    parts.push(readFileSync(output));
   }
   const archive=sealBackup(parts[0],parts[1],key);
-  const {manifest}=openBackup(archive,key);
+  const restored=openBackup(archive,key);
+  verifyRestore(restored.parts);
+  const {manifest}=restored;
   const output=join(dest,'calling-'+manifest.createdAt.replace(/[:.]/g,'-')+'.enc');
   writeFileSync(output,archive,{mode:0o600,flag:'wx'});
   return {archivePath:output,createdAt:manifest.createdAt};

@@ -29,7 +29,9 @@ export function fixture(){
  r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,'Fictional buyer','+919000000001','excel',?,?)").run(tid,lead,at,at);
  r.db.prepare("INSERT INTO call_campaign_drafts(tenant_id,id,name,language_mode,purpose,status,created_by,created_at,updated_at) VALUES(?,?,'Survey','hi','property_information','draft','client',?,?)").run(tid,cid,at,at);
  r.db.prepare('INSERT INTO call_campaign_candidates VALUES(?,?,?,?)').run(tid,cid,lead,at);
- const env={CONTROL_DB:c.wrap,CRM_DB:r.wrap};
+ const env={CONTROL_DB:c.wrap,CRM_DB:r.wrap,CALLING_DND_SERVICE:{async fetch(req){
+  return Response.json({...await req.json(),decision:'allowed',expiresAt:Date.now()+30000});
+ }}};
 
  return {c,r,env,close(){c.db.close();r.db.close()}};
 }

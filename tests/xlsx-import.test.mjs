@@ -61,6 +61,15 @@ test('XLSX stored and compressed first visible worksheet parses rich strings and
   }
 });
 
+test('formatted blanks preserve the next cell and the row after an empty row',async()=>{
+ const xml=sheet.replace('<row r="2">','<row r="2"/><row r="3">')
+   .replace(/([A-D])2"/g,(_,column)=>column+'3"')
+   .replace('<c r="C3" t="inlineStr"><is><t>Dholera &amp; Park</t></is></c>','<c r="C3" s="1"/>');
+ const [lead]=await parseLeadXlsx(workbookZip(xml));
+ assert.equal(lead.location,null);
+ assert.equal(lead.budgetMaxInr,2500000);
+});
+
 test('XLSX accepts 1000 customer rows and rejects 1001 before importing',async()=>{
  const extra=Array.from({length:1000},(_,i)=>{
   const n=i+3,phone=String(9000000000+i);

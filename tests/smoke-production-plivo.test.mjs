@@ -14,6 +14,9 @@ const simulated=(calls,{wrongXml=false}={})=>async(url,init)=>{
    {status:200,headers:{'Content-Type':'application/xml; charset=utf-8'}});
  }
  assert.equal(init.method,'GET');
+ if(path==='/')return new Response('<title>AR3D AI Calling | AI telecalling software</title>',{headers:{'Content-Type':'text/html'}});
+ if(path==='/pricing')return new Response('<title>Pricing | AR3D AI Calling</title>',{headers:{'Content-Type':'text/html'}});
+ if(path==='/voices')return new Response('<title>Voices | AR3D AI Calling</title>',{headers:{'Content-Type':'text/html'}});
  if(path==='/health')return Response.json({service:'AR3D AI Calling',status:'foundation'});
  if(path==='/app')return new Response('<title>AR3D AI Calling</title>',
   {headers:{'Content-Type':'text/html'}});

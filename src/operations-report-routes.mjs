@@ -38,7 +38,7 @@ export async function handleOperationsReportRequest(req,env,user){
   const db=resolveCrmDb(env,member),tid=member.tenant_id;
   const now=Date.now(),asOf=new Date(now).toISOString(),
     since=new Date(now-WEEK_MS).toISOString();
-  const [customers,campaigns,visits,jobs,audit,interests,dueFollowups]=await Promise.all([
+  const [customers,campaigns,visits,jobs,audit,interests,dueFollowups,whatsApp,holds]=await Promise.all([
    db.prepare(`SELECT COUNT(*) AS total,
     COALESCE(SUM(CASE WHEN consent_status='denied' OR dnd_status='blocked' THEN 1 ELSE 0 END),0) AS blocked
     FROM leads WHERE tenant_id=?`).bind(tid).first(),
@@ -53,7 +53,11 @@ export async function handleOperationsReportRequest(req,env,user){
     COALESCE(SUM(CASE WHEN action='lead.opted_out' THEN 1 ELSE 0 END),0) AS optOuts
     FROM crm_audit_events WHERE tenant_id=? AND created_at>=?`).bind(tid,since).first(),
    db.prepare('SELECT interest_status AS state,COUNT(*) AS n FROM leads WHERE tenant_id=? GROUP BY interest_status').bind(tid).all(),
-   db.prepare('SELECT COUNT(*) AS total FROM leads WHERE tenant_id=? AND followup_at IS NOT NULL AND followup_at<=?').bind(tid,asOf).first()
+   db.prepare('SELECT COUNT(*) AS total FROM leads WHERE tenant_id=? AND followup_at IS NOT NULL AND followup_at<=?').bind(tid,asOf).first(),
+   db.prepare(`SELECT COUNT(*) AS overdue,MIN(due_at) AS oldestDueAt
+    FROM whatsapp_messages WHERE tenant_id=? AND status IN ('scheduled','pending_setup') AND due_at<=?`).bind(tid,asOf).first(),
+   env.CONTROL_DB.prepare(`SELECT COUNT(*) AS held,MIN(created_at) AS oldestHeldAt
+    FROM tenant_minute_holds WHERE tenant_id=? AND state='held'`).bind(tid).first()
   ]);
   const number=value=>{
    const n=Number(value);
@@ -72,6 +76,8 @@ export async function handleOperationsReportRequest(req,env,user){
    campaigns:{...runs},
    visits:{...v},
    jobs:{...j},
+   deliveryHealth:{overdueWhatsApp:number(whatsApp.overdue),oldestDueAt:whatsApp.oldestDueAt,
+    openMinuteHolds:number(holds.held),oldestHeldAt:holds.oldestHeldAt},
    recentActivity:{auditEvents:number(audit?.total),
     simulatedCrmAutoSaves:number(audit?.simulatedSaved),optOutEvents:number(audit?.optOuts)},
    providerReview:{needsManualReconciliation:j.unknown>0,unknownJobs:j.unknown,

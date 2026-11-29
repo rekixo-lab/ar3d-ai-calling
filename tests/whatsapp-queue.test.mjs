@@ -112,3 +112,17 @@ test('unconnected queue processing makes no network request and has only four D1
  const result=await handleWhatsAppQueue(batch([message()]),f.env,{now:NOW,fetcher:async()=>{network++;throw Error('unexpected external request');}});
  assert.equal(result.whatsappQueue.processed,1);assert.equal(network,0);assert.equal(f.queries,4);
 });
+
+test('a tenant CRM processing error persists a failed tick and acknowledges it once',async()=>{
+ const f=fixture(),msg=message();
+ const original=f.env.CONTROL_DB;
+ f.env.CONTROL_DB={prepare(sql){
+  if(sql.startsWith('SELECT c.*,t.id'))return {bind(){return {all:async()=>({results:[{tenant_id:'demo',storage_mode:'shared'}]})}}};
+  if(sql.startsWith('UPDATE whatsapp_connections'))return {bind(){return {run:async()=>({meta:{changes:1}})}}};
+  return original.prepare(sql);
+ }};
+ f.env.CRM_DB={prepare(){throw Error('synthetic unavailable database')}};
+ await handleWhatsAppQueue(batch([msg]),f.env,{now:NOW});
+ assert.equal(f.sqlite.prepare('SELECT outcome FROM whatsapp_dispatch_ticks').get().outcome,'failed');
+ assert.equal(msg.state.acks,1);
+});

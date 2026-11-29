@@ -36,6 +36,9 @@ test('public production smoke accepts only calling hosts and rejects external ta
 
 test('deployment smoke checks UI, auth barrier and safe Plivo Hangup POST',async()=>{
   const responses=new Map([
+    ['/',[200,'text/html','<title>AR3D AI Calling | AI telecalling software</title>']],
+    ['/pricing',[200,'text/html','<title>Pricing | AR3D AI Calling</title>']],
+    ['/voices',[200,'text/html','<title>Voices | AR3D AI Calling</title>']],
     ['/health',[200,'application/json',JSON.stringify({service:'AR3D AI Calling',status:'foundation'})]],
     ['/app',[200,'text/html','<title>AR3D AI Calling</title>']],
     ['/app/assets/style.css',[200,'text/css',css]],

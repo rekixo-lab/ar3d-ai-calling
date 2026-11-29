@@ -25,6 +25,27 @@ export async function handleDataPortabilityRequest(req,env,user){
     const tid=member.tenant_id,db=resolveCrmDb(env,member);
     if(isExport){
       const {limit,offset}=pagination(url);
+      const cursor=url.searchParams.get('cursor');
+      let ceiling=0,lastTime='',lastId='';
+      if(cursor!==null){
+        if(url.searchParams.has('offset'))throw Error('invalid pagination');
+        if(cursor==='start'){
+          const bound=await db.prepare('SELECT COALESCE(MAX(rowid),0) AS ceiling FROM leads WHERE tenant_id=?').bind(tid).first();
+          ceiling=bound.ceiling;
+        }else{
+          let token;
+          try{if(cursor.length>1024)throw Error();token=JSON.parse(atob(cursor));}catch{throw Error('invalid pagination')}
+          if(!Array.isArray(token)||token.length!==4||token[0]!==tid)throw Error('invalid pagination');
+          [,ceiling,lastTime,lastId]=token;
+          if(typeof lastTime!=='string'||!lastTime.length||lastTime.length>64||typeof lastId!=='string'||!lastId.length||lastId.length>128)throw Error('invalid pagination');
+        }
+        if(!Number.isSafeInteger(ceiling)||ceiling<0)throw Error('invalid pagination');
+      }
+      const scope=cursor===null?'tenant_id=?':'tenant_id=? AND rowid<=?';
+      const scopeArgs=cursor===null?[tid]:[tid,ceiling];
+      const after=lastId?' AND (created_at,id)<(?,?)':'';
+      const order=' ORDER BY created_at DESC,id DESC LIMIT ?';
+      const pageArgs=cursor===null?[tid,limit,offset]:[...scopeArgs,...(lastId?[lastTime,lastId]:[]),limit+1];
       const [data,count]=await Promise.all([
         db.prepare(`SELECT id,name,mobile_e164 AS mobile,source_type AS sourceType,
            consent_status AS consentStatus,dnd_status AS dndStatus,
@@ -34,17 +55,19 @@ export async function handleDataPortabilityRequest(req,env,user){
            customer_segment AS customerSegment,plot_size_preference AS plotSizePreference,
            visit_date_preference AS visitDatePreference,
            created_at AS createdAt,updated_at AS updatedAt
-           FROM leads WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`)
-          .bind(tid,limit,offset).all(),
-        db.prepare('SELECT COUNT(*) AS total FROM leads WHERE tenant_id=?').bind(tid).first()
+           FROM leads WHERE `+scope+after+order+(cursor===null?' OFFSET ?':''))
+          .bind(...pageArgs).all(),
+        db.prepare('SELECT COUNT(*) AS total FROM leads WHERE '+scope).bind(...scopeArgs).first()
       ]);
+      const leads=data.results.slice(0,limit),last=leads.at(-1);
+      const nextCursor=cursor!==null&&data.results.length>limit?btoa(JSON.stringify([tid,ceiling,last.createdAt,last.id])):null;
       // Audit before returning private leads. A write failure blocks export.
       await db.prepare(`INSERT INTO crm_audit_events
         (tenant_id,id,actor,action,target_id,created_at) VALUES(?,?,'human:'||?,
         'leads.exported',?,?)`).bind(tid,crypto.randomUUID(),user.id,
-          String(offset)+':'+String(data.results.length),new Date().toISOString()).run();
+          String(offset)+':'+String(leads.length),new Date().toISOString()).run();
       return json({format:'ar3d-crm-leads-v1',tenantId:tid,limit,offset,
-        total:Number(count?.total||0),leads:data.results,
+        total:Number(count?.total||0),leads,...(cursor!==null?{nextCursor}:{}),
         warning:'Contains personal contact data. Handle privately and securely. This is lead export only; notes/recordings are not included.'});
     }
     // Counts represent current CRM records and synthetic demos. They are
