@@ -13,6 +13,26 @@ SOURCE = "callingr2:ar3d-calling-recordings"
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def archive_tag(objects, key):
+    """Authenticate membership and bytes even for an empty snapshot."""
+    tag = hmac.new(key, b"AR3D R2 archive manifest v1", hashlib.sha256)
+    if not objects.is_dir() or objects.is_symlink():
+        raise ValueError("Snapshot objects missing")
+    for path in sorted(objects.rglob("*")):
+        if path.is_symlink():
+            raise ValueError("Unexpected snapshot link")
+        if path.is_file():
+            name = path.relative_to(objects).as_posix().encode()
+            tag.update(len(name).to_bytes(8, "big"))
+            tag.update(name)
+            with path.open("rb") as stream:
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                tag.update(digest.digest())
+    return tag.hexdigest()
+
+
 def snapshot(directory, key_file, restore_from=None, run=subprocess.run):
     directory, key_file = Path(directory).resolve(), Path(key_file).resolve()
     if not directory.is_dir() or not key_file.is_file():
@@ -28,6 +48,10 @@ def snapshot(directory, key_file, restore_from=None, run=subprocess.run):
     key = key_file.read_bytes()
     if len(key) != 32:
         raise ValueError("A 32-byte backup key is required")
+    if restore_from:
+        expected = (restore_from / "archive.hmac").read_text().strip()
+        if not hmac.compare_digest(expected, archive_tag(restore_from / "objects", key)):
+            raise ValueError("Snapshot authentication failed")
     env = dict(os.environ)
     # rclone's crypt backend handles content and filename encryption. The source
     # account uses a bucket-scoped read-only token in the operator's rclone config.
@@ -36,10 +60,12 @@ def snapshot(directory, key_file, restore_from=None, run=subprocess.run):
                  capture_output=True, check=True).stdout.strip()
     dest = directory / (("restored-" if restore_from else "r2-") + uuid.uuid4().hex)
     with tempfile.TemporaryDirectory(dir=directory, prefix=".calling-r2-") as staging:
-        objects = Path(staging) / "objects"
+        bundle = Path(staging) / "bundle"
+        bundle.mkdir(mode=0o700)
+        objects = bundle / "objects"
         objects.mkdir(mode=0o700)
         env.update(RCLONE_CONFIG_CALLINGVAULT_TYPE="crypt",
-                   RCLONE_CONFIG_CALLINGVAULT_REMOTE=str(restore_from or objects),
+                   RCLONE_CONFIG_CALLINGVAULT_REMOTE=str(restore_from / "objects" if restore_from else objects),
                    RCLONE_CONFIG_CALLINGVAULT_PASSWORD=secret,
                    RCLONE_CONFIG_CALLINGVAULT_FILENAME_ENCRYPTION="standard",
                    RCLONE_CONFIG_CALLINGVAULT_DIRECTORY_NAME_ENCRYPTION="true")
@@ -47,7 +73,11 @@ def snapshot(directory, key_file, restore_from=None, run=subprocess.run):
         for command in (["copy", "--metadata"], ["check", "--download"]):
             run(["rclone", *command, source, target], env=env,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        objects.rename(dest)
+        if restore_from:
+            objects.rename(dest)
+        else:
+            (bundle / "archive.hmac").write_text(archive_tag(objects, key))
+            bundle.rename(dest)
     return dest
 
 
