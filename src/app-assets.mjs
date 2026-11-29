@@ -1502,7 +1502,7 @@ async function superAdmin(main,chooseCompany){
      f.closest('details').open=true;name.focus();
     },true);
     inboxRows.append(div('card',node('strong',{text:a.company}),node('p',{text:[a.name,a.city,a.mobile,a.email].join(' · ')}),
-     node('p',{text:a.purpose+' · '+formatIst(a.submittedAt)}),node('small',{text:a.reference}),invite));
+     node('p',{text:[a.purpose,a.language,a.brief,formatIst(a.submittedAt)].filter(Boolean).join(' · ')}),node('small',{text:a.reference}),invite));
    }
    cursor=page.cursor;
    feedback.textContent=!append&&!page.applications.length?'No applications yet.':'';

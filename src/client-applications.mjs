@@ -1,7 +1,8 @@
+import {geistFont} from './geist-font.mjs';
 import {policyHtml,policyCss,policyJs,motionJs,requestKinds} from './public-policies.mjs';
 import {landingImages} from './landing-images.mjs';
 import {applicationPurposes} from './landing-industries.mjs';
-import {landingHtml,landingCss,landingJs} from './landing-page.mjs';
+import {landingHtml,landingJs,homepageCss,detailPages} from './landing-page.mjs';
 import {currentSuperAdminMfa,mutationOriginAllowed,validEmail} from './human-auth.mjs';
 import {reserveLoginAttempt} from './login-guard.mjs';
 import {readBoundedBytes} from './scripted-speech.mjs';
@@ -14,7 +15,7 @@ const favicon=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
  <rect width="32" height="32" rx="9" fill="url(#brand)"/>
  <path d="M10 13v6m6-12v18m6-15v12" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"/>
 </svg>`;
-const assets=new Map([['/favicon.svg',['image/svg+xml',favicon]],['/',['text/html',landingHtml]],['/policies',['text/html',policyHtml]],['/policies.css',['text/css',policyCss]],['/policy-request.js',['text/javascript',policyJs]],['/motion.js',['text/javascript',motionJs]],['/landing.css',['text/css',landingCss]],['/landing.js',['text/javascript',landingJs]]]);
+const assets=new Map([...detailPages,['/favicon.svg',['image/svg+xml',favicon]],['/',['text/html',landingHtml]],['/policies',['text/html',policyHtml]],['/policies.css',['text/css',policyCss]],['/policy-request.js',['text/javascript',policyJs]],['/motion.js',['text/javascript',motionJs]],['/homepage.css',['text/css',homepageCss]],['/landing.css',['text/css',homepageCss]],['/landing.js',['text/javascript',landingJs]]]);
 const purposes=new Set(applicationPurposes);
 // Earlier forms and saved inbox entries used the displayed Hindi label as the value.
 const previousPurposes=new Map([
@@ -33,14 +34,15 @@ function field(value,max){
 }
 export async function publicLanding(req,env){
  const path=new URL(req.url).pathname,asset=assets.get(path);
- if(Object.hasOwn(landingImages,path)){
+ const isFont=path==='/fonts/geist-1.9.2.woff2';
+ if(isFont||Object.hasOwn(landingImages,path)){
   if(!['GET','HEAD'].includes(req.method))return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
-  const bytes=req.method==='HEAD'?null:Uint8Array.from(atob(landingImages[path]),c=>c.charCodeAt(0));
-  return new Response(bytes,{headers:{'Content-Type':'image/webp','Cache-Control':'public,max-age=31536000,immutable','X-Content-Type-Options':'nosniff'}});
+  const bytes=req.method==='HEAD'?null:Uint8Array.from(atob(isFont?geistFont:landingImages[path]),c=>c.charCodeAt(0));
+  return new Response(bytes,{headers:{'Content-Type':isFont?'font/woff2':'image/webp','Cache-Control':'public,max-age=31536000,immutable','X-Content-Type-Options':'nosniff'}});
  }
  if(asset){
   if(!['GET','HEAD'].includes(req.method))return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
-  return new Response(req.method==='HEAD'?null:asset[1],{headers:{...headers,'Content-Type':asset[0]+';charset=utf-8','Content-Security-Policy':"default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+  return new Response(req.method==='HEAD'?null:asset[1],{headers:{...headers,'Content-Type':asset[0]+';charset=utf-8','Content-Security-Policy':"default-src 'none'; img-src 'self'; font-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
  }
  const isPolicy=path==='/v1/public/policy-requests';
  if(!isPolicy&&path!=='/v1/public/client-applications')return null;
@@ -63,7 +65,9 @@ export async function publicLanding(req,env){
   details={kind:'policy',message};
  }else{
   if(!name||!company||!city||!/^(?:\+91|91)?[6-9]\d{9}$/.test(mobile||'')||!purposes.has(purpose)||data.consent!==true)return json({error:'invalid application'},400);
-  details={name,company,city,mobile:'+91'+mobile.slice(-10),consent:'application_contact_v1'};
+  const brief=typeof data.brief==='string'?data.brief.trim():'';
+  if(brief.length>500||data.language&&!['Hindi','English','Tamil','Telugu','Kannada','Malayalam','Marathi'].includes(data.language))return json({error:'invalid calling brief'},400);
+  details={name,company,city,...(brief?{brief}:{}),...(data.language?{language:data.language}:{}),mobile:'+91'+mobile.slice(-10),consent:'application_contact_v1'};
  }
  try{
   if(typeof env.LOGIN_RATE_LIMIT_SECRET!=='string'||env.LOGIN_RATE_LIMIT_SECRET.length<32||!env.RECORDINGS?.put)throw Error('storage unavailable');
