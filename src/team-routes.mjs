@@ -1,3 +1,4 @@
+import {issueTeamPassword,finishTeamPassword} from './team-password-reset.mjs';
 import qr from 'qrcode-generator';
 import {sha256hex} from './core.mjs';
 import {validEmail,checkPassword,makePassword,randomSecret} from './human-auth.mjs';
@@ -30,6 +31,7 @@ export async function teamRoute(req,env,user,body){
   if(req.method==='POST'){
     const gate=await reserveLoginAttempt(req,env);
     if(!gate.allowed)return fail(gate.error,gate.status);
+    if(path==='/finish-password-reset')return finishTeamPassword(env,body,at);
     if(path==='/setup'||path==='/accept')return enroll(env,path,body,at);
   }
   if(user?.globalRole!=='super_admin')return fail('Super Admin access required',403);
@@ -42,8 +44,9 @@ export async function teamRoute(req,env,user,body){
     const pending=await db.prepare('SELECT i.id,i.email,i.expires_at AS expiresAt,u.email AS invitedBy FROM team_invitations i JOIN human_users u ON u.id=i.created_by WHERE '+activeInvite+' ORDER BY i.created_at DESC').bind(Date.now()).all();
     return json({members:members.results,pending:pending.results});
   }
-  if(req.method!=='POST'||!['/invite','/cancel','/remove'].includes(path))return fail('Unknown team action',404);
+  if(req.method!=='POST'||!['/invite','/cancel','/remove','/reset-password'].includes(path))return fail('Unknown team action',404);
   if(!await consumeCode(db,env,user,body.code))return fail('Enter a new code from your authenticator.',403);
+  if(path==='/reset-password')return issueTeamPassword(db,user,body.id,at);
   if(path==='/invite'){
     const email=validEmail(body.email);
     const account=await db.prepare('SELECT global_role,status FROM human_users WHERE email=?').bind(email).first();

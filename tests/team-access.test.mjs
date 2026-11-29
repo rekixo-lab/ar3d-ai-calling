@@ -43,3 +43,33 @@ test('existing client proves password and TOTP before promotion, with a single a
  assert.equal(db.prepare("SELECT COUNT(*) n FROM tenant_memberships WHERE user_id='client' AND status='active'").get().n,1);
  assert.equal(db.prepare("SELECT COUNT(*) n FROM human_mfa_recovery_codes WHERE user_id='client'").get().n,8);
 });
+
+test('temporary credentials expire, supersede earlier copies, and require the recipient authenticator',async t=>{
+ const f=fixture();t.after(()=>f.close());
+ const {issueTeamPassword,finishTeamPassword,isTeamTemporaryPassword}=await import('../src/team-password-reset.mjs');
+ const db=f.c.db,env=f.env,at=new Date().toISOString(),email='client@example.invalid';
+ env.MFA_ENCRYPTION_KEY='synthetic-team-reset-encryption-key';
+ const key=crypto.getRandomValues(new Uint8Array(20)),cipher=await encryptSecret(key,env);
+ db.prepare("UPDATE human_users SET global_role='super_admin' WHERE id='client'").run();
+ db.prepare("INSERT INTO human_mfa_settings(user_id,secret_ciphertext,secret_iv,enabled_at,created_at,updated_at) VALUES('client',?,?,?,?,?)")
+  .run(cipher.secret_ciphertext,cipher.secret_iv,at,at,at);
+ const session=await newSession(env.CONTROL_DB,'admin'),issuer={id:'admin',token_hash:await sha256hex(session)};
+ const issue=async()=>{const r=await issueTeamPassword(env.CONTROL_DB,issuer,'client',at);assert.equal(r.status,201);return (await r.json()).temporaryPassword};
+ assert.equal((await issueTeamPassword(env.CONTROL_DB,{...issuer,token_hash:'0'.repeat(64)},'client',at)).status,409);
+ assert.equal((await issueTeamPassword(env.CONTROL_DB,issuer,'admin',at)).status,400);
+ const old=await issue(),temporaryPassword=await issue();
+ assert.notEqual(old,temporaryPassword);
+ assert.equal(await isTeamTemporaryPassword(env.CONTROL_DB,email,old),false);
+ const data={email,temporaryPassword,password:'A-new-personal-passphrase'};
+ for(let i=0;i<5;i++)assert.equal((await finishTeamPassword(env,{...data,code:'bad'},at)).status,403);
+ assert.equal(await isTeamTemporaryPassword(env.CONTROL_DB,email,temporaryPassword),false);
+ const expired=await issue();db.prepare('UPDATE team_password_resets SET expires_at=0').run();
+ assert.equal(await isTeamTemporaryPassword(env.CONTROL_DB,email,expired),false);
+ const valid=await issue(),code=await totpAt(key,Math.floor(Date.now()/30000));
+ const redeem=()=>finishTeamPassword(env,{...data,temporaryPassword:valid,code},at);
+ const results=await Promise.all([redeem(),redeem()]);
+ assert.deepEqual(results.map(r=>r.status).sort(),[200,403]);
+ assert.equal(db.prepare("SELECT count(*) n FROM tenant_audit_events WHERE action='team.password_reset_completed'").get().n,1);
+ const pending=await issue();db.prepare("UPDATE human_users SET status='disabled' WHERE id='admin'").run();
+ assert.equal(await isTeamTemporaryPassword(env.CONTROL_DB,email,pending),false);
+});

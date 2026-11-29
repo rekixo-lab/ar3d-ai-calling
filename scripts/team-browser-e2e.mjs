@@ -77,6 +77,33 @@ try{
   assert.equal(await get(ownerPage,area),200,area);
   assert.equal(await get(memberPage,area),200,area);
  }
+ await ownerPage.getByRole('button',{name:'Refresh team'}).click();
+ await ownerPage.getByRole('button',{name:'Reset password',exact:true}).click();
+ await ownerPage.getByLabel('Your current authenticator code').last().fill(await nextCode(ownerSecret));
+ await ownerPage.getByRole('button',{name:'Confirm reset password'}).click();
+ const temp=await ownerPage.getByLabel('Temporary password',{exact:true}).inputValue();
+ assert.match(temp,/^AR3D-TEMP-[a-f0-9]{32}$/);
+ await ownerPage.context().grantPermissions(['clipboard-read','clipboard-write']);
+ await ownerPage.getByRole('button',{name:'Copy password'}).click();
+ assert.equal(await ownerPage.evaluate(()=>navigator.clipboard.readText()),temp);
+ assert.equal(await get(memberPage,'team'),401);
+ assert.equal(await post(memberPage,'login',{email:boss,password:bossPassword}),401);
+ const resetting=await browser.newPage();
+ await resetting.goto(origin+'/app');
+ await resetting.getByLabel('Email address').fill(boss);
+ await resetting.getByLabel('Password',{exact:true}).fill(temp);
+ await resetting.getByRole('button',{name:'Sign in',exact:true}).click();
+ const personal='New-boss-personal-password-42';
+ await resetting.getByLabel('New password (12').fill(personal);
+ await resetting.getByLabel('Confirm new password').fill(personal);
+ await resetting.getByLabel('Your authenticator code').fill(await nextCode(bossSecret));
+ await resetting.getByRole('button',{name:'Save new password'}).click();
+ await resetting.getByText('Password changed.',{exact:false}).waitFor();
+ assert.equal(await get(memberPage,'team'),401);
+ assert.equal(await post(resetting,'login',{email:boss,password:temp}),401);
+ assert.equal(await post(resetting,'login',{email:boss,password:bossPassword}),401);
+ await memberPage.goto('about:blank');
+ await signIn(memberPage,boss,bossSecret,personal);
  const other=await invite(memberPage,'next@example.invalid',bossSecret);
  await memberPage.getByRole('button',{name:'Cancel invitation',exact:true}).click();
  await memberPage.getByLabel('Your current authenticator code').last().fill(await nextCode(bossSecret));
@@ -90,6 +117,6 @@ try{
  await ownerPage.getByText(boss,{exact:true}).waitFor({state:'detached'});
  assert.equal((await get(memberPage,'team')),401);
  assert.equal((await get(ownerPage,'team')),200);
- assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tenant_audit_events WHERE action LIKE 'team.%'").get().n,5);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tenant_audit_events WHERE action LIKE 'team.%'").get().n,7);
  console.log('Team browser flow passed with separate accounts, authenticators and browser contexts.');
 }finally{Date.now=realClock;await browser.close();server.close();f.close()}

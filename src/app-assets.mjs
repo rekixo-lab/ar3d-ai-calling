@@ -83,6 +83,7 @@ function login(emailValue='',message=''){
   e.preventDefault();if(submit.disabled)return;submit.disabled=true;
   try{
    const res=await api('/v1/human/login','POST',{email:email.value,password:pass.value});
+   if(res.passwordResetRequired){teamPasswordView(email.value,pass.value);pass.value='';return}
    if(res.mfaRequired){mfaChallengeView(res.challenge);return}
    await load();
   }catch(err){asError(err)}
@@ -91,6 +92,19 @@ function login(emailValue='',message=''){
  root.append(div('auth',div('card',title('AR3D AI Calling','h1'),
   node('p',{class:'muted',text:'Sign in to your dashboard with your email and password.'}),
   message?node('p',{class:'note',role:'status',text:message}):null,div('stack',form))));
+}
+function teamPasswordView(email,temporaryPassword){
+ const password=input('newPassword','password'),again=input('confirmPassword','password'),code=teamCode();
+ for(const field of [password,again]){field.autocomplete='new-password';field.minLength=12;field.maxLength=128}
+ const form=teamForm('Save new password',[lab('New password (12 or more characters)',password),
+  lab('Confirm new password',again),lab('Your authenticator code',code)],async()=>{
+  if(password.value!==again.value)throw Error('The two passwords must match.');
+  await api('/v1/human/team/finish-password-reset','POST',{email,temporaryPassword,password:password.value,code:code.value});
+  openSignIn(email,'Password changed. Sign in with your new password and the next code from your authenticator.');
+ });
+ root.replaceChildren(div('auth',div('card',title('Choose your password','h1'),node('p',{text:email}),form,
+  btn('Back to sign in',()=>openSignIn(email),true))));
+ password.focus();
 }
 function mfaChallengeView(challenge){
   root.replaceChildren();
@@ -718,14 +732,20 @@ async function teamPanel(main){
   return btn(label,()=>{
    const code=teamCode();
    confirmation.replaceChildren(div('card',title(label+' · '+row.email),teamForm('Confirm '+label.toLowerCase(),
-    [lab('Your current authenticator code',code)],async()=>{
-     await api('/v1/human/team/'+action,'POST',{id:row.id,code:code.value});await teamPanel(main);
+    [action==='reset-password'?node('p',{text:'This signs the member out and replaces their password with a single-use temporary password valid for 30 minutes.'}):null,lab('Your current authenticator code',code)],async()=>{
+     const res=await api('/v1/human/team/'+action,'POST',{id:row.id,code:code.value});
+     if(action!=='reset-password'){await teamPanel(main);return}
+     const field=input('temporaryPassword','text');field.readOnly=true;field.autocomplete='off';field.value=res.temporaryPassword;
+     confirmation.replaceChildren(div('card',title('Temporary password for '+row.email),lab('Temporary password',field),
+      node('p',{text:'Valid until '+formatIst(res.expiresAt)+'. Share privately. Sign in at '+location.origin+'/app with this password to choose a personal password using the member’s authenticator.'}),
+      btn('Copy password',async()=>{try{await navigator.clipboard.writeText(field.value);notice('Temporary password copied.')}catch{field.focus();field.select();notice('Password selected. Use Copy on your device.')}}),
+      btn('Done',()=>confirmation.replaceChildren(),true)));
     }),btn('Cancel',()=>confirmation.replaceChildren(),true)));
    code.focus();
   },true);
  }
  output.append(table(['Email','Status','Invited by','Last sign-in','Action'],[
-  ...data.members.map(m=>[m.email,'active',m.invitedBy||'—',formatIst(m.lastSignIn),m.id===state.me.id?'You':manage(m,'remove','Remove access')]),
+  ...data.members.map(m=>[m.email,'active',m.invitedBy||'—',formatIst(m.lastSignIn),m.id===state.me.id?'You':div('actions',manage(m,'reset-password','Reset password'),manage(m,'remove','Remove access'))]),
   ...data.pending.map(i=>[i.email,'Pending',i.invitedBy,'—',manage(i,'cancel','Cancel invitation')])
  ]));
  main.replaceChildren(div('card',title('Add a team member'),node('p',{text:'Super Admins can manage all clients, calling, credits and team access. Share the private invitation only with the member.'}),invite),
