@@ -21,7 +21,7 @@ export const guideIntros = {
  'top-ai-call-center-companies-india':'Compare coverage, escalation ownership and completed cases per staffed hour. Include failed transfers and after-hours calls in the sample.',
  'voice-ai-for-bfsi-india':'Keep a banking or insurance script narrow. A service notice can direct the verified customer to the official channel, while account disputes, product advice and credit decisions need authorised staff.',
  'best-telecalling-apps-india':'Have a representative start from a pending callback on a phone screen, record the outcome and find the next task. Count unnecessary steps and missing context.',
- 'exotel-vs-knowlarity-vs-ozonetel-vs-myoperator':'Give each telephony provider the same list of routing scenarios. Ask for written number, portability, concurrency and billing terms and test one busy or unavailable destination.',
+ 'comparing-indian-cloud-telephony-providers':'Give each telephony provider the same list of routing scenarios. Ask for written number, portability, concurrency and billing terms and test one busy or unavailable destination.',
  'vapi-vs-bolna-vs-retell-for-india':'Use a common phone route, language script and interruption test when comparing voice platforms. Keep latency from the carrier separate from delay in the dialogue and speech pipeline.',
  'neodove-vs-telecrm-vs-ai-calling':'Separate contact management from conversation automation. Test lead assignment, callback ownership and CRM export, then check what additional service conducts the actual dialogue.',
  'ai-voice-agent-use-cases-india':'Distinguish a one-way notice, a structured survey and a transaction requiring confirmed availability. Each needs a different definition of success and a different fallback.',
