@@ -71,7 +71,7 @@ export async function handleWhatsAppWebhook(req,env,{now=Date.now()}={}){
    const token=url.searchParams.get('hub.verify_token'),challenge=url.searchParams.get('hub.challenge');
    if(url.searchParams.get('hub.mode')!=='subscribe'||!token||token.length>256||!/^\d{1,100}$/.test(challenge||''))return fail('invalid verification',403);
    const row=await env.CONTROL_DB.prepare('SELECT tenant_id FROM whatsapp_connections WHERE verify_token_hash=? LIMIT 1').bind(await sha256hex(token)).first();
-   if(!row)return fail('verification failed',403);
+   if(!row&&!await env.CONTROL_DB.prepare('SELECT id FROM whatsapp_platform WHERE id=1 AND verify_token_hash=?').bind(await sha256hex(token)).first())return fail('verification failed',403);
    // GET proves callback configuration; readiness additionally requires a signed POST.
    return new Response(challenge,{headers:{'Content-Type':'text/plain','Cache-Control':'no-store'}});
   }

@@ -167,7 +167,7 @@ function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-callin
       else if(sql.includes('sqlite_master')) rows=tableNames.map(name=>({name}));
       else if(sql.includes('PRAGMA')) {
         const table=sql.match(/PRAGMA table_info\(([^)]+)\)/)?.[1];
-        if(['whatsapp_connections','whatsapp_webhook_batches','whatsapp_dispatch_ticks','tenant_industry_profiles','ai_flow_definitions','ai_flow_snapshots','ai_flow_preview_reviews','industry_launch_requests','calling_dispatch_pause_events','school_audio_preparations','industry_campaigns','industry_campaign_candidates','industry_recipient_reviews','industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','properties','property_assets','campaign_property_settings','campaign_properties','property_media_shares','whatsapp_rules','whatsapp_permissions','whatsapp_threads','whatsapp_messages','whatsapp_inbound_messages','whatsapp_event_receipts'].includes(table))
+        if(['whatsapp_connections','whatsapp_webhook_batches','whatsapp_dispatch_ticks','tenant_industry_profiles','ai_flow_definitions','ai_flow_snapshots','ai_flow_preview_reviews','industry_launch_requests','calling_dispatch_pause_events','school_audio_preparations','whatsapp_platform','industry_campaigns','industry_campaign_candidates','industry_recipient_reviews','industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','properties','property_assets','campaign_property_settings','campaign_properties','property_media_shares','whatsapp_rules','whatsapp_permissions','whatsapp_threads','whatsapp_messages','whatsapp_inbound_messages','whatsapp_event_receipts'].includes(table))
           rows=REQUIRED_COLUMNS[control?'CONTROL_DB':'CRM_DB'][table].map(name=>({name}));
         else if(sql.includes('provider_balance_snapshots')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_balance_snapshots.map(name=>({name}));
         else if(sql.includes('provider_balance_covered_calls')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_balance_covered_calls.map(name=>({name}));
@@ -688,4 +688,10 @@ test('notice migration is recognized only against the complete previous schema',
  checkNoticeJobTriggers(rows);
  assert.throws(()=>checkNoticeJobTriggers(rows.slice(1)),/Notice job safety trigger/);
  assert.equal(readFileSync('.github/workflows/deploy-production.yml','utf8').split('0031_industry_notice_jobs.sql').length-1,2);
+});
+
+test('preflight accepts the isolated WhatsApp platform settings upgrade',async()=>{
+ const controlTables=REQUIRED_TABLES.CONTROL_DB.filter(name=>name!=='whatsapp_platform');
+ const result=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,apiFetch:cloudflareMock({controlTables,crmTables:REQUIRED_TABLES.CRM_DB})});
+ assert.equal(verifiedSchemaState(result.modes),'control_whatsapp_platform_upgrade');
 });
