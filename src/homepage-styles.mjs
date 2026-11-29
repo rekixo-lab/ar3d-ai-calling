@@ -16,7 +16,7 @@ p,small{color:var(--muted)}
 em{color:var(--purple);font-style:normal}
 svg{width:18px;height:18px;flex:none}
 header{position:sticky;top:0;z-index:5;padding:12px 20px 0;pointer-events:none}
-.topbar{pointer-events:auto;max-width:1160px;margin:auto;display:flex;align-items:center;gap:24px;height:60px;padding:0 8px 0 22px;background:#fffffff5;border:1px solid var(--line);border-radius:40px;box-shadow:0 3px 12px #15121e0c;font-size:14px}
+.topbar{pointer-events:auto;max-width:1160px;margin:auto;display:flex;align-items:center;gap:24px;height:60px;padding:0 8px 0 20px;background:#fffffff5;border:1px solid var(--line);border-radius:40px;box-shadow:0 3px 12px #15121e0c;font-size:14px}
 .wordmark{font-size:20px;letter-spacing:-1.4px}
 .wordmark span{color:var(--purple)}
 nav{display:flex;align-items:center;gap:28px}
@@ -32,7 +32,7 @@ nav{display:flex;align-items:center;gap:28px}
 .language-badge span,.hero-inner>small{color:var(--muted)}
 .language-badge a{color:var(--purple);border-left:1px solid var(--line);padding-left:12px}
 .language-badge .sound{border-radius:50%;background:var(--purple);color:white;padding:1px 6px}
-.hero h1{font-size:clamp(48px,6.1vw,80px);line-height:1;letter-spacing:-.062em;margin-top:24px}
+.hero h1{font-size:clamp(48px,6.1vw,76px);font-weight:600;line-height:1.02;letter-spacing:-.045em;margin-top:24px}
 .subtitle{font-size:clamp(24px,3vw,40px);line-height:1.2;font-weight:600;letter-spacing:-.05em;margin:12px 0 28px}
 
 .channel-strip,.channel-tabs{display:flex}
@@ -150,7 +150,7 @@ nav a:hover,.foot-links a:hover{text-decoration:underline}
 .language-badge{padding:0;background:none;border:0;box-shadow:none;gap:8px;font-size:13px}
 .language-badge .sound,.language-badge a,.channel-strip,.suggest,.build b,#dictate span{display:none}
 .hero h1{font-size:11.5vw;max-width:9em;margin-top:20px;line-height:1.02}
-.subtitle{font-size:4.05vw;margin:12px 0 0;letter-spacing:-.045em}
+.subtitle{font-size:4.35vw;margin:12px 0 0;letter-spacing:-.015em}
 .hero-note{border:0;background:none;box-shadow:none;padding:0;font-size:14px}
 .hero-inner>small{font-size:13px}
 #builder{position:relative;padding:18px 20px 16px;border:0;border-radius:24px;margin:34px 0 18px}
