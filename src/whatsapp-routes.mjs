@@ -1,3 +1,4 @@
+import {signupConfig,platformSettings,exchangeSignup,enableSignupNumber} from './whatsapp-signup.mjs';
 import {mutationOriginAllowed} from './human-auth.mjs';
 import {getCampaignProperties,getProperty,matchCampaignProperties} from './property-catalog.mjs';
 import {UUID,iso,text,validId,validLanguage,validTemplateName,json,fail,boundedText,memberFor,encryptCredentials,decryptCredentials,graphRequest,fetchTemplates,templatesFor,selectedTemplate,publicRules,publicConnection,leadEligibility,leadPreferences,audit,resolveCrmDb,sha256hex,randomToken,PENDING_INBOUND_SQL} from './whatsapp-core.mjs';
@@ -31,9 +32,9 @@ async function overview(req,env,user,member,db,tid,{now}){
   db.prepare('SELECT lead_id AS leadId,paused,last_inbound_at AS lastInboundAt FROM whatsapp_threads WHERE tenant_id=? ORDER BY updated_at DESC LIMIT 100').bind(tid).all()
  ]);
  const canEdit=member.role==='client_admin';
- return json({tenantId:tid,canEdit,canConnect:user.globalRole==='super_admin',connection:publicConnection(connection),rules:publicRules(rules),templates:templatesFor(connection),messages:messages.results||[],inbox:inbox.results||[],permissions:permissions.results||[],leads:leads.results||[],campaigns:campaigns.results||[],visits:visits.results||[],threads:(threads.results||[]).map(t=>({...t,paused:!!t.paused})),setup:{canConnect:user.globalRole==='super_admin',credentialStorageReady:String(env.MFA_ENCRYPTION_KEY||'').length>=32,webhookUrl:new URL('/v1/provider/whatsapp',req.url).href,requirements:[accountNotice,'Automatic messages use six numbered body parameters. Property: customer, business, property, price, location, details link. Visit: customer, business, property, visit time, location, details link.','Customer permission is recorded from existing forms or CRM evidence. The calling script is unchanged.']}});
+ return json({tenantId:tid,canEdit,canConnect:user.globalRole==='super_admin',connection:publicConnection(connection),rules:publicRules(rules),templates:templatesFor(connection),messages:messages.results||[],inbox:inbox.results||[],permissions:permissions.results||[],leads:leads.results||[],campaigns:campaigns.results||[],visits:visits.results||[],threads:(threads.results||[]).map(t=>({...t,paused:!!t.paused})),setup:{signup:canEdit?await signupConfig(env):null,canConnect:user.globalRole==='super_admin',credentialStorageReady:String(env.MFA_ENCRYPTION_KEY||'').length>=32,webhookUrl:new URL('/v1/provider/whatsapp',req.url).href,requirements:[accountNotice,'Automatic messages use six numbered body parameters. Property: customer, business, property, price, location, details link. Visit: customer, business, property, visit time, location, details link.','Customer permission is recorded from existing forms or CRM evidence. The calling script is unchanged.']}});
 }
-async function connect(req,env,tid,data,user,{now,fetcher}){
+async function connect(req,env,tid,data,user,{now,fetcher},signup=false){
  const started=Date.now(),clock=()=>now+Math.max(0,Date.now()-started);
  const prior=await env.CONTROL_DB.prepare('SELECT revision FROM whatsapp_connections WHERE tenant_id=?').bind(tid).first();
  if(!validId(data.messagingAccountId)||!validId(data.phoneNumberId))return fail('invalid Meta account or phone ID');
@@ -45,8 +46,13 @@ async function connect(req,env,tid,data,user,{now,fetcher}){
  const numbers=await graphRequest('/'+data.messagingAccountId+'/phone_numbers?fields=id,display_phone_number,verified_name,status,code_verification_status&limit=100',accessToken,{fetcher});
  const number=(numbers.data||[]).find(x=>String(x.id)===data.phoneNumberId);
  if(!number)return fail('This number does not belong to the supplied Meta messaging account',409);
- if(number.status&&number.status!=='CONNECTED')return fail('Complete phone number registration in Meta before connecting',409);
+ if(!signup&&number.status&&number.status!=='CONNECTED')return fail('Complete phone number registration in Meta before connecting',409);
  if(number.code_verification_status&&number.code_verification_status!=='VERIFIED')return fail('Complete phone ownership verification in Meta first',409);
+ if(signup){
+  const owner=await env.CONTROL_DB.prepare('SELECT tenant_id FROM whatsapp_connections WHERE phone_number_id=?').bind(data.phoneNumberId).first();
+  if(owner&&owner.tenant_id!==tid)return fail('Number already connected to another client',409);
+  await enableSignupNumber(data,number,accessToken,fetcher);
+ }
  const templates=await fetchTemplates(data.messagingAccountId,accessToken,fetcher);
  const encrypted=await encryptCredentials(env,tid,{accessToken,appSecret});
  const hash=await sha256hex(verifyToken),stamp=clock();
@@ -55,6 +61,7 @@ async function connect(req,env,tid,data,user,{now,fetcher}){
  const saved=await env.CONTROL_DB.prepare(`INSERT INTO whatsapp_connections(tenant_id,messaging_account_id,phone_number_id,display_phone,verified_name,status,credentials_ciphertext,verify_token_hash,templates_json,connected_at,updated_at,revision)
  SELECT ?,?,?,?,?,'connected',?,?,?,?,?,1 WHERE COALESCE((SELECT revision FROM whatsapp_connections WHERE tenant_id=?),0)=? ON CONFLICT(tenant_id) DO UPDATE SET messaging_account_id=excluded.messaging_account_id,phone_number_id=excluded.phone_number_id,display_phone=excluded.display_phone,verified_name=excluded.verified_name,status='connected',credentials_ciphertext=excluded.credentials_ciphertext,verify_token_hash=excluded.verify_token_hash,templates_json=excluded.templates_json,webhook_verified_at=NULL,connected_at=excluded.connected_at,updated_at=excluded.updated_at,revision=whatsapp_connections.revision+1 WHERE whatsapp_connections.revision=?`).bind(tid,data.messagingAccountId,data.phoneNumberId,text(number.display_phone_number,50),text(number.verified_name,160),encrypted,hash,JSON.stringify(templates),date,date,tid,prior?.revision||0,prior?.revision||0).run();
  if(saved.meta.changes!==1)return fail('WhatsApp connection changed. Refresh and try again.',409);
+ if(signup)return json({saved:true});
  return json({saved:true,verifyToken,webhookUrl:new URL('/v1/provider/whatsapp',req.url).href,webhookVerified:false,notice:accountNotice});
 }
 async function saveRules(env,db,tid,data,user,{now}){
@@ -133,12 +140,19 @@ export async function handleWhatsAppRequest(req,env,user,{now=Date.now(),fetcher
   let data;
   if(req.method==='GET')data=Object.fromEntries(url.searchParams);
   else{if(!req.headers.get('content-type')?.startsWith('application/json'))return fail('JSON required');data=JSON.parse(await boundedText(req));}
+  if(data?.action==='platform_settings')return await platformSettings(req,env,user,data,now);
   if(!data||typeof data!=='object'||Array.isArray(data)||!UUID.test(data.tenantId||''))return fail('invalid tenant');
   const tid=data.tenantId,member=await memberFor(env,user,tid,req.method==='POST',{now});if(!member)return fail('forbidden',403);
   const db=resolveCrmDb(env,member);
   if(req.method==='GET')return await overview(req,env,user,member,db,tid,{now});
   const action=data.action;
   if(['connect','sync_templates','pause_connection','resume_connection'].includes(action)&&user.globalRole!=='super_admin')return fail('Super Admin connects the Meta account',403);
+  if(action==='finish_signup'){
+   if(!validId(data.messagingAccountId)||!validId(data.phoneNumberId)||typeof data.code!=='string'||!data.code.length||data.code.length>4096||!/^\d{6}$/.test(data.pin||''))return fail('Invalid signup details or six-digit registration PIN');
+   const credentials=await exchangeSignup(env,data.code,fetcher);
+   if(!credentials)return fail('Super Admin must configure Meta signup first',409);
+   return await connect(req,env,tid,{messagingAccountId:data.messagingAccountId,phoneNumberId:data.phoneNumberId,pin:data.pin,...credentials},user,{now,fetcher},true);
+  }
   if(action==='connect')return await connect(req,env,tid,data,user,{now,fetcher});
   if(action==='sync_templates'){
    const connection=await env.CONTROL_DB.prepare('SELECT * FROM whatsapp_connections WHERE tenant_id=?').bind(tid).first();if(!connection)return fail('WhatsApp is not connected',409);

@@ -422,3 +422,40 @@ test('a template cache refresh racing a reconnect cannot overwrite the new accou
  assert.equal(result.sent,false);assert.equal(posts,0);assert.equal(f.control.sqlite.prepare('SELECT templates_json FROM whatsapp_connections WHERE tenant_id=?').get(T).templates_json,'[]');
  assert.equal(f.db.sqlite.prepare('SELECT status FROM whatsapp_messages WHERE id=?').get(m.id).status,'pending_setup');
 });
+
+test('one platform setup onboards client numbers using scoped Meta signup codes',async()=>{
+ const f=fixture(), admin=verifiedAdmin(f);
+ const settings={action:'platform_settings',appId:'12345000',configId:'23456000',appSecret:'b'.repeat(32)};
+ const call=(data,actor=user,opts={})=>handleWhatsAppRequest(request(data),f.env,actor,{now:NOW,...opts});
+ assert.equal((await call(settings)).status,403);
+ const configured=await (await call(settings,admin)).json();
+ assert.equal(configured.configured,true);
+ const url=new URL(configured.webhookUrl);
+ url.search=new URLSearchParams({'hub.mode':'subscribe','hub.challenge':'123','hub.verify_token':configured.verifyToken});
+ assert.equal(await (await handleWhatsAppWebhook(new Request(url),f.env)).text(),'123');
+ const overview=await (await handleWhatsAppRequest(request({tenantId:T},'GET'),f.env,user,{now:NOW})).json();
+ assert.deepEqual(overview.setup.signup,{appId:settings.appId,configId:settings.configId});
+ assert.ok(!JSON.stringify(overview).includes(settings.appSecret));
+ const data={action:'finish_signup',tenantId:T,code:'single-use-code',messagingAccountId:'123456789',phoneNumberId:'987654321',pin:'543210'};
+ const endpoints=[];
+ const fetcher=async(url,options)=>{
+  endpoints.push(new URL(url).pathname.split('/').pop());
+  if(url.endsWith('/access_token')){
+   assert.equal(options.body.get('client_secret'),settings.appSecret);
+   return Response.json({access_token:'tenant-specific-code-exchange-token'});
+  }
+  if(url.includes('/phone_numbers?'))return Response.json({data:[{id:data.phoneNumberId,display_phone_number:'+919876543210',status:'PENDING',code_verification_status:'VERIFIED'}]});
+  if(url.endsWith('/register'))assert.equal(JSON.parse(options.body).pin,data.pin);
+  if(url.includes('/message_templates?'))return templateResponse();
+  return Response.json({success:true});
+ };
+ assert.equal((await call({...data,tenantId:OTHER},user,{fetcher})).status,403);
+ assert.deepEqual(endpoints,[]);
+ const connected=await call(data,user,{fetcher});
+ assert.deepEqual(await connected.json(),{saved:true});
+ assert.deepEqual(endpoints,['access_token','phone_numbers','register','subscribed_apps','message_templates']);
+ const stored=f.control.sqlite.prepare('SELECT * FROM whatsapp_connections').get();
+ assert.equal(stored.tenant_id,T);
+ assert.equal(stored.phone_number_id,data.phoneNumberId);
+ assert.equal(stored.webhook_verified_at,null);
+});

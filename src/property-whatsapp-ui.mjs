@@ -34,7 +34,64 @@ function pwFormAction(form,button,task){
   try{await task()}catch(error){notice(pwError(error),true)}finally{busy=false;button.disabled=false}
  });
 }
+async function whatsappPlatformPanel(content){
+ const card=div('card',title('WhatsApp platform setup','h3'));
+ content.append(card);
+ const endpoint='/v1/human/whatsapp';
+ function show(saved){
+  card.replaceChildren(title('WhatsApp platform setup','h3'));
+  if(saved.configured){
+   card.append(node('p',{text:'Meta app '+saved.appId+' is saved for all companies. In Meta, verify this callback and subscribe to messages once.'}),
+    lab('Callback URL',node('input',{class:'field',value:saved.webhookUrl,readonly:'readonly'})),
+    lab('Webhook verify token',node('input',{class:'field',type:'password',value:saved.verifyToken,readonly:'readonly'})));
+   return;
+  }
+  const app=pwField('appId','text','',true),config=pwField('configId','text','',true),secret=pwField('appSecret','password','',true);
+  const save=node('button',{type:'submit',class:'btn',text:'Save platform setup'});
+  const form=node('form',{},[lab('Meta App ID',app),lab('Embedded Signup configuration ID',config),lab('Meta App Secret',secret),save]);
+  card.append(node('p',{text:'Use the Meta app approved for client onboarding. Add this site to its allowed JavaScript SDK domains.'}),form);
+  pwFormAction(form,save,async()=>show(await api(endpoint,'POST',{action:'platform_settings',appId:app.value.trim(),configId:config.value.trim(),appSecret:secret.value.trim()})));
+ }
+ show(await api(endpoint+'?action=platform_settings'));
+}
+
+let signupSdk;
+function loadSignupSdk(appId){
+ if(!signupSdk)signupSdk=new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  script.src='https://connect.facebook.net/en_US/sdk.js';
+  script.onload=()=>{try{window.FB.init({appId,version:'v27.0',xfbml:false});resolve(window.FB)}catch(e){reject(e)}};
+  script.onerror=()=>reject(Error('Could not load Meta signup. Refresh and try again.'));
+  document.head.append(script);
+ }).catch(e=>{signupSdk=null;throw e});
+ return signupSdk;
+}
+
+function signupWithMeta(sdk,configId){
+ return new Promise((resolve,reject)=>{
+  let code,details;
+  const timer=setTimeout(()=>finish(Error('Signup timed out. Please try again.')),600000);
+  function finish(error){
+   clearTimeout(timer);window.removeEventListener('message',receive);
+   if(error)reject(error);else resolve({code,messagingAccountId:details.waba_id,phoneNumberId:details.phone_number_id});
+  }
+  function receive(event){
+   if(!['https://www.facebook.com','https://web.facebook.com'].includes(event.origin))return;
+   let msg=event.data;
+   try{if(typeof msg==='string')msg=JSON.parse(msg)}catch{return}
+   if(msg?.type!=='WA_EMBEDDED_SIGNUP')return;
+   if(['ERROR','CANCEL'].includes(msg.event)){finish(Error('Meta signup was interrupted. Please try again.'));return}
+   if(msg.event==='FINISH'&&msg.data?.waba_id&&msg.data?.phone_number_id){details=msg.data;if(code)finish()}
+  }
+  window.addEventListener('message',receive);
+  try{sdk.login(result=>{
+   code=result?.authResponse?.code;
+   if(!code)finish(Error('Meta did not authorize the connection.'));else if(details)finish();
+  },{config_id:configId,response_type:'code',override_default_response_type:true,extras:{setup:{},sessionInfoVersion:'3'}})}catch(e){finish(e)}
+ });
+}
 async function propertyWhatsAppAdminPanel(content,client,section){
+ if(section==='whatsapp')await whatsappPlatformPanel(content);
  const controls=div('card'),area=div('stack');content.append(controls,area);
  const search=pwField('propertyWhatsAppCompanySearch','search','Find company by name or email');search.maxLength=80;
  const company=pwSelect('propertyWhatsAppCompany',[]);company.setAttribute('aria-label','Property and WhatsApp company');
@@ -236,7 +293,7 @@ async function whatsappFollowupPanel(tenantId,content,role){
   const c=snapshot.connection||{status:'not_connected'},canEdit=manager&&snapshot.canEdit!==false;
   top.replaceChildren(div('row between',title('WhatsApp Follow-up'),pwStatus(c.status)),
    node('p',{class:'muted',text:'Property details, scheduled follow-ups and customer replies for this company.'}),
-   node('p',{class:ready()?'note ready-note':'note',role:'status',text:ready()?'WhatsApp is connected. Choose approved templates and save your follow-up rules.':c.status==='connected'?'Account connected. Finish webhook verification in Meta to receive replies and delivery status.':'WhatsApp setup is pending. You can prepare properties and save your follow-up settings now.'}),
+   node('p',{class:ready()?'note ready-note':'note',role:'status',text:ready()?'WhatsApp is connected. Choose approved templates and save your follow-up rules.':c.status==='connected'?(snapshot.setup?.signup?'Account connected. Send a test WhatsApp message to this number to verify incoming replies.':'Account connected. Finish webhook verification in Meta and send a test message to this number.'):'WhatsApp setup is pending. You can prepare properties and save your follow-up settings now.'}),
    ...(c.displayPhone?[node('p',{text:'Business number: '+c.displayPhone+(c.verifiedName?' · '+c.verifiedName:'')})]:[]),
    div('formrow',refresh,...(canEdit?[btn('Pause automatic follow-ups',async()=>{
     try{await action('save_rules',{baseRevision:snapshot.rules?.revision||0,rules:{...rulesValue(snapshot.rules),enabled:false}});notice('Automatic follow-ups paused.');await load()}catch(e){notice(pwError(e),true)}
@@ -250,6 +307,22 @@ async function whatsappFollowupPanel(tenantId,content,role){
  function renderConnection(c){
   setup.replaceChildren();
   const card=div('card',title('Account connection','h3'));
+  const signup=snapshot.setup?.signup;
+  if(signup&&manager){
+   const pin=pwField('registrationPin','password','6 digits',true);
+   pin.pattern='[0-9]{6}';pin.maxLength=6;pin.inputMode='numeric';
+   const submit=node('button',{type:'submit',class:'btn',text:'Choose or add a number with Meta'});
+   const form=node('form',{},[lab('Registration PIN for a new number',pin),submit]);
+   card.append(node('p',{text:'Choose the business number for this company in Meta. A new number uses the six-digit registration PIN you enter here.'}),form);
+   submit.disabled=true;
+   loadSignupSdk(signup.appId).then(()=>{submit.disabled=false}).catch(e=>card.append(node('p',{text:pwError(e)})));
+   pwFormAction(form,submit,async()=>{
+    const selected=await signupWithMeta(window.FB,signup.configId);
+    await action('finish_signup',{...selected,pin:pin.value});pin.value='';
+    notice('Number connected. Send a test WhatsApp message to this number to verify replies.');await load();
+   });
+   if(!snapshot.setup.canConnect){setup.append(card);return}
+  }
   const requirements=snapshot.setup?.requirements||[];
   if(snapshot.setup?.canConnect&&requirements.length)card.append(node('ul',{},requirements.map(x=>node('li',{text:typeof x==='string'?x:x.label||x.message||''}))));
   const webhook=snapshot.setup?.webhookUrl||'';

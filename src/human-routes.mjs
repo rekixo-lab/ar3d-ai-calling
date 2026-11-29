@@ -1,3 +1,4 @@
+import {listClientApplications} from './client-applications.mjs';
 import {teamRoute} from './team-routes.mjs';
 import {handleScriptedPhoneAdmin} from './scripted-phone-pilot.mjs';
 import {handleScriptedCallingRequest} from './scripted-campaign-routes.mjs';
@@ -289,8 +290,8 @@ async function addAgent(req,env,user){
 }
 export async function handleHumanRequest(req,env){
   const u=new URL(req.url),path=u.pathname,method=req.method;
-  if(path==='/app'&&method==='GET')return new Response(html,{headers:{...headers,'Permissions-Policy':'camera=(),microphone=(self)','Content-Type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
-  if(path==='/app/simulator'&&method==='GET')return new Response(simulatorHtml,{headers:{...headers,'Permissions-Policy':'camera=(),microphone=(self)','Content-Type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+  if(path==='/app'&&method==='GET')return new Response(html,{headers:{...headers,'Permissions-Policy':'camera=(),microphone=(self)','Content-Type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'self' https://connect.facebook.net; frame-src https://www.facebook.com; style-src 'self'; connect-src 'self' https://www.facebook.com https://graph.facebook.com; img-src 'self' https://www.facebook.com blob:; media-src 'self' blob:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+  if(path==='/app/simulator'&&method==='GET')return new Response(simulatorHtml,{headers:{...headers,'Permissions-Policy':'camera=(),microphone=(self)','Content-Type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
   if(path==='/app/assets/simulator.js'&&method==='GET')return new Response(simulatorJs,{headers:{...headers,'Content-Type':'text/javascript;charset=utf-8'}});
   if(path==='/app/assets/simulator.css'&&method==='GET')return new Response(simulatorCss,{headers:{...headers,'Content-Type':'text/css;charset=utf-8'}});
   if(path==='/app/assets/app.js'&&method==='GET')return new Response(js,{headers:{...headers,'Content-Type':'text/javascript;charset=utf-8'}});
@@ -317,6 +318,7 @@ export async function handleHumanRequest(req,env){
     if(path==='/v1/human/logout'&&method==='POST')return await logout(req,env);
     const user=await getSession(req,env.CONTROL_DB);
     if(!user)return fail('sign in required',401);
+    if(path==='/v1/human/client-applications')return await listClientApplications(req,env,user);
     const properties=await handlePropertyCatalog(req,env,user);
     if(properties)return properties;
     const whatsapp=await handleWhatsAppRequest(req,env,user);

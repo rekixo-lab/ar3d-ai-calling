@@ -1,3 +1,4 @@
+import {publicLanding} from '../src/client-applications.mjs';
 /** Synthetic localhost-only UI checks. No real credentials, messages or provider requests. */
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -13,7 +14,11 @@ const reply=(res,status,body,type='application/json')=>{res.writeHead(status,{'C
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://127.0.0.1'),path=u.pathname,admin=(req.headers.cookie||'').includes('scenario=admin');
-  if(path==='/app')return reply(res,200,html,'text/html');
+  if(path==='/favicon.svg'){
+      const icon=await publicLanding(new Request('http://localhost/favicon.svg'),{});
+      return reply(res,icon.status,await icon.text(),icon.headers.get('Content-Type'));
+    }
+    if(path==='/app')return reply(res,200,html,'text/html');
   if(path==='/app/assets/app.js')return reply(res,200,js,'text/javascript');
   if(path==='/app/assets/style.css')return reply(res,200,css,'text/css');
   if(path==='/favicon.ico')return reply(res,204,'');
@@ -38,13 +43,15 @@ const server=http.createServer(async(req,res)=>{
    return reply(res,200,{tenantId:tid,campaignId:C,...mapping,properties:properties.filter(p=>mapping.propertyIds.includes(p.id))});
   }
   if(path==='/v1/human/whatsapp'){
+   if(u.searchParams.get('action')==='platform_settings')return reply(res,200,{configured:false});
    if(req.method==='POST'){
     assert.equal(tid,A);
+    if(body.action==='finish_signup'){assert.equal(admin,false);assert.equal(body.messagingAccountId,'123456');assert.equal(body.phoneNumberId,'234567');assert.equal(body.code,'test-signup-code');return reply(res,200,{saved:true});}
     if(body.action==='save_rules'){assert.equal(body.rules.enabled,false);savedRules={...body.rules,revision:1};return reply(res,200,{saved:true});}
     if(body.action==='connect'){assert.equal(admin,true);assert.equal(body.accessToken,'synthetic-token-no-provider-access');connected=true;return reply(res,200,{saved:true,verifyToken:'synthetic-verify-token-shown-once',webhookUrl:'https://example.invalid/v1/provider/whatsapp'});}
     throw Error('Unexpected synthetic mutation '+body.action);
    }
-   return reply(res,200,{canEdit:admin||tid===A,connection:{status:connected?'connected':'not_connected',displayPhone:connected?'+919999999999':'',webhookVerified:false,revision:connected?1:0},templates:[],rules:savedRules||{enabled:false,firstDelayMinutes:10,secondDelayHours:48,secondEnabled:false,visitReminderEnabled:false,templateName:'',templateLanguage:'hi',dailyLimit:100,revision:0},messages:[{id:'88888888-8888-4888-8888-888888888888',leadId:L,leadName:'Synthetic buyer',kind:'property_details',status:'submitted',dueAt:'2026-11-26T13:00:00Z'}],inbox:[],permissions:[],leads:[{id:L,name:'Synthetic buyer',mobile:'+919999999990',interestStatus:'interested'}],campaigns:[{id:C,name:'November enquiries'}],visits:[],setup:{canConnect:admin,webhookUrl:'https://example.invalid/v1/provider/whatsapp',requirements:[]}});
+   return reply(res,200,{canEdit:admin||tid===A,connection:{status:connected?'connected':'not_connected',displayPhone:connected?'+919999999999':'',webhookVerified:false,revision:connected?1:0},templates:[],rules:savedRules||{enabled:false,firstDelayMinutes:10,secondDelayHours:48,secondEnabled:false,visitReminderEnabled:false,templateName:'',templateLanguage:'hi',dailyLimit:100,revision:0},messages:[{id:'88888888-8888-4888-8888-888888888888',leadId:L,leadName:'Synthetic buyer',kind:'property_details',status:'submitted',dueAt:'2026-11-26T13:00:00Z'}],inbox:[],permissions:[],leads:[{id:L,name:'Synthetic buyer',mobile:'+919999999990',interestStatus:'interested'}],campaigns:[{id:C,name:'November enquiries'}],visits:[],setup:{signup:!admin&&tid===A?{appId:'345678',configId:'456789'}:null,canConnect:admin,webhookUrl:'https://example.invalid/v1/provider/whatsapp',requirements:[]}});
   }
   return reply(res,404,{error:'Unsupported synthetic endpoint '+path});
  }catch(e){reply(res,500,{error:e.message});}
@@ -56,6 +63,9 @@ const errors=[];
 try{
  const page=await browser.newPage({viewport:{width:1366,height:1000}});page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',route=>route.request().url().startsWith(origin)?route.continue():route.abort());
+ await page.route('https://connect.facebook.net/en_US/sdk.js',route=>route.fulfill({contentType:'application/javascript',body:
+  "window.FB={init(){},login(done){done({authResponse:{code:'test-signup-code'}});window.dispatchEvent(new MessageEvent('message',{origin:'https://www.facebook.com',data:JSON.stringify({type:'WA_EMBEDDED_SIGNUP',event:'FINISH',data:{waba_id:'123456',phone_number_id:'234567'}})}))}};"
+ }));
  await page.goto(origin+'/app#properties');
  await page.getByRole('button',{name:'Add property',exact:true}).waitFor();
  await page.getByRole('button',{name:'Add property',exact:true}).click();
@@ -79,6 +89,9 @@ try{
  assert.equal(await page.locator('[name=whatsappEnabled]').isDisabled(),true);
  assert.equal(await page.getByText('Submitted to WhatsApp',{exact:true}).count(),1);
  assert.equal(await page.getByText('Delivered',{exact:true}).count(),0);
+ await page.locator('[name=registrationPin]').fill('123456');
+ await page.getByRole('button',{name:'Choose or add a number with Meta'}).click();
+ await page.waitForFunction(()=>document.getElementById('notice')?.textContent.includes('Number connected'));
  await page.locator('[name=whatsappFirstDelay]').fill('15');
  await page.getByRole('button',{name:'Save follow-up rules',exact:true}).click();
  await page.waitForFunction(()=>document.getElementById('notice')?.textContent.includes('rules saved'));
