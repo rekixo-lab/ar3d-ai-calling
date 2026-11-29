@@ -1482,6 +1482,47 @@ async function superAdmin(main,chooseCompany){
   finally{submit.disabled=false}
  });
  panel.insertBefore(node('details',{class:'card'},[node('summary',{text:'Add client'}),f,inviteResult]),panel.children[1]);
+ const privacyTenant=input('privacyTenant','text','Company ID');
+ const privacyLead=input('privacyLead','text','Customer ID');
+ const privacyCase=input('privacyCase','text','Private case UUID');
+ const privacyOutput=div('stack');
+ const previewErase=btn('Review CRM deletion',async()=>{
+  privacyOutput.replaceChildren();
+  const companyId=privacyTenant.value.trim(),customerId=privacyLead.value.trim();
+  const path='/v1/human/leads/'+encodeURIComponent(customerId);
+  const scope='?tenantId='+encodeURIComponent(companyId);
+  try{
+   const review=await api(path+'/deletion-readiness'+scope);
+   const records=Object.entries(review.dependentRecords).filter(([,count])=>count>0);
+   privacyOutput.append(node('p',{text:records.map(([name,count])=>name+' '+count).join(' · ')||'No linked records found.'}));
+   if(!privacyCase.value)privacyCase.value=crypto.randomUUID();
+   const erase=btn('Erase reviewed CRM profile',async()=>{
+    if(privacyTenant.value.trim()!==companyId||privacyLead.value.trim()!==customerId){notice('Review the selected customer again.',true);return}
+    if(!confirm('I verified the requester and released retention holds for this CRM profile. Permanently erase the reviewed profile and preserve its contact suppression?'))return;
+    erase.disabled=true;
+    try{
+     const receipt=await api(path+'/erase-profile'+scope,'POST',{caseRef:privacyCase.value.trim(),expectedUpdatedAt:review.leadUpdatedAt,
+      identityVerified:true,retentionReleased:true,confirm:'ERASE_THIS_CRM_PROFILE'});
+     privacyOutput.replaceChildren(node('p',{role:'status',text:'CRM profile erased and re-import blocked. Case '+receipt.caseRef+'. Review external copies separately.'}));
+    }catch(e){asError(e);erase.disabled=false}
+   },true);
+   privacyOutput.append(erase);
+  }catch(e){asError(e)}
+ },true);
+ const recoverErase=btn('Check or resume existing case',async()=>{
+  privacyOutput.replaceChildren();
+  const path='/v1/human/leads/'+encodeURIComponent(privacyLead.value.trim())+'/erase-profile?tenantId='+encodeURIComponent(privacyTenant.value.trim());
+  try{
+   const entry=await api(path);
+   privacyCase.value=entry.caseRef;
+   if(entry.completedAt){privacyOutput.append(node('p',{role:'status',text:'CRM erasure completed '+entry.completedAt+'. Case '+entry.caseRef}));return}
+   if(!confirm('Resume this previously approved erasure for case '+entry.caseRef+'?'))return;
+   const receipt=await api(path,'POST',{caseRef:entry.caseRef,expectedUpdatedAt:entry.expectedUpdatedAt,identityVerified:true,retentionReleased:true,confirm:'ERASE_THIS_CRM_PROFILE'});
+   privacyOutput.append(node('p',{role:'status',text:'CRM erasure completed. Case '+receipt.caseRef}));
+  }catch(e){asError(e)}
+ },true);
+ panel.append(node('details',{class:'card'},[node('summary',{text:'Customer privacy requests'}),
+  lab('Company ID',privacyTenant),lab('Customer ID',privacyLead),lab('Private case reference',privacyCase),previewErase,recoverErase,privacyOutput]));
  const inboxRows=div('stack');
  const inbox=node('details',{class:'card'},[node('summary',{text:'नए आवेदन · Client applications / Policy requests'}),inboxRows]);
  panel.append(inbox);
@@ -2894,7 +2935,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         importData=await makeImportPayload(file);
         if(columnSelects){const mapping=Object.fromEntries([...columnSelects].filter(([,select])=>select.value!=='').map(([field,select])=>[field,Number(select.value)]));importData.columnMap=mapping;}
         const result=await api('/v1/human/import/preview','POST',importData);
-        previewBox.replaceChildren(node('p',{class:'success',text:result.rows+' valid rows; '+result.existingCount+' existing in CRM; '+result.wouldInsert+' potentially new.'}),
+        previewBox.replaceChildren(node('p',{class:'success',text:result.rows+' valid rows; '+result.existingCount+' existing in CRM; '+(result.suppressedCount||0)+' suppressed; '+result.wouldInsert+' potentially new.'}),
           table(['Name','Mobile','Customer type','Plot size','Visit preference'],result.preview.map(r=>
             [r.name,r.mobile,r.customerSegment,r.plotSizePreference||'—',r.visitDatePreference||'—'])));
         requestId=crypto.randomUUID();importActions.hidden=false;commitBtn.disabled=false;campaignBtn.disabled=false;
