@@ -189,16 +189,19 @@ export async function sendReply(env,member,db,data,user,{now=Date.now(),fetcher=
   await audit(db,tid,user.id,'whatsapp.reply_submitted',id,now).run();return json({saved:true,id,status:'submitted',notice:'Reply submitted to Meta. Delivery will be updated by webhook.'});
  }catch(e){if(e?.definitive)await db.prepare("UPDATE whatsapp_messages SET status='failed',reason=?,updated_at=? WHERE tenant_id=? AND id=? AND status='unknown'").bind('Meta rejected reply (code '+e.providerCode+')',iso(now),tid,id).run();return json({saved:true,id,status:e?.definitive?'failed':'unknown',notice:e?.definitive?'Reply was rejected. Check the error in the message history.':'Delivery outcome is unknown. Do not resend automatically.'},202);}
 }
-export async function runWhatsAppCron(env,{now=Date.now(),fetcher=fetch,maxTenants=1,maxSends=1,origin='https://aicalling.ar3dstudio.in'}={}){
+export async function runWhatsAppCron(env,{now=Date.now(),fetcher=fetch,maxTenants=1,maxSends=1,queueMinute,origin='https://aicalling.ar3dstudio.in'}={}){
  if(!Number.isSafeInteger(now)||now<0)throw Error('invalid WhatsApp cron timestamp');
  // The deployment owner opts into larger batches after measuring the D1 plan.
  // One tenant exception must not starve the other companies selected this tick.
  const bounded=(value,limit)=>/^[1-9]$/.test(String(value))?Math.min(Number(value),limit):1;
- maxTenants=bounded(env.AR3D_WHATSAPP_TENANTS_PER_TICK,4);
- maxSends=bounded(env.AR3D_WHATSAPP_SENDS_PER_TENANT,4);
- const rows=await env.CONTROL_DB.prepare("SELECT c.*,t.id AS tenant_id,t.display_name,t.storage_mode,t.dedicated_binding,t.status AS tenant_status FROM whatsapp_connections c JOIN tenants t ON t.id=c.tenant_id WHERE c.status='connected' AND c.webhook_verified_at IS NOT NULL AND t.status IN('trial','active') AND NOT("+PENDING_INBOUND_SQL+") ORDER BY COALESCE(c.last_polled_at,''),c.tenant_id LIMIT ?").bind(maxTenants).all();
+ const minutePass=queueMinute!==undefined;
+ maxTenants=minutePass?1:bounded(env.AR3D_WHATSAPP_TENANTS_PER_TICK,4);
+ maxSends=minutePass?1:bounded(env.AR3D_WHATSAPP_SENDS_PER_TENANT,4);
+ const cutoff=minutePass?" AND (c.last_polled_at IS NULL OR c.last_polled_at<?)":"";
+ const params=minutePass?[iso(queueMinute),2]:[maxTenants];
+ const rows=await env.CONTROL_DB.prepare("SELECT c.*,t.id AS tenant_id,t.display_name,t.storage_mode,t.dedicated_binding,t.status AS tenant_status FROM whatsapp_connections c JOIN tenants t ON t.id=c.tenant_id WHERE c.status='connected' AND c.webhook_verified_at IS NOT NULL AND t.status IN('trial','active') AND NOT("+PENDING_INBOUND_SQL+")"+cutoff+" ORDER BY COALESCE(c.last_polled_at,''),c.tenant_id LIMIT ?").bind(...params).all();
  let sent=0,queued=0,checked=0,failed=0;
- for(const connection of rows.results||[]){
+ for(const connection of (rows.results||[]).slice(0,maxTenants)){
   const tid=connection.tenant_id;
   await env.CONTROL_DB.prepare('UPDATE whatsapp_connections SET last_polled_at=? WHERE tenant_id=?').bind(iso(now),tid).run();
   const member={tenant_id:tid,display_name:connection.display_name,storage_mode:connection.storage_mode,dedicated_binding:connection.dedicated_binding};
@@ -212,6 +215,6 @@ export async function runWhatsAppCron(env,{now=Date.now(),fetcher=fetch,maxTenan
    checked++;
   }catch{failed++;}
  }
- if(failed)throw Error('AR3D WhatsApp tenant processing failed');
- return {whatsapp:{tenantsChecked:checked,queued,submitted:sent}};
+ if(failed&&!minutePass)throw Error('AR3D WhatsApp tenant processing failed');
+ return {whatsapp:{tenantsChecked:checked,queued,submitted:sent,...(minutePass?{moreTenants:rows.results?.length>1,failed}:{})}};
 }

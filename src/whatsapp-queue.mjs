@@ -2,21 +2,22 @@ import {CAMPAIGN_CRON} from './scripted-campaign-dispatch.mjs';
 import {runWhatsAppCron} from './whatsapp-dispatch.mjs';
 
 export const WHATSAPP_TICK_QUEUE='ar3d-calling-whatsapp';
-export const WHATSAPP_TICK_INTERVAL_MS=120000;
+export const WHATSAPP_TICK_INTERVAL_MS=60000;
+const MAX_PASSES=4;
+const LEGACY_INTERVAL_MS=120000;
 const TICK_TYPE='ar3d.whatsapp.tick';
 const RETAIN_TICKS_MS=2*24*60*60*1000;
 
 // This producer performs no D1 work. Queue errors cannot stop the independent
-// every-minute voice dispatcher; the next even minute publishes another tick.
+// every-minute voice dispatcher; the next minute publishes another tick.
 export async function enqueueWhatsAppTick(controller,env){
  const at=controller?.scheduledTime;
  if(controller?.cron!==CAMPAIGN_CRON)return {queued:false,reason:'different_schedule'};
  if(!Number.isSafeInteger(at)||at<0)return {queued:false,reason:'invalid_time'};
- if(Math.floor(at/60000)%2!==0)return {queued:false,reason:'between_ticks'};
  if(typeof env.WHATSAPP_TICKS?.send!=='function')return {queued:false,reason:'queue_not_configured'};
  const slotStartMs=Math.floor(at/WHATSAPP_TICK_INTERVAL_MS)*WHATSAPP_TICK_INTERVAL_MS;
  try{
-  await env.WHATSAPP_TICKS.send({version:1,type:TICK_TYPE,slotStartMs},{contentType:'json'});
+  await env.WHATSAPP_TICKS.send({version:2,type:TICK_TYPE,slotStartMs,pass:0},{contentType:'json'});
   return {queued:true,slotStartMs};
  }catch{
   console.error('AR3D WhatsApp tick enqueue unavailable');
@@ -25,11 +26,11 @@ export async function enqueueWhatsAppTick(controller,env){
 }
 
 function validTick(body,now){
- return body&&typeof body==='object'&&!Array.isArray(body)&&
-  Object.keys(body).length===3&&body.version===1&&body.type===TICK_TYPE&&
-  Number.isSafeInteger(body.slotStartMs)&&body.slotStartMs>=0&&
-  body.slotStartMs%WHATSAPP_TICK_INTERVAL_MS===0&&
-  body.slotStartMs<=now&&now-body.slotStartMs<WHATSAPP_TICK_INTERVAL_MS;
+ if(!body||typeof body!=='object'||Array.isArray(body)||body.type!==TICK_TYPE||
+    !Number.isSafeInteger(body.slotStartMs)||body.slotStartMs<0||body.slotStartMs>now)return false;
+ if(body.version===1)return Object.keys(body).length===3&&body.slotStartMs%LEGACY_INTERVAL_MS===0&&now-body.slotStartMs<LEGACY_INTERVAL_MS;
+ return body.version===2&&Object.keys(body).length===4&&Number.isInteger(body.pass)&&body.pass>=0&&body.pass<MAX_PASSES&&
+  body.slotStartMs%WHATSAPP_TICK_INTERVAL_MS===0&&now-body.slotStartMs<WHATSAPP_TICK_INTERVAL_MS;
 }
 
 export async function handleWhatsAppQueue(batch,env,{
@@ -47,11 +48,15 @@ export async function handleWhatsAppQueue(batch,env,{
   if(attempted){message.retry({delaySeconds:5});retried++;continue;}
   attempted=true;
   const slot=message.body.slotStartMs,at=new Date(now).toISOString();
+  const legacy=message.body.version===1;
+  const table=legacy?'whatsapp_dispatch_ticks':'whatsapp_dispatch_passes';
+  // Each pass has a stable key across retries. The timestamp portion keeps cleanup bounded.
+  const key=legacy?slot:slot+message.body.pass;
   let changes;
   try{
-   const claim=await env.CONTROL_DB.prepare(`INSERT INTO whatsapp_dispatch_ticks
+   const claim=await env.CONTROL_DB.prepare(`INSERT INTO ${table}
     (slot_start_ms,claimed_at,outcome) VALUES(?,?,'claimed')
-    ON CONFLICT(slot_start_ms) DO NOTHING`).bind(slot,at).run();
+    ON CONFLICT(slot_start_ms) DO NOTHING`).bind(key,at).run();
    changes=Number(claim?.meta?.changes);
    if(changes!==0&&changes!==1)throw Error('unconfirmed WhatsApp tick claim');
   }catch{
@@ -62,7 +67,14 @@ export async function handleWhatsAppQueue(batch,env,{
   if(changes===0){message.ack();duplicates++;continue;}
   let outcome='completed';
   try{
-   await dispatch(env,{now,fetcher,maxTenants:1,maxSends:1});
+   const result=await dispatch(env,{now,fetcher,maxTenants:1,maxSends:1,queueMinute:legacy?undefined:slot});
+   const work=result?.whatsapp;
+   if(work?.failed)outcome='failed';
+   // Only fan out from an active minute. Idle connections keep their normal fair rotation.
+   const active=work?.submitted>0||work?.queued>0||message.body.pass>0;
+   if(!legacy&&active&&work?.moreTenants&&message.body.pass+1<MAX_PASSES){
+    await env.WHATSAPP_TICKS.send({...message.body,pass:message.body.pass+1},{contentType:'json'});
+   }
   }catch{
    outcome='failed';
    console.error('AR3D WhatsApp queued dispatch unavailable');
@@ -71,12 +83,12 @@ export async function handleWhatsAppQueue(batch,env,{
   // acceptance. The next fresh tick scans the durable outbox; unknown sends
   // remain excluded by its existing atomic send claim.
   try{
-   await env.CONTROL_DB.prepare('UPDATE whatsapp_dispatch_ticks SET finished_at=?,outcome=? WHERE slot_start_ms=?')
-    .bind(new Date(now).toISOString(),outcome,slot).run();
+   await env.CONTROL_DB.prepare(`UPDATE ${table} SET finished_at=?,outcome=? WHERE slot_start_ms=?`)
+    .bind(new Date(now).toISOString(),outcome,key).run();
   }catch{console.error('AR3D WhatsApp tick completion unavailable');}
   try{
-   await env.CONTROL_DB.prepare(`DELETE FROM whatsapp_dispatch_ticks WHERE slot_start_ms IN
-    (SELECT slot_start_ms FROM whatsapp_dispatch_ticks WHERE slot_start_ms<? ORDER BY slot_start_ms LIMIT 20)`)
+   await env.CONTROL_DB.prepare(`DELETE FROM ${table} WHERE slot_start_ms IN
+    (SELECT slot_start_ms FROM ${table} WHERE slot_start_ms<? ORDER BY slot_start_ms LIMIT 20)`)
     .bind(now-RETAIN_TICKS_MS).run();
   }catch{console.error('AR3D WhatsApp tick cleanup unavailable');}
   message.ack();processed++;

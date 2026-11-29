@@ -24,7 +24,7 @@ The deploy workflow accepts two GitHub environment variables set to the literal 
 
 ## Capacity and operations
 
-The member-scoped operations report shows outstanding minute holds, due WhatsApp messages and the oldest timestamps. Public reachability runs every 15 minutes. Keep a private alert on due-message age and unsettled CDR age. Default throughput is at most 30 scheduled message attempts per hour across all tenants. The queue consumer caps each tick at one tenant and one send. Measure the D1 budget, the number of connected tenants and provider limits before changing this cap. Billing-pulse mismatches require operator review. Treat any duplicate debit or dispatch after opt-out as a release blocker.
+The member-scoped operations report shows outstanding minute holds, due WhatsApp messages and the oldest timestamps. Public reachability runs every 15 minutes. Keep a private alert on due-message age and unsettled CDR age. Each minute starts a fair rotation. A minute with work can run up to four serial queue invocations, each with its own D1 budget and at most one tenant and one send. An idle first pass ends the minute. Monitor both queue operation quotas and oldest due age as traffic grows. Billing-pulse mismatches require operator review. Treat any duplicate debit or dispatch after opt-out as a release blocker.
 
 ## Isolated disaster-recovery drill
 
@@ -41,7 +41,7 @@ In Super Admin → Customer privacy requests, review the shared CRM tenant and c
 
 For a shared CRM restore, freeze writes or otherwise reconcile the final register cutover. On the private recovery host obtain a current Control export independently of the snapshot. Run `python3 scripts/replay-restored-erasures.py RESTORED_CONTROL.sqlite RESTORED_CRM.sqlite CURRENT_CONTROL.sqlite PRIVATE_DIRECTORY`. Use the newly verified pair for further reconciliation. The tool holds publication on contradictory, pending or unsupported cases. Protect and independently back up current erasure decisions. Losing all copies newer than the snapshot makes automatic replay incomplete.
 
-The regression drill in `tests/test_erasure_restore.py` restores an encrypted snapshot predating the erasure schema, replays a later completed case and checks the surviving tenant and suppression guard. The production WhatsApp queue currently selects one tenant and one send per two-minute slot. Sixteen simultaneously due messages for sixteen ready tenants took sixteen simulated slots, with duplicate queue deliveries included.
+The regression drill in `tests/test_erasure_restore.py` restores an encrypted snapshot predating the erasure schema, replays a later completed case and checks the surviving tenant and suppression guard. The 16-client regression starts with a full minute until the first cron and exercises the actual producer and consumer with a stub Meta API. Each queue delivery waits two seconds and each provider request takes half a second. All 16 recipients must receive exactly one provider submission within five minutes of becoming due, including duplicate deliveries. Run the same drill against elapsed wall time with `AR3D_WA_TIMED_DRILL=1 node --test --test-name-pattern='simultaneous 16-client' tests/whatsapp-followups.test.mjs`. Provider receipt and handset delivery require independent observations.
 
 ## Voice quality evidence
 
