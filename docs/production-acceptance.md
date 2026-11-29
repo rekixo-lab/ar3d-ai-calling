@@ -24,7 +24,7 @@ The deploy workflow accepts two GitHub environment variables set to the literal 
 
 ## Capacity and operations
 
-The member-scoped operations report shows outstanding minute holds, due WhatsApp messages and the oldest timestamps. Public reachability runs every 15 minutes. Keep a private alert on due-message age and unsettled CDR age. Default throughput is at most 30 scheduled message attempts per hour across all tenants. Worker variables `AR3D_WHATSAPP_TENANTS_PER_TICK` and `AR3D_WHATSAPP_SENDS_PER_TENANT` permit bounded batches up to four each. Use the measured D1 budget, number of connected tenants and provider limits before increasing either. Billing-pulse mismatches require operator review. Treat any duplicate debit or dispatch after opt-out as a release blocker.
+The member-scoped operations report shows outstanding minute holds, due WhatsApp messages and the oldest timestamps. Public reachability runs every 15 minutes. Keep a private alert on due-message age and unsettled CDR age. Default throughput is at most 30 scheduled message attempts per hour across all tenants. The queue consumer caps each tick at one tenant and one send. Measure the D1 budget, the number of connected tenants and provider limits before changing this cap. Billing-pulse mismatches require operator review. Treat any duplicate debit or dispatch after opt-out as a release blocker.
 
 ## Isolated disaster-recovery drill
 
@@ -37,7 +37,11 @@ Proposed pilot targets are a recovery point within 15 minutes and a four-hour re
 
 ## Erasure and retention
 
-The current deletion endpoint inventories dependencies. An operator must verify the requester and tenant, check legal holds and billing retention, suppress further contact, reconcile active jobs and identify copies across CRM, provider, R2, exports and backup sets. Keep the smallest suppression record required to prevent future contact. Record deletion receipts and exceptions without copying raw personal data into the log. Use a synthetic case for the first end-to-end drill. Set client-specific retention periods before activating destructive maintenance. An inventory or policy request alone does not complete an erasure.
+In Super Admin → Customer privacy requests, review the shared CRM tenant and customer IDs, record the private case UUID, verify the requester, and release applicable retention holds before confirming. The operation removes the eligible profile and linked notes, consent, visits and WhatsApp records. Call history, industry history and unresolved submissions require private case review. A tenant-scoped receipt retains the phone number to prevent reimport. Check provider recordings, exports, raw event payloads, backups and dedicated stores separately. Close the customer request after recording the disposition of each applicable copy.
+
+For a shared CRM restore, freeze writes or otherwise reconcile the final register cutover. On the private recovery host obtain a current Control export independently of the snapshot. Run `python3 scripts/replay-restored-erasures.py RESTORED_CONTROL.sqlite RESTORED_CRM.sqlite CURRENT_CONTROL.sqlite PRIVATE_DIRECTORY`. Use the newly verified pair for further reconciliation. The tool holds publication on contradictory, pending or unsupported cases. Protect and independently back up current erasure decisions. Losing all copies newer than the snapshot makes automatic replay incomplete.
+
+The regression drill in `tests/test_erasure_restore.py` restores an encrypted snapshot predating the erasure schema, replays a later completed case and checks the surviving tenant and suppression guard. The production WhatsApp queue currently selects one tenant and one send per two-minute slot. Sixteen simultaneously due messages for sixteen ready tenants took sixteen simulated slots, with duplicate queue deliveries included.
 
 ## Voice quality evidence
 

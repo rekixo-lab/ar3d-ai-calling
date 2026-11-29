@@ -282,6 +282,11 @@ jobs:
       - name: Recheck complete safety triggers, columns and identities before deploy
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
         run: node scripts/main-cloudflare.mjs ready
+      - name: Install tenant erasure receipts and restore guards on verified Calling databases
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        run: |
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0040_customer_erasure.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0032_customer_erasure.sql
       # Diagnostic only: latest internal test state, no PII or raw records.
       - name: Inspect latest internal pilot state and CRM save (read only)
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')

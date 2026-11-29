@@ -1,3 +1,4 @@
+import {handleCustomerErasure} from './customer-erasure.mjs';
 import {listClientApplications} from './client-applications.mjs';
 import {teamRoute} from './team-routes.mjs';
 import {handleScriptedPhoneAdmin} from './scripted-phone-pilot.mjs';
@@ -350,6 +351,8 @@ export async function handleHumanRequest(req,env){
     if(observedCost)return observedCost;
     const consentResponse=await handleConsentRequest(req,env,user);
     if(consentResponse)return consentResponse;
+    const erasure=await handleCustomerErasure(req,env,user);
+    if(erasure)return erasure;
     const privacyPreview=await handleDeletionReadiness(req,env,user);
     if(privacyPreview)return privacyPreview;
     const projectResponse=await handleProjectLinkRequest(req,env,user);

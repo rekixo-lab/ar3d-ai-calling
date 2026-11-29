@@ -115,3 +115,17 @@ test('A viewer cannot import into a company where they have read-only access',as
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM leads').get().n,1);
  }finally{f.close()}
 });
+
+test('mixed CSV skips erased customers and imports eligible rows',async()=>{
+ const f=fixture();
+ try{
+  f.r.db.prepare("INSERT INTO customer_erasure_receipts SELECT tenant_id,id,mobile_e164,'case','admin',updated_at FROM leads WHERE tenant_id=?").run(tid);
+  const token=await newSession(f.env.CONTROL_DB,'client');
+  const preview=await (await send(f,token,'preview',validBody(tid))).json();
+  assert.equal(preview.suppressedCount,1);assert.equal(preview.wouldInsert,1);
+  const result=await send(f,token,'commit',validBody(tid));
+  assert.equal(result.status,201,await result.clone().text());
+  assert.equal((await result.json()).inserted,1);
+  assert.deepEqual(f.r.db.prepare('SELECT mobile_e164 FROM leads WHERE tenant_id=?').all(tid).map(row=>row.mobile_e164),['+919000000008']);
+ }finally{f.close()}
+});

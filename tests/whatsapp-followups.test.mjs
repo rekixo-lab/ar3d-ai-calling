@@ -459,3 +459,44 @@ test('one platform setup onboards client numbers using scoped Meta signup codes'
  assert.equal(stored.phone_number_id,data.phoneNumberId);
  assert.equal(stored.webhook_verified_at,null);
 });
+
+test('a simultaneous 16-client backlog routes each send once under repeated queue delivery',async t=>{
+ const f=fixture();
+ await ready(f);
+ const senders=new Map([['987654321','919876543210']]);
+ await job(f);
+ for(let index=1;index<16;index++){
+  const tenant=crypto.randomUUID(),sender=String(800000000+index),mobile=String(919000000000+index);
+  senders.set(sender,mobile);
+  f.control.sqlite.prepare("INSERT INTO tenants(id,slug,display_name,plan_code,storage_mode,status,created_at,updated_at) VALUES(?,?,?,'starter','shared','active',?,?)").run(tenant,'tenant-'+index,'Fixture '+index,AT,AT);
+  const cipher=await encryptCredentials(f.env,tenant,{accessToken:'fixture-token-'+index,appSecret:'a'.repeat(32)});
+  f.control.sqlite.prepare("INSERT INTO whatsapp_connections(tenant_id,messaging_account_id,phone_number_id,display_phone,status,credentials_ciphertext,verify_token_hash,templates_json,webhook_verified_at,connected_at,updated_at) VALUES(?,?,?,?,'connected',?,?,?,?,?,?)").run(tenant,sender,sender,'+'+mobile,cipher,'hash'+index,JSON.stringify([template()]),AT,AT,AT);
+  for(const table of ['leads','call_campaign_drafts','call_campaign_candidates','properties','campaign_property_settings','campaign_properties','whatsapp_permissions','whatsapp_rules']){
+   const cols=f.db.sqlite.prepare('PRAGMA table_info('+table+')').all().map(row=>row.name);
+   const select=cols.map(col=>col==='tenant_id'?'?':col);
+   f.db.sqlite.prepare('INSERT INTO '+table+' ('+cols.join(',')+') SELECT '+select.join(',')+' FROM '+table+' WHERE tenant_id=?').run(tenant,T);
+  }
+  f.db.sqlite.prepare('UPDATE leads SET mobile_e164=? WHERE tenant_id=?').run('+'+mobile,tenant);
+  await job(f,{tenantId:tenant});
+ }
+ const submissions=[];
+ const fetcher=async(url,init)=>{
+  if(init.method==='GET')return templateResponse();
+  const sender=new URL(url).pathname.split('/').at(-2);
+  submissions.push([sender,JSON.parse(init.body).to.replace(/^\+/,'')]);
+  return Response.json({messages:[{id:'wamid.fixture.'+submissions.length}]});
+ };
+ let maxQueries=0;
+ for(let slot=0;slot<16;slot++){
+  const now=NOW+slot*120000;
+  const batch={queue:WHATSAPP_TICK_QUEUE,messages:[{body:{version:1,type:'ar3d.whatsapp.tick',slotStartMs:now},ack(){},retry(){throw Error('unexpected retry')}}]};
+  f.db.reset();f.control.reset();
+  assert.equal((await handleWhatsAppQueue(batch,f.env,{now,fetcher})).whatsappQueue.processed,1);
+  assert.equal((await handleWhatsAppQueue(batch,f.env,{now,fetcher})).whatsappQueue.duplicates,1);
+  maxQueries=Math.max(maxQueries,f.db.queries+f.control.queries);
+ }
+ assert.deepEqual(submissions.sort(),[...senders].sort());
+ assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM whatsapp_messages WHERE status='submitted'").get().n,16);
+ assert.ok(maxQueries<=50);
+ t.diagnostic('16 clients, 16 slots, 16 duplicate deliveries, max D1 queries incl. replay: '+maxQueries);
+});

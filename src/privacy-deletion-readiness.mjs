@@ -53,7 +53,7 @@ export async function handleDeletionReadiness(req,env,user){
   if(!tenant)return fail('tenant not found',404);
   const db=resolveCrmDb(env,tenant),leadId=match[1];
   const lead=await db.prepare(
-   'SELECT id,consent_status,dnd_status FROM leads WHERE tenant_id=? AND id=?')
+   'SELECT id,updated_at,consent_status,dnd_status FROM leads WHERE tenant_id=? AND id=?')
    .bind(tid,leadId).first();
   if(!lead)return fail('lead not found',404);
   const counts=await Promise.all(sources.map(async([,table])=>{
@@ -86,7 +86,7 @@ export async function handleDeletionReadiness(req,env,user){
    dependentRecords.industryDispatchReleases=Number(dispatches?.n||0);
   }
   return json({
-   tenantId:tid,leadId,
+   tenantId:tid,leadId,leadUpdatedAt:lead.updated_at,
    mode:'read_only_deletion_dry_run',executionAllowed:false,
    piiDeleted:false,providerRecordingsDeleted:false,
    contactSuppressionPreserved:dependentRecords.optOutEvents>0||

@@ -91,13 +91,17 @@ export async function handleCrmRequest(req,env,user){
          !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(campaign.requestId||'')||
          path.endsWith('/preview')))return fail('invalid import campaign');
       const mobiles=JSON.stringify(rows.map(row=>row.mobile));
+      const shared=access.tenant.storage_mode==='shared';
       if(path.endsWith('/preview')){
-        const found=await db.prepare(`SELECT mobile_e164 AS mobile FROM leads
-          WHERE tenant_id=? AND mobile_e164 IN (SELECT value FROM json_each(?))`).bind(tid,mobiles).all();
-        const existing=new Set(found.results.map(row=>row.mobile));
-        return json({valid:true,rows:rows.length,existingCount:existing.size,
-          wouldInsert:rows.length-existing.size,preview:rows.slice(0,10).map(row=>({
-            ...row,alreadyInCrm:existing.has(row.mobile)
+        const select='SELECT mobile_e164 AS mobile FROM leads WHERE tenant_id=? AND mobile_e164 IN (SELECT value FROM json_each(?))';
+        const suppression='SELECT mobile_e164 AS mobile FROM customer_erasure_receipts WHERE tenant_id=? AND mobile_e164 IN (SELECT value FROM json_each(?))';
+        const found=await db.prepare(shared?'SELECT mobile,0 AS suppressed FROM ('+select+') UNION ALL SELECT mobile,1 AS suppressed FROM ('+suppression+')':select)
+          .bind(...(shared?[tid,mobiles,tid,mobiles]:[tid,mobiles])).all();
+        const existing=new Set(found.results.filter(row=>!row.suppressed).map(row=>row.mobile));
+        const suppressed=new Set(found.results.filter(row=>row.suppressed).map(row=>row.mobile));
+        return json({valid:true,rows:rows.length,existingCount:existing.size,suppressedCount:suppressed.size,
+          wouldInsert:rows.length-existing.size-suppressed.size,preview:rows.slice(0,10).map(row=>({
+            ...row,alreadyInCrm:existing.has(row.mobile),suppressed:suppressed.has(row.mobile)
           })),notice:'Preview is advisory; concurrent CRM imports can change actual inserted count. Consent/DND remains unknown.'});
       }
       const stamp=now(),leadRows=rows.map(row=>({...row,id:crypto.randomUUID(),
@@ -111,8 +115,8 @@ export async function handleCrmRequest(req,env,user){
          row.value->>'$.location',row.value->>'$.budgetMinInr',row.value->>'$.budgetMaxInr',
          row.value->>'$.requirementsJson',?,?,row.value->>'$.customerSegment',row.value->>'$.plotSizePreference',
          row.value->>'$.visitDatePreference'
-        FROM json_each(?) row WHERE 1
-        ON CONFLICT(tenant_id,mobile_e164) DO NOTHING`).bind(tid,stamp,stamp,JSON.stringify(chunk)));
+        FROM json_each(?) row WHERE ${shared?"NOT EXISTS(SELECT 1 FROM customer_erasure_receipts WHERE tenant_id=? AND mobile_e164=row.value->>'$.mobile')":'1'}
+        ON CONFLICT(tenant_id,mobile_e164) DO NOTHING`).bind(tid,stamp,stamp,JSON.stringify(chunk),...(shared?[tid]:[])));
       // D1.batch is transactional: either the entire file succeeds or none is committed.
       statements.push(db.prepare(`INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at)
         VALUES(?,?,'human:'||?,?,?,?)`).bind(tid,crypto.randomUUID(),user.id,isXlsx?'leads.xlsx_import':'leads.csv_import',String(rows.length),stamp));
