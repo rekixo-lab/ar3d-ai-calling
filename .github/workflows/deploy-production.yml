@@ -290,6 +290,9 @@ jobs:
       - name: Install WhatsApp minute pass claims
         if: github.event_name == 'push' || inputs.operation == 'initialize' || inputs.operation == 'deploy'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0041_whatsapp_dispatch_passes.sql
+      - name: Install single-use Super Admin password resets
+        if: github.event_name == 'push' || inputs.operation == 'initialize' || inputs.operation == 'deploy'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0042_team_password_resets.sql
       # Diagnostic only: latest internal test state, no PII or raw records.
       - name: Inspect latest internal pilot state and CRM save (read only)
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')

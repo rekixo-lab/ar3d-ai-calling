@@ -1,5 +1,6 @@
 import {handleCustomerErasure} from './customer-erasure.mjs';
 import {listClientApplications} from './client-applications.mjs';
+import {isTeamTemporaryPassword} from './team-password-reset.mjs';
 import {teamRoute} from './team-routes.mjs';
 import {handleScriptedPhoneAdmin} from './scripted-phone-pilot.mjs';
 import {handleScriptedCallingRequest} from './scripted-campaign-routes.mjs';
@@ -109,6 +110,7 @@ async function login(req,env){
   const d=await payload(req),email=validEmail(d.email),password=String(d.password||'');
   if(password.length>128)return fail('invalid credentials',401);
   const db=env.CONTROL_DB,key=await sha256hex(email),timestamp=Date.now();
+  if(await isTeamTemporaryPassword(db,email,password))return response({passwordResetRequired:true});
   const limit=await db.prepare('SELECT failed_count,window_start,blocked_until FROM human_login_limits WHERE email_hash=?').bind(key).first();
   if(Number(limit?.blocked_until||0)>timestamp)return fail('temporarily locked; retry later',429);
   const row=await db.prepare("SELECT * FROM human_users WHERE email=? AND status='active' LIMIT 1").bind(email).first();
@@ -313,7 +315,7 @@ export async function handleHumanRequest(req,env){
       if(!gate.allowed)return fail(gate.error,gate.status);
       return await acceptInvitation(req,env);
     }
-    if(['/v1/human/team/setup','/v1/human/team/accept'].includes(path)&&method==='POST')
+    if(['/v1/human/team/setup','/v1/human/team/accept','/v1/human/team/finish-password-reset'].includes(path)&&method==='POST')
       return await teamRoute(req,env,null,await payload(req));
     if(path==='/v1/human/login/mfa'&&method==='POST')return await finishMfaLogin(req,env,await payload(req));
     if(path==='/v1/human/logout'&&method==='POST')return await logout(req,env);
