@@ -11,6 +11,23 @@ export const behaviorStopRequested=s=>typeof s==='string'&&s.length<=2000&&!bad.
 export const behaviorEndRequested=s=>end.test(behaviorSpokenKey(s));
 export const behaviorRepeatRequested=s=>repeat.test(behaviorSpokenKey(s));
 export const behaviorSkipRequested=s=>skip.test(behaviorSpokenKey(s));
+// Explicit whole-utterance customer control. No fuzzy match or implied
+// consent. In particular, never interpret a negated request as handoff.
+const directHumanRequests=new Set([
+ 'human agent please','human agent','a human please','let me speak to a human','i want to speak to a human','i want to talk to a human','i want to speak to a real person','i want to talk to a real person','can i speak to a human','can i speak to an agent','please connect me to an agent','please transfer me to an agent','connect me to a human','transfer me to a human','let me speak to an agent','i want to talk to an agent',
+ 'मुझे किसी इंसान से बात करनी है','मुझे इंसान से बात करनी है','किसी इंसान से बात कराइए','मुझे एजेंट से बात करनी है','मुझे किसी एजेंट से बात करनी है','एजेंट से बात कराइए','किसी इंसान से बात करा दीजिए','मुझे किसी व्यक्ति से बात करनी है','मुझे किसी इंसान से बात करा दो','मुझे स्टाफ से बात करनी है',
+ 'mujhe kisi insaan se baat karni hai','mujhe insaan se baat karni hai','mujhe agent se baat karni hai','agent se baat karao','agent se baat karaiye','mujhe human agent se baat karni hai','kisi insaan se baat kara do','human se baat karni hai','staff se baat karni hai'
+]);
+const directCallbackRequests=new Set([
+ 'please call me back','call me back','please call me later','call me later','i want a callback','can you call me back','can someone call me back','please arrange a callback','please have someone call me back','call back later',
+ 'मुझे बाद में कॉल करना','मुझे बाद में फोन करना','मुझे बाद में कॉल कीजिए','बाद में कॉल करिए','बाद में फोन कीजिए','मुझे वापस कॉल कीजिए','मुझे दोबारा कॉल कीजिए','मुझे बाद में कॉल कर दीजिए',
+ 'mujhe baad mein call karna','mujhe baad me call karo','baad mein call karna','baad me call karo','baad mein phone karna','mujhe wapas call karo','mujhe callback chahiye','please baad mein call karo'
+]);
+export function behaviorDirectHumanRequest(s){
+ if(typeof s!=='string'||s.length>160||bad.test(s)||behaviorStopRequested(s))return null;
+ const key=behaviorSpokenKey(s);
+ return directHumanRequests.has(key)?'human_transfer':directCallbackRequests.has(key)?'callback':null;
+}
 const yes=new Set(['yes','y','yes please','yes i am','yes i do','yes i would','yes sure','sure','absolutely','हाँ','हां','जी हाँ','जी हां','जी','हाँ जी','हां जी','हाँ जी, बिल्कुल','हां जी, बिल्कुल','हाँ जी बिल्कुल','हां जी बिल्कुल','जी, बिल्कुल','जी बिल्कुल','हाँ बिल्कुल','हां बिल्कुल','बिल्कुल','haan','han','ha','haan ji','han ji','ji haan','ji han','ji bilkul','haan bilkul','yes ji']);
 const no=new Set(['no','n','no thanks','no thank you','no i am not','no i do not','no i would not','नहीं','नही','जी नहीं','जी नही','नहीं जी','नही जी','नहीं धन्यवाद','nahi','nahin','nahi ji','nahin ji','ji nahi','ji nahin','no ji']);
 const privateValue=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:otp|password|cvv|aadhaar|aadhar|pin number|account number|card number)\b|ओटीपी|पासवर्ड|आधार/iu;
