@@ -139,3 +139,21 @@ test('post-payment review is MFA admin only, bounded and leaves the immutable wa
  assert.equal((await go(f,mismatch,'reconcile',admin,now+10000)).status,503);assert.equal(count(f),1);assert.equal(balance(f),6000);
  }finally{f.close()}
 });
+
+test('signed adjustment evidence is immutable, replay-safe and tenant-scoped without changing credits',async()=>{
+ const f=fixture(),v=provider();try{setup(f);await quote(f);assert.equal((await go(f,v)).status,201);v.paid();assert.equal((await hook(f,v)).status,200);
+ const never={api:async()=>{throw Error('no provider request expected')}};
+ const refund={entity:'event',event:'refund.processed',account_id:merchant,created_at:Math.floor((now+7000)/1000),payload:{refund:{entity:{entity:'refund',id:'rfnd_Synthetic123',payment_id:payId,currency:'INR',amount:2345}},payment:{entity:{id:payId,order_id:orderId,currency:'INR',amount:12345,contact:'private data must not be stored'}}}};
+ const dispute={entity:'event',event:'payment.dispute.created',account_id:merchant,created_at:Math.floor((now+7000)/1000),payload:{dispute:{entity:{entity:'dispute',id:'disp_Synthetic123',payment_id:payId,currency:'INR',amount:1000}}}};
+ assert.equal((await hook(f,never,refund,'a'.repeat(64),now+8000)).status,401);
+ assert.equal((await hook(f,never,{...refund,account_id:'acc_Other123'},null,now+8000)).status,403);
+ for(const e of [refund,refund,dispute])assert.equal((await hook(f,never,e,null,now+8000)).status,200);
+ const rows=f.c.db.prepare('SELECT * FROM razorpay_adjustment_events').all();assert.equal(rows.length,2);assert.equal(rows.every(x=>x.tenant_id===tid&&x.payment_id===payId),true);assert.equal(JSON.stringify(rows).includes('private data'),false);
+ const unknown=structuredClone(dispute);unknown.payload.dispute.entity.payment_id='pay_Other123';assert.equal((await hook(f,never,unknown,null,now+8000)).status,200);
+ assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM razorpay_adjustment_events').get().n,2);
+ assert.equal((await go(f,never,'adjustments',actor,now+8000)).status,403);
+ const history=await go(f,never,'adjustments',admin,now+8000);assert.equal(history.status,200);assert.equal((await history.json()).adjustmentHistory.events.length,2);
+ assert.throws(()=>f.c.db.exec("UPDATE razorpay_adjustment_events SET amount_paise=1"),/immutable adjustment/);assert.throws(()=>f.c.db.exec('DELETE FROM razorpay_adjustment_events'),/immutable adjustment/);
+ assert.equal(count(f),1);assert.equal(balance(f),6000);
+ }finally{f.close()}
+});
