@@ -32,7 +32,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
   main:
     needs: acceptance
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.confirm == 'AR3D_MAIN_ONLY')
+    if: needs.acceptance.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.confirm == 'AR3D_MAIN_ONLY')
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 30
@@ -45,6 +45,8 @@ jobs:
       CRM_DB_ID: ${{ secrets.AR3D_MAIN_CRM_DB_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -52,8 +54,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Run full automated tests
-        run: npm test
+      # The required reusable acceptance job already ran Node/Python and
+      # Chrome for this exact event SHA. Do not rerun the same npm test suite
+      # in the credentialed production job. Remote identity/schema/smoke
+      # checks remain mandatory and unchanged.
       # Green Node/Python CI must finish BEFORE any remote write. This step
       # verifies both D1 identities + private R2 bucket and writes a non-committed
       # Wrangler config. Main pushes choose auto; manual operations remain for recovery.

@@ -97,7 +97,7 @@ test('versioned bounded FAQ retrieval is explicit, does not alter old configs, a
  assert.deepEqual(validateBehaviorConfig(next),next);
  const r=runBehaviorRehearsal(next,{answers:['please showroom where','done']});
  assert.equal(r.status,'completed');assert.equal(r.transcript.some(x=>x.text==='City center.'),true);
- assert.throws(()=>validateBehaviorConfig({...next,faq:[{...next.faq[0],retrievalVersion:2}]}),/invalid_behavior_faq/);
+ assert.throws(()=>validateBehaviorConfig({...next,faq:[{...next.faq[0],retrievalVersion:3}]}),/invalid_behavior_faq/);
 });
 
 test('public recognition vocabulary is optional, versioned, bounded, and restricted to consented realtime configs',()=>{
@@ -110,4 +110,20 @@ test('public recognition vocabulary is optional, versioned, bounded, and restric
  for(const bad of [[],['Metro City','metro city'],['yes'],['stop calling'],['12345'],['Customer 9999999999'],['my password'],['a@b.com'],['{name}'],['a'.repeat(49)],['भ'.repeat(48), 'क'.repeat(48),'ग'.repeat(48),'घ'.repeat(48),'च'.repeat(48),'छ'.repeat(48),'ज'.repeat(48),'झ'.repeat(48)],Array.from({length:21},(_,i)=>'Place '+i)]){
   assert.throws(()=>validateBehaviorConfig({...next,voice:{...next.voice,recognitionKeyterms:bad}}),/invalid_behavior_recognition_keyterm/);
  }
+});
+
+test('reviewed typed answer aliases are bounded, immutable, canonical and drive conditional rehearsal',()=>{
+ const raw=config({mode:'conditional',questions:[q('interest','Interested?','yes_no',{answerAliases:[{phrase:'mujhe chahiye',value:'yes'}]}),q('type','Which type?','choice',{choices:['Plot','Flat'],when:{field:'interest',equals:'yes'},answerAliases:[{phrase:'जमीन चाहिए',value:'Plot'}],rules:[{equals:'Plot',reply:'Understood.',action:'callback'}]})]});
+ assert.deepEqual(validateBehaviorConfig(raw),raw);
+ const r=runBehaviorRehearsal(raw,{answers:['mujhe chahiye','जमीन चाहिए']});assert.deepEqual(r.fields,{interest:'yes',type:'Plot'});assert.equal(r.status,'callback');
+ for(const list of [[],[{phrase:'yes',value:'no'}],[{phrase:'call mat karna',value:'yes'}],[{phrase:'how much',value:'yes'}],[{phrase:'maybe',value:'yes'}],[{phrase:'my password is abc',value:'yes'}],[{phrase:'mujhe chahiye',value:'true'}],[{phrase:'mujhe chahiye',value:'yes'},{phrase:'MUJHE CHAHIYE!',value:'no'}]]){
+  assert.throws(()=>validateBehaviorConfig({...raw,questions:[{...raw.questions[0],answerAliases:list},raw.questions[1]]}),/invalid_behavior_answer_alias/);
+ }
+ const base=config();assert.deepEqual(validateBehaviorConfig(base),base);
+ assert.throws(()=>validateBehaviorConfig({...base,questions:[{...base.questions[0],answerAliases:[{phrase:'example',value:'example'}]}]}),/invalid_behavior_answer_alias/);
+});
+test('bilingual FAQ rehearsal uses the reviewed answer and recognizes a negative closing',()=>{
+ const raw=config({mode:'conversational',questions:[],faq:[{question:'Where is the showroom?',answer:'City center.',retrievalVersion:2}]});
+ const result=runBehaviorRehearsal(raw,{answers:['शोरूम कहाँ है','नहीं जी']});
+ assert.equal(result.status,'completed');assert.equal(result.transcript.filter(t=>t.text==='City center.').length,1);assert.equal(result.providerRequests,0);
 });

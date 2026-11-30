@@ -3,6 +3,7 @@ import {industryEditorDenied} from './industry-editor-access.mjs';
 import {mutationOriginAllowed} from './human-auth.mjs';
 import {sha256hex} from './core.mjs';
 import {validateBehaviorConfig,runBehaviorRehearsal} from './ai-behavior-core.mjs';
+import {propertyKnowledgeDraft} from './ai-behavior-property-knowledge.mjs';
 const BASE='/v1/human/ai-behaviors',MAX_BYTES=56000;
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
@@ -43,16 +44,27 @@ export async function readBehaviorVersion(db,tid,id,rev){
 export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
  const url=new URL(req.url),path=url.pathname;
  if(path!==BASE&&!path.startsWith(BASE+'/'))return null;
- const matched=path===BASE?null:path.match(/^\/v1\/human\/ai-behaviors\/([^/]+)(?:\/(rehearse))?$/);
- if(path!==BASE&&(!matched||!uuid(matched[1])))return error('not_found',404);
+ const propertyFaq=path===BASE+'/property-faq';
+ const matched=path===BASE||propertyFaq?null:path.match(/^\/v1\/human\/ai-behaviors\/([^/]+)(?:\/(rehearse))?$/);
+ if(path!==BASE&&!propertyFaq&&(!matched||!uuid(matched[1])))return error('not_found',404);
  const id=matched?.[1]||null,rehearse=matched?.[2]==='rehearse',method=req.method;
- const allowed=rehearse?['POST']:id?['GET','PATCH']:['GET','POST'];
+ const allowed=propertyFaq?['GET']:rehearse?['POST']:id?['GET','PATCH']:['GET','POST'];
  if(!allowed.includes(method))return error('method_not_allowed',405);
  if(user?.globalRole!=='super_admin')return error('super_admin_required',403);
  if(method!=='GET'&&(!mutationOriginAllowed(req)||url.search))return error('same_origin_required',403);
  try{
   const d=method==='GET'?Object.fromEntries(url.searchParams):await body(req),tid=d.tenantId;
   if(!uuid(tid))return error('invalid_behavior_tenant');
+  if(propertyFaq){
+   const keys=Object.hasOwn(d,'propertyId')?['tenantId','propertyId','language']:['tenantId'];
+   if(!exact(d,keys)||[...url.searchParams].length!==keys.length||Object.hasOwn(d,'propertyId')&&(!uuid(d.propertyId)||!['hi','en','hi-en'].includes(d.language)))return error('invalid_behavior_property_scope');
+   const denied=await industryEditorDenied(env.CONTROL_DB,user,tid,{now});
+   if(denied)return error(denied.code,denied.status);
+   const t=await env.CONTROL_DB.prepare("SELECT id FROM tenants WHERE id=? AND status IN('active','trial') AND storage_mode='shared'").bind(tid).first();
+   if(!t)return error('behavior_property_shared_tenant_required',409);
+   const preview=await propertyKnowledgeDraft(env.CRM_DB,tid,d);
+   return preview?json(preview):error('behavior_property_not_available',404);
+  }
   if(method==='GET'){
    const keys=id&&Object.hasOwn(d,'revision')?['tenantId','revision']:['tenantId'];
    if(!exact(d,keys)||[...url.searchParams].length!==keys.length||

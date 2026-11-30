@@ -16,7 +16,7 @@ export const reference=(x,min=4)=>typeof x==='string'&&x.trim().length>=min&&x.l
 export const iso=n=>new Date(n).toISOString();
 export const contractFor=id=>INDUSTRY_NOTICE_CONTRACTS.find(x=>x.templateId===id)||null;
 export const noticeJob=(db,tid,id)=>db.prepare('SELECT * FROM industry_notice_jobs WHERE tenant_id=? AND id=?').bind(tid,id).first();
-export const noticeEligibility="EXISTS(SELECT 1 FROM leads l WHERE l.tenant_id=industry_notice_jobs.tenant_id AND l.id=industry_notice_jobs.lead_id AND l.mobile_e164=industry_notice_jobs.destination AND l.updated_at=industry_notice_jobs.lead_updated_at AND l.consent_status<>'denied' AND l.dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id))";
+export const noticeEligibility="EXISTS(SELECT 1 FROM leads l WHERE l.tenant_id=industry_notice_jobs.tenant_id AND l.id=industry_notice_jobs.lead_id AND l.mobile_e164=industry_notice_jobs.destination AND l.updated_at=industry_notice_jobs.lead_updated_at AND l.consent_status<>'denied' AND l.dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)))";
 // Explicit provider authorization for carrier text-to-speech and this purpose.
 // Neither approval nor identity is inferred from a pilot or an import.
 export function noticeDeliveryAvailable(env,j){

@@ -1,6 +1,6 @@
 // Universal behavior contract and deterministic fictional conversation runner.
 // No provider, CRM, wallet or publication side effects.
-import {behaviorSpokenKey,behaviorStopRequested,behaviorEndRequested,behaviorSkipRequested,behaviorRepeatRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,safeBehaviorKnowledgeAlias} from './ai-behavior-language.mjs';
+import {behaviorSpokenKey,behaviorStopRequested,behaviorEndRequested,behaviorSkipRequested,behaviorRepeatRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,safeBehaviorKnowledgeAlias,safeBehaviorAnswerAlias} from './ai-behavior-language.mjs';
 export const BEHAVIOR_SCHEMA_VERSION=1;
 export const BEHAVIOR_MODES=Object.freeze(['announcement','interactive','hybrid','conditional','conversational']);
 export const ANSWER_TYPES=Object.freeze(['text','yes_no','choice','number','date']);
@@ -66,7 +66,8 @@ function validateVoice(v){
  return {delivery:v.delivery,speaker:text(v.speaker,64,'speaker'),style:v.style,pace:v.pace,pauseMs:v.pauseMs,bargeIn:v.bargeIn,...(consentAudio?{consentCompany:text(v.consentCompany,160,'consent_company')}:{}),...(stream?{streamAudio:v.streamAudio}:{}),...(streamConsent?{streamConsentVersion:1}:{}),...(prosody?{prosodyVersion:1}:{}),...(recognition?{recognitionKeyterms:validateBehaviorRecognitionKeyterms(v.recognitionKeyterms)}:{})};
 }
 function validateQuestion(v,previous){
- if(!exact(v,['field','text','type','choices','when','rules','retries','optional'])||
+ const aliases=Object.hasOwn(v||{},'answerAliases');
+ if(!exact(v,['field','text','type','choices','when','rules','retries','optional',...(aliases?['answerAliases']:[])])||
   !ANSWER_TYPES.includes(v.type)||!Array.isArray(v.choices)||v.choices.length>12||!Array.isArray(v.rules)||
   v.rules.length>12||!Number.isInteger(v.retries)||v.retries<0||v.retries>2||
   typeof v.optional!=='boolean')fail('question');
@@ -91,6 +92,17 @@ function validateQuestion(v,previous){
   seen.add(key(value));
   q.rules.push({equals:value,reply:text(rule.reply,450,'answer_rule_reply',{empty:true}),action:rule.action});
  }
+ if(aliases){
+  if(!['yes_no','choice'].includes(q.type)||!Array.isArray(v.answerAliases)||v.answerAliases.length<1||v.answerAliases.length>24)fail('answer_aliases');
+  const values=q.type==='choice'?q.choices:['yes','no'],seenPhrases=new Set(values.map(behaviorSpokenKey));
+  if(seenPhrases.size!==values.length)fail('answer_alias_collision');
+  q.answerAliases=v.answerAliases.map(item=>{
+   if(!exact(item,['phrase','value'])||!values.includes(item.value))fail('answer_alias');
+   const phrase=text(item.phrase,160,'answer_alias'),spoken=behaviorSpokenKey(phrase);
+   if(!safeBehaviorAnswerAlias(phrase)||seenPhrases.has(spoken))fail('answer_alias_collision');
+   seenPhrases.add(spoken);return {phrase,value:item.value};
+  });
+ }
  previous.set(name,q);
  return q;
 }
@@ -102,16 +114,16 @@ export function validateBehaviorConfig(v){
  const previous=new Map(),questions=v.questions.map(q=>validateQuestion(q,previous)),faqKeys=new Set();
  const faq=v.faq.map(f=>{
   const hasAliases=Object.hasOwn(f||{},'aliases'),retrieval=Object.hasOwn(f||{},'retrievalVersion');
-  if(!exact(f,['question','answer',...(hasAliases?['aliases']:[]),...(retrieval?['retrievalVersion']:[])])||retrieval&&f.retrievalVersion!==1)fail('faq');
+  if(!exact(f,['question','answer',...(hasAliases?['aliases']:[]),...(retrieval?['retrievalVersion']:[])])||retrieval&&![1,2].includes(f.retrievalVersion))fail('faq');
   const question=text(f.question,250,'faq_question'),answer=text(f.answer,450,'faq_answer');
   if(faqKeys.has(key(question))||stop.has(key(question))||done.has(key(question))||skip.has(key(question)))fail('faq_question');
   faqKeys.add(key(question));
   // Preserve byte-for-byte canonical JSON for saved versions with no aliases.
-  if(!hasAliases)return {question,answer,...(retrieval?{retrievalVersion:1}:{})};
+  if(!hasAliases)return {question,answer,...(retrieval?{retrievalVersion:f.retrievalVersion}:{})};
   if(!Array.isArray(f.aliases)||f.aliases.length<1||f.aliases.length>12)fail('faq_aliases');
   const aliases=f.aliases.map(a=>text(a,160,'faq_alias'));
   if(aliases.some(a=>!safeBehaviorKnowledgeAlias(a)))fail('faq_alias');
-  return {question,answer,aliases,...(retrieval?{retrievalVersion:1}:{})};
+  return {question,answer,aliases,...(retrieval?{retrievalVersion:f.retrievalVersion}:{})};
  });
  if(faq.some(f=>f.aliases)){
   const spoken=new Set();
@@ -190,9 +202,10 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
   while(used<answers.length){
    const answer=hear(),faq=faqAnswer(answer);
    if(behaviorStopRequested(answer))return optedOut();
-   if(behaviorEndRequested(answer))return finish('completed');
+   if(behaviorEndRequested(answer)||normalizeBehaviorAnswer({type:'yes_no'},answer)==='no')return finish('completed');
    if(faq!==null){say(faq);unknownCount=0}
    else {say(unknown());unknownCount++;if(unknownCount>=2){effects.push('would_request_human_review');return finish('needs_review')}}
+   say(localized(c,'क्या आप और कुछ जानना चाहेंगे?','Is there anything else you would like to know?'));
   }
   return result('awaiting_fictional_reply');
  }
