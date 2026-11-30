@@ -9,7 +9,7 @@ const callId='33333333-3333-4333-8333-333333333333',streamId='44444444-4444-4444
 const raw=Uint8Array.from({length:800},(_,i)=>i%2?206:78);
 const q={field:'interest',text:'Interested?',type:'yes_no',choices:[],when:null,rules:[],retries:1,optional:false};
 async function makePack(bargeIn=true,conversational=false,semantic=false){
- const config=validateBehaviorConfig({schemaVersion:1,category:'Automobile',purpose:'Enquiry',name:'AI',mode:conversational?'conversational':'interactive',language:'hi-en',greeting:'Hello.',information:'',questions:[q],faq:conversational?[{question:semantic?'What are the opening hours for Metro City showroom?':'What are your hours?',answer:'Ten to six.',...(semantic?{retrievalVersion:3}:{})}]:[],closing:'Thank you.',
+ const config=validateBehaviorConfig({schemaVersion:1,category:'Automobile',purpose:'Enquiry',name:'AI',mode:conversational?'conversational':'interactive',language:'hi-en',greeting:'Hello.',information:'',questions:[q],faq:conversational?[{question:semantic?'Where is the Metro City showroom?':'What are your hours?',answer:semantic?'The showroom is at 10 Market Road.':'Ten to six.',...(semantic?{retrievalVersion:3}:{})}]:[],closing:'Thank you.',
  voice:{delivery:'live',speaker:'default',style:'friendly',pace:.95,pauseMs:450,bargeIn,streamAudio:'mulaw8k',...(semantic?{streamConsentVersion:1,semanticVersion:1,consentCompany:'Synthetic Company'}:{})}});
  const plan=await behaviorVoicePlan(config),configDigest=await sha256hex('ar3d:behavior:v1:'+JSON.stringify([tenantId,agentId,1,JSON.stringify(config)]));
  const audioSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -150,7 +150,7 @@ test('semantic FAQ request and token usage are retained in live stream cost metr
   index:0,requestCount:1,inputTokens:12,outputTokens:4,usageUnknown:0
  })});
  await f.start();await f.begin();await f.played();await f.played();
- await f.final(0,'When is the Metro City showroom open?');
+ await f.final(0,'Where can someone find the Metro City showroom?');
  assert.equal(f.commits.length,1);
  assert.equal(f.commits[0].next.events.at(-1).kind,'faq');
  assert.equal(f.bridge.snapshot().metrics.llmRequests,1);
