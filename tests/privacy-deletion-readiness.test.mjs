@@ -31,7 +31,7 @@ test('Super Admin dry-run enumerates actual dependencies without deleting anythi
   assert.equal(result.dependentRecords.consentReferences,1);
   assert.equal(result.dependentRecords.campaignCandidates,1);
   assert.equal(result.dependentRecords.calls,0);
-  for(const key of ['leadNotes','staffAssignments','callIntentProposals','scriptedCallResults','verifiedProviderCosts','directLeadAuditEvents','phoneSessions','whatsAppPermissions','whatsAppThreads','whatsAppMessages','whatsAppInboundMessages'])assert.ok(Number.isSafeInteger(result.dependentRecords[key]),key);
+  for(const key of ['leadNotes','staffAssignments','callIntentProposals','scriptedCallResults','verifiedProviderCosts','directLeadAuditEvents','phoneSessions','whatsAppPermissions','whatsAppThreads','whatsAppMessages','whatsAppInboundMessages','aiBehaviorCallJobs','aiBehaviorFollowups'])assert.ok(Number.isSafeInteger(result.dependentRecords[key]),key);
   assert.ok(result.checksRequired.includes('verified_production_backup_and_isolated_restore'));
   assert.equal(f.r.db.prepare('SELECT total_changes() AS n').get().n,before);
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE tenant_id=? AND id=?').get(tid,lead).n,1);
@@ -104,5 +104,31 @@ test('deletion inventory includes new industry candidate and every review revisi
   assert.equal(body.dependentRecords.industryCampaignCandidates,1);
   assert.equal(body.dependentRecords.industryRecipientReviews,2);
   assert.equal(body.executionAllowed,false);assert.ok(!JSON.stringify(body).includes('+919000000001'));
+ }finally{f.close()}
+});
+
+
+test('Custom AI jobs appear in the erasure dependency inventory and remain untouched',async()=>{
+ const f=fixture();try{
+  currentMfa(f);
+  const leadRow=f.r.db.prepare('SELECT updated_at,mobile_e164 FROM leads WHERE tenant_id=? AND id=?').get(tid,lead);
+  const now=Date.now(),job='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  f.r.db.prepare(`INSERT INTO ai_behavior_call_jobs(
+   tenant_id,id,lead_id,agent_id,revision,config_sha256,manifest_sha256,purpose_code,max_seconds,language,
+   destination,lead_updated_at,review_sha256,consent_ref,dnd_ref,provider_ref,provider_account_id,caller,
+   reviewed_by,reviewed_at,review_expires_at,state,updated_at
+  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'reviewed',?)`).run(
+   tid,job,lead,'dddddddd-dddd-4ddd-8ddd-dddddddddddd',1,'a'.repeat(64),'b'.repeat(64),'sales',90,'hi',
+   leadRow.mobile_e164,leadRow.updated_at,'c'.repeat(64),'consent-ref','dnd-ref','provider-ref-123','account123',
+   '+918065491333','admin',now,now+60000,now
+  );
+  const before=f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=?').get(tid,lead).n;
+  const res=await handleDeletionReadiness(req(),f.env,admin);assert.equal(res.status,200,await res.clone().text());
+  const body=await res.json();
+  assert.equal(body.dependentRecords.aiBehaviorCallJobs,before);
+  assert.equal(body.dependentRecords.aiBehaviorCallJobs,1);
+  assert.equal(body.dependentRecords.aiBehaviorFollowups,0);
+  assert.equal(body.executionAllowed,false);
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=?').get(tid,lead).n,1);
  }finally{f.close()}
 });
