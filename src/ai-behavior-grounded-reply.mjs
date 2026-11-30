@@ -15,13 +15,13 @@ const tokenUsage=value=>{
  return {inputTokens:input,outputTokens:output};
 };
 const unknownUsage=()=>({kind:'unknown',index:null,answer:null,requestCount:1,inputTokens:0,outputTokens:0,usageUnknown:1});
-const privateText=/(?:[\\d०-९][\\s-]?){8}|[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}|\\b(?:otp|password|cvv|aadhaar|aadhar|pin|account|balance|loan|emi|installment|salary|medical|diagnosis|patient|card|mobile|phone|email)\\b|ओटीपी|पासवर्ड|आधार|खाता|बकाया|किस्त|मरीज|रोगी|मोबाइल|फोन/iu;
+const privateText=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:otp|password|cvv|aadhaar|aadhar|pin|account|balance|loan|emi|installment|salary|medical|diagnosis|patient|card|mobile|phone|email)\b|ओटीपी|पासवर्ड|आधार|खाता|बकाया|किस्त|मरीज|रोगी|मोबाइल|फोन/iu;
 const stopWords=new Set(('a an the and or but to of in on at for from with is are was were be been being this that these those it its as by you your can could may might will would should please yes sure okay thank thanks hello hi there here where what when which who how do does did has have had i me my mine us them they their about into near located find tell explain know more any some all only also than then please जी हाँ हां नहीं नही है हैं था थी थे और या में पर के की का को से यह ये वह इस इसका इसकी इसके उस उसका उसकी उसके आप आपका आपकी आपके कृपया जरूर ज़रूर बताइए बताइये क्या कहाँ कहां कब कौन कैसे कितना कितनी कितने और भी है हैं मुझे हम हमारा हमारी हमारे कर सकता सकती सकते चाहिये चाहिए होगा होगी होंगे मिलेगा मिले मिलती उपलब्ध स्थित पास पास में हमारा आपका आपकी आपका जी हाँ जी हाँजी ठीक जरूर').split(/\s+/u));
-const words=s=>(s.normalize('NFKC').toLocaleLowerCase().match(/[\\p{L}\\p{M}\\p{N}]+/gu)||[]);
+const words=s=>(s.normalize('NFKC').toLocaleLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu)||[]);
 function groundedAnswerSafe(answer,source){
  if(typeof answer!=='string'||answer.length<2||Array.from(answer).length>260||answer!==answer.trim()||
-  /[\\u0000-\\u001f\\u007f-\\u009f\\u202a-\\u202e\\u2066-\\u2069<>{}]/u.test(answer)||
-  privateText.test(answer)||!/[\\p{L}\\p{M}]/u.test(answer))return false;
+  /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069<>{}]/u.test(answer)||
+  privateText.test(answer)||!/[\p{L}\p{M}]/u.test(answer))return false;
  const allowed=new Set(words(source).filter(w=>!stopWords.has(w)));
  const content=words(answer).filter(w=>!stopWords.has(w));
  return content.length>0&&content.every(w=>allowed.has(w));
@@ -32,7 +32,7 @@ export function groundedReplyRequest(config,transcript){
  if(!matches.length||matches.length>4)return null;
  const candidates=matches.map(({index,question})=>({index,question,answer:config.faq[index].answer}));
  const allowed=new Set([...candidates.flatMap(c=>words(c.question+' '+c.answer)),...stopWords,
-  ...('location address directions reach nearest map can you tell show get find where what when which who how please is are the metro city showroom located place site रास्ता पता लोकेशन जगह कहाँ कहां कौन कैसे कितना कितनी कितने क्या बताइए बताइये दिखाइए दिखाएं'.split(/\\s+/u))]);
+  ...('location address directions reach nearest map can you tell show get find where what when which who how please is are the metro city showroom located place site रास्ता पता लोकेशन जगह कहाँ कहां कौन कैसे कितना कितनी कितने क्या बताइए बताइये दिखाइए दिखाएं'.split(/\s+/u))]);
  const queryWords=words(transcript);
  if(!queryWords.length||privateText.test(transcript)||queryWords.some(w=>!allowed.has(w)))return null;
  const body=JSON.stringify({model:MODEL,max_tokens:100,temperature:0.1,response_format:{type:'json_object'},messages:[
