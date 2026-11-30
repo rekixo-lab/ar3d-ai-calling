@@ -51,9 +51,12 @@ jobs:
               missing=1
             fi
           done
-          if [ "$missing" -eq 0 ]; then
+          if [ "$missing" -eq 0 ] && [[ "$AR3D_BACKUP_R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
+            if [ "$missing" -eq 0 ]; then
+              echo "::notice::AR3D_BACKUP_R2_BUCKET must be a valid private R2 bucket name."
+            fi
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Install pinned rclone
