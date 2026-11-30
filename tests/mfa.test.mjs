@@ -184,9 +184,9 @@ test('enabling MFA replaces the pre-enrollment session with a fresh verified ses
 test('Super Admin sessions created before MFA activation must reauthenticate with TOTP',async()=>{
   const db={prepare(sql){return {bind(){return {
     async first(){
-      if(sql.includes('FROM human_sessions'))return {token_hash:'a'.repeat(64),id:'admin',email:'admin@example.com',globalRole:'super_admin'};
-      if(sql.includes('SELECT enabled_at FROM human_mfa_settings'))return {enabled_at:'2026-11-30T00:00:00.000Z'};
       if(sql.includes('JOIN human_mfa_settings'))return null;
+      if(sql.includes('SELECT enabled_at FROM human_mfa_settings'))return {enabled_at:'2026-11-30T00:00:00.000Z'};
+      if(sql.includes('FROM human_sessions'))return {token_hash:'a'.repeat(64),id:'admin',email:'admin@example.com',globalRole:'super_admin'};
       return null;
     },
     async all(){return {results:[]}},async run(){return {meta:{changes:1}}}
