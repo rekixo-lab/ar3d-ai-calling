@@ -18,10 +18,11 @@ test('semantic fallback uses only a funded public FAQ index, never answer or cus
  assert.equal(await select({env:{...env,AR3D_SEMANTIC_CONVERSATION_ENABLED:'disabled'}}),null);
  assert.equal(await select({claim:async()=>false}),null);
  assert.equal(requests,1);assert.equal(claims,1);
- for(const content of ['{"index":9}','{"index":0,"action":"call"}','not JSON']){
+ for(const content of ['{"index":9}','{"index":0,"action":"call"}']){
   const result=await select({fetcher:make(content)});
   assert.equal(result?.index,null);assert.equal(result?.requestCount,1);assert.equal(result?.usageUnknown,0);
  }
+ const malformed=await select({fetcher:make('not JSON')});assert.equal(malformed?.usageUnknown,1);
  const unknown=await select({fetcher:make('{"index":0}',null)});
  assert.deepEqual(unknown,{index:0,requestCount:1,inputTokens:0,outputTokens:0,usageUnknown:1});
  const invalidUsage=await select({fetcher:make('{"index":0}',{prompt_tokens:12,completion_tokens:4,total_tokens:99})});
