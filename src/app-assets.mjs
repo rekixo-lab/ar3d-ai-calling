@@ -1162,7 +1162,7 @@ async function adminMinuteWallet(main,client=null){
   if(client)company.value=client.id;else if(d.tenants.some(t=>t.id===previous))company.value=previous;
   await select();
  };
- async function select(){detail.replaceChildren();if(company.value){const selected=company.value;const credits=div('stack'),costs=div('stack'),minutes=div('stack');detail.append(credits,costs,minutes);manualMinuteLedger(credits,selected,true);callCostIntelligence(costs,selected);providerCostReconciliation(costs,selected);await minuteUsagePanel(minutes,selected,true)}}
+ async function select(){detail.replaceChildren();if(company.value){const selected=company.value;const credits=div('stack'),costs=div('stack'),minutes=div('stack');detail.append(credits,costs,minutes);manualMinuteLedger(credits,selected,true);creditTopupPanel(credits,selected,true);callCostIntelligence(costs,selected);providerCostReconciliation(costs,selected);await minuteUsagePanel(minutes,selected,true)}}
  company.addEventListener('change',()=>select().catch(asError));
  if(!client)card.append(div('formrow',lab('Search clients',search),btn('Find company',()=>find().catch(asError),true)),
   lab('Client company',company));card.append(detail);main.append(card);
@@ -1252,6 +1252,71 @@ function manualMinuteLedger(main,tenantId,admin,onBalance=()=>{},registerRefresh
  registerRefresh(refreshVisible);
  if(admin)foregroundRefresh(panel,15000,refreshVisible,()=>!panel.closest('[hidden]'));
  return load().catch(asError);
+}
+function creditTopupPanel(main,tenantId,admin){
+ const card=div('card credit-topup-panel',title('Credit purchase requests','h3')),status=node('p',{class:'note',role:'status'}),body=div('stack');
+ const endpoint='/v1/human/credits/topups';
+ const labels={requested:'Awaiting quote',quoted:'Quote available',submitted:'Awaiting payment verification',credited:'Payment recorded · credits allocated',cancelled:'Cancelled',rejected:'Rejected · contact billing support'};
+ let busy=false,offset=0,hasMore=false,pendingRequest=null;
+ const refresh=btn('Refresh purchase requests',()=>work(load),true),prev=btn('Previous requests',()=>work(async()=>{offset=Math.max(0,offset-50);await load()}),true),next=btn('More requests',()=>work(async()=>{offset+=50;await load()}),true);
+ function lock(){for(const el of card.querySelectorAll('button,input,textarea'))el.disabled=busy;prev.disabled=busy||offset===0;next.disabled=busy||!hasMore}
+ function work(fn){
+  if(busy||!card.isConnected)return;
+  busy=true;lock();
+  return Promise.resolve().then(fn).catch(e=>{if(card.isConnected)status.textContent='Not confirmed: '+e.message+'. Refresh to check the saved request before retrying.'}).finally(()=>{busy=false;if(card.isConnected)lock()});
+ }
+ const requestMinutes=node('input',{class:'field',type:'number',min:'1',max:'100000',step:'1','aria-label':'Requested calling minutes'});
+ requestMinutes.value='100';
+ const create=btn('Request calling credit quote',()=>work(async()=>{
+  if(!pendingRequest){
+   const n=Number(requestMinutes.value);if(!Number.isSafeInteger(n)||n<1||n>100000)throw Error('Enter 1 to 100000 whole calling minutes');
+   pendingRequest={tenantId,id:crypto.randomUUID(),action:'request',requestedSeconds:n*60};
+  }
+  await api(endpoint,'POST',pendingRequest);pendingRequest=null;offset=0;await load();
+ }),true);
+ const form=div('formrow',lab('Requested calling minutes',requestMinutes),create);
+ const money=p=>p===null?'Not quoted':'₹'+(p/100).toFixed(2);
+ function readAmount(el){
+  const v=el.value.trim();if(!/^\d{1,8}(?:\.\d{1,2})?$/.test(v))throw Error('Enter the exact INR amount');
+  const [w,f='']=v.split('.'),p=Number(w)*100+Number(f.padEnd(2,'0'));
+  if(!Number.isSafeInteger(p)||p<1||p>1000000000)throw Error('Amount out of range');return p;
+ }
+ function item(r){
+  const details=div('card',title(labels[r.state]||r.state,'h4'),node('p',{text:r.requestedSeconds/60+' calling minutes · '+money(r.quotedPaise)}),
+   node('p',{class:'muted',text:'Request '+r.id+' · '+formatIst(r.requestedAt)}));
+  if(r.quoteExpiresAt)details.append(node('p',{class:'muted',text:'Quote valid until '+formatIst(r.quoteExpiresAt)}));
+  if(r.receiptRef)details.append(node('p',{class:'muted',text:'External payment reference: '+r.receiptRef}));
+  if(r.closeReason)details.append(node('p',{class:'muted',text:r.closeReason}));
+  if(r.transactionId)details.append(node('p',{class:'muted',text:'Ledger transaction: '+r.transactionId+' · payment recorded by AR3D, not a GST invoice.'}));
+  const send=async(action,data={})=>{await api(endpoint,'POST',{tenantId,id:r.id,action,...data});offset=0;await load();if(action==='approve')status.textContent='Payment recorded and credits allocated. Refresh the credit ledger to see the balance.'};
+  if(admin&&r.state==='requested'){
+   const amount=node('input',{class:'field',type:'text',inputmode:'decimal','aria-label':'Quote amount INR',maxlength:'12'});
+   details.append(div('formrow',lab('Total agreed INR (including any applicable charges)',amount),btn('Issue 7-day quote',()=>work(()=>send('quote',{quotedPaise:readAmount(amount)})))));
+  }
+  if(!admin&&r.state==='quoted'){
+   if(Date.parse(r.quoteExpiresAt)<=Date.now())details.append(node('p',{class:'note',text:'Quote expired. Cancel only if no payment was made. Contact billing support if payment was made.'}));
+   else{
+    const ref=node('input',{class:'field',type:'text','aria-label':'External payment reference',maxlength:'120'});
+    details.append(node('p',{class:'note',text:'Pay only using payment instructions independently agreed with AR3D billing. No online checkout is connected. Enter the payment reference after payment; this does not grant credits.'}),div('formrow',lab('External payment reference',ref),btn('Submit payment reference',()=>work(async()=>{if(!/^[A-Za-z0-9][A-Za-z0-9._:/-]{3,119}$/.test(ref.value.trim()))throw Error('Enter a valid payment reference');await send('submit',{quotedPaise:r.quotedPaise,receiptRef:ref.value.trim()})}))));
+   }
+  }
+  if(admin&&r.state==='submitted'){
+   details.append(node('p',{class:'note',text:'Independently match the actual received INR amount and receipt before approving. A client-entered reference alone is not payment evidence.'}),
+    btn('Confirm received payment & allocate',()=>{if(confirm('Independently verified receipt '+r.receiptRef+' for '+money(r.quotedPaise)+'? Allocate '+r.requestedSeconds/60+' minutes once?'))return work(()=>send('approve',{quotedPaise:r.quotedPaise,receiptRef:r.receiptRef,confirmReceived:true}))}),
+    btn('Reject unverified reference',()=>{const reason=prompt('Reason (minimum 10 characters). Do not reject a received payment without reconciliation.');if(reason!==null&&confirm('Reject this reference? No credit will be granted.'))return work(()=>send('reject',{reason:reason.trim()}))},true));
+  }
+  if(['requested','quoted'].includes(r.state))details.append(btn('Cancel unpaid request',()=>{const reason=prompt('Reason for cancellation (minimum 10 characters). Only cancel if no payment was made.');if(reason!==null&&confirm('Confirm no payment was made against this request?'))return work(()=>send('cancel',{reason:reason.trim()}))},true));
+  return details;
+ }
+ async function load(){
+  const d=await api(endpoint+'?'+new URLSearchParams({tenantId,offset:String(offset)}));
+  if(!card.isConnected)return;
+  hasMore=d.hasMore;if(pendingRequest&&d.requests.some(r=>r.id===pendingRequest.id))pendingRequest=null;
+  const active=d.requests.some(r=>['requested','quoted','submitted'].includes(r.state));
+  form.hidden=admin||offset!==0||active;body.replaceChildren(...d.requests.map(item));
+  status.textContent=d.requests.length?d.requests.length+' purchase request(s) on this page.':'No purchase requests yet.';
+ }
+ card.append(node('p',{class:'muted',text:admin?'Issue an agreed quote, verify externally received payment, and allocate the exact calling minutes. Existing provider funding and calling permissions are unchanged.':'Request a quote and track payment verification from your own wallet. Credits are added only after AR3D confirms the actual payment.'}),status,form,body,div('formrow',refresh,prev,next));main.append(card);work(load);
 }
 function callCostIntelligence(main,tenantId){
  const panel=div('card',title('Call Cost Intelligence')),result=div('stack');let offset=0,seq=0,records=[];
@@ -1939,7 +2004,7 @@ async function renderClient(id,content){
     });
    }
   },
-  wallet:section=>{if(d.role==='client_admin'){manualMinuteLedger(section,id,false,syncCredit,fn=>{walletRefresh=fn});return minuteUsagePanel(section,id,false)}section.append(node('p',{class:'note',text:'Wallet and transaction details require Client Admin access.'}))},
+  wallet:section=>{if(d.role==='client_admin'){manualMinuteLedger(section,id,false,syncCredit,fn=>{walletRefresh=fn});creditTopupPanel(section,id,false);return minuteUsagePanel(section,id,false)}section.append(node('p',{class:'note',text:'Wallet and transaction details require Client Admin access.'}))},
   properties:section=>propertyCatalogPanel(id,section,d.role),
   whatsapp:section=>whatsappFollowupPanel(id,section,d.role),
   company:section=>clientCompanySummary(id,section,d.role,d.tenant.name)
