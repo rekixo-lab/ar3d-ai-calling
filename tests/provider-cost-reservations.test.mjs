@@ -178,8 +178,8 @@ test('manual Sarvam reconciliation includes exact semantic LLM token cost and re
  assert.match(rows.sql,/ttsV4FlashCharacters/);
  assert.match(rows.sql,/ttsV3Characters/);
  assert.match(rows.sql,/ttsUsageUnknown/);
- assert.ok(rows.sql.includes(`'$.phoneMeta.ttsV4FlashCharacters')*${MANUAL_CALLING_COSTS.ttsV4FlashCharacterMicros}`));
- assert.ok(rows.sql.includes(`'$.phoneMeta.ttsV3Characters')*${MANUAL_CALLING_COSTS.ttsV3CharacterMicros}`));
+ assert.ok(rows.sql.includes(`'$.phoneMeta.ttsV4FlashCharacters')*${2000}`));
+ assert.ok(rows.sql.includes(`'$.phoneMeta.ttsV3Characters')*${3000}`));
  assert.match(rows.sql,/costMeterVersion.*IN\(1,2\)/);
  assert.deepEqual(rows.values,[11,12,12]);
 });
