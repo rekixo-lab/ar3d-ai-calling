@@ -145,17 +145,19 @@ export async function handleRazorpayTopup(req,env,user,{now=Date.now(),fetcher=f
   if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return err('invalid request');
   d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,2048)));
  }catch{return err('invalid request')}
- if(!exact(d,['tenantId','id','action'])||typeof d.tenantId!=='string'||typeof d.id!=='string'||!UUID.test(d.tenantId)||!UUID.test(d.id)||!['create','refresh','reconcile'].includes(d.action))return err('invalid request');
+ if(!exact(d,['tenantId','id','action'])||typeof d.tenantId!=='string'||typeof d.id!=='string'||!UUID.test(d.tenantId)||!UUID.test(d.id)||!['create','refresh','reconcile','adjustments'].includes(d.action))return err('invalid request');
  try{
   if(!await authorized(db,user,d.tenantId,now))return err('forbidden',403);
   const q=await db.prepare('SELECT * FROM tenant_credit_topups WHERE tenant_id=? AND id=?').bind(d.tenantId,d.id).first();
   if(!q)return err('top-up not found',404);
   let row=await read(db,d.id);
   if(row&&row.tenant_id!==d.tenantId)return err('top-up not found',404);
-  if(d.action==='reconcile'){
+  if(d.action==='reconcile'||d.action==='adjustments'){
    if(user.globalRole!=='super_admin')return err('forbidden',403);
    if(!row||!['captured','credited'].includes(row.state))return err('A verified capture is required for review',409);
-   return json(await reviewPayment(row,c,{now,fetcher}));
+   const history=await adjustmentHistory(db,row);
+   if(d.action==='adjustments')return json({adjustmentHistory:history,walletChanged:false,settlementVerified:false});
+   return json({...await reviewPayment(row,c,{now,fetcher}),adjustmentHistory:history});
   }
   if(row){
    // Creating, ready and captured links are recovered via read-only API.
@@ -185,6 +187,27 @@ export async function validRazorpaySignature(bytes,signature,secretValue){
  const sig=Uint8Array.from(signature.match(/../g),v=>parseInt(v,16));
  return crypto.subtle.verify('HMAC',key,sig,bytes);
 }
+const adjustmentKinds=new Set(['refund.created','refund.processed','refund.failed','refund.speed_changed','payment.dispute.created','payment.dispute.won','payment.dispute.lost','payment.dispute.closed','payment.dispute.under_review','payment.dispute.action_required']);
+// Called only after signature and merchant verification. Store minimal evidence,
+// not customer PII, payment instrument data or raw payload. History is not a
+// current status, settlement confirmation or authorization to alter credits.
+async function recordAdjustment(db,c,event,bytes,now){
+ const refund=event.event.startsWith('refund.'),v=event.payload?.[refund?'refund':'dispute']?.entity;
+ if(v?.entity!==(refund?'refund':'dispute')||!validId(v.id,refund?'rfnd_':'disp_')||!validId(v.payment_id,'pay_')||v.currency!=='INR'||!Number.isSafeInteger(v.amount)||v.amount<1||!Number.isSafeInteger(event.created_at)||event.created_at<1||event.created_at>Math.floor(now/1000)+300)return err('invalid adjustment event');
+ const row=await db.prepare("SELECT * FROM razorpay_topup_links WHERE payment_id=? AND account_id=? AND state IN('captured','credited')").bind(v.payment_id,c.account).first();
+ if(!row)return json({ignored:true}); // unrelated or not-yet-verified payment
+ if(v.amount>row.amount_paise)return err('adjustment amount mismatch',409);
+ const p=event.payload?.payment?.entity;
+ if(p&&(p.id!==v.payment_id||p.order_id!==row.order_id||p.amount!==row.amount_paise||p.currency!=='INR'))return err('adjustment payment mismatch',409);
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+ await db.prepare("INSERT INTO razorpay_adjustment_events(account_id,event_digest,topup_id,tenant_id,payment_id,object_id,kind,amount_paise,provider_created_at,received_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,event_digest) DO NOTHING").bind(c.account,digest,row.topup_id,row.tenant_id,row.payment_id,v.id,event.event,v.amount,event.created_at,iso(now)).run();
+ return json({received:true,walletChanged:false});
+}
+async function adjustmentHistory(db,row){
+ const data=await db.prepare("SELECT object_id,kind,amount_paise,provider_created_at,received_at FROM razorpay_adjustment_events WHERE tenant_id=? AND topup_id=? AND account_id=? AND payment_id=? ORDER BY provider_created_at DESC,event_digest LIMIT 51").bind(row.tenant_id,row.topup_id,row.account_id,row.payment_id).all();
+ const rows=data.results;
+ return {events:rows.slice(0,50).map(v=>({objectId:v.object_id,kind:v.kind,amountPaise:v.amount_paise,providerCreatedAt:v.provider_created_at,receivedAt:v.received_at})),hasMore:rows.length>50};
+}
 export async function handleRazorpayWebhook(req,env,{now=Date.now(),fetcher=fetch}={}){
  const url=new URL(req.url);if(url.pathname!==HOOK)return null;
  if(req.method!=='POST')return err('method not allowed',405);
@@ -197,6 +220,10 @@ export async function handleRazorpayWebhook(req,env,{now=Date.now(),fetcher=fetc
   event=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
  }catch{return err('invalid webhook')}
  if(event?.account_id!==c.account||event.entity!=='event')return err('invalid merchant',403);
+ if(adjustmentKinds.has(event.event)){
+  try{return await recordAdjustment(db,c,event,bytes,now)}
+  catch{console.error('Razorpay adjustment evidence unavailable');return err('adjustment evidence pending',503)}
+ }
  if(!['payment_link.paid','payment_link.expired','payment_link.cancelled'].includes(event.event))return json({ignored:true});
  const l=event.payload?.payment_link?.entity,p=event.payload?.payment?.entity;
  if(typeof l?.reference_id!=='string'||!UUID.test(l.reference_id)||!validId(l.id,'plink_'))return json({ignored:true});

@@ -1330,6 +1330,15 @@ function creditTopupPanel(main,tenantId,admin){
    details.append(node('p',{class:'note',text:states[rp.state]||'Razorpay payment status'}));
    if(rp.checkoutUrl&&!admin&&rp.state==='ready'&&rp.checkoutUrl.startsWith('https://rzp.io/')&&Date.parse(r.quoteExpiresAt)>Date.now())details.append(node('a',{class:'button',href:rp.checkoutUrl,target:'_blank',rel:'noopener noreferrer',text:'Pay with Razorpay'}));
    if(admin&&['captured','credited'].includes(rp.state)){
+    const history=div('stack');
+    details.append(btn('View signed payment event history',()=>work(async()=>{
+     history.replaceChildren();
+     const d=await api('/v1/human/credits/razorpay','POST',{tenantId,id:r.id,action:'adjustments'});
+     const h=d.adjustmentHistory;
+     history.replaceChildren(node('p',{class:'note',text:'Signed historical events only; not current refund or settlement status. Events before capture or webhook activation may be missing. Wallet unchanged.'}),
+      node('p',{class:'muted',text:h.events.length+' recent events'+(h.hasMore?' · older records exist':'')}),
+      ...h.events.map(x=>node('p',{text:formatIst(x.providerCreatedAt*1000)+' · '+x.kind+' · '+x.objectId+' · ₹'+(x.amountPaise/100).toFixed(2)})));
+    }),true),history);
     const review=div('stack');
     details.append(btn('Review Razorpay refunds and disputes',()=>work(async()=>{
      review.replaceChildren(node('p',{class:'muted',text:'Checking provider evidence…'}));
