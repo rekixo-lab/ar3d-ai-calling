@@ -4,7 +4,7 @@
 import {validateBehaviorConfig} from './ai-behavior-core.mjs';
 import {behaviorVoicePlan} from './ai-behavior-voice-plan.mjs';
 import {sha256hex} from './core.mjs';
-import {behaviorStopRequested,behaviorEndRequested,behaviorRepeatRequested,behaviorSkipRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,behaviorContextOnlyQuestion} from './ai-behavior-language.mjs';
+import {behaviorStopRequested,behaviorEndRequested,behaviorRepeatRequested,behaviorSkipRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,behaviorContextOnlyQuestion,behaviorDirectHumanRequest} from './ai-behavior-language.mjs';
 const digest=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x);
 const exact=(x,k)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(y=>Object.hasOwn(x,y));
@@ -86,6 +86,8 @@ function render(c,events){
   if(event.kind==='optout'&&event.value===null){phase='opted_out';waiting=null;effects.push('record_opt_out');speak=['system_optout'];continue}
   if(event.kind==='end'&&event.value===null){closing(q?'declined':'completed');continue}
   if(event.kind==='failure'&&event.value===null){review();continue}
+  if(event.kind==='human_transfer'&&event.value===null){effects.push('request_human_transfer');closing('transfer_requested');continue}
+  if(event.kind==='callback'&&event.value===null){effects.push('request_callback');closing('callback_requested');continue}
   if(event.kind==='faq'&&Number.isInteger(event.value)&&event.value>=0&&event.value<c.faq.length&&c.mode==='conversational'){
    speak.push('faq_'+(event.value+1));faqUnknown=0;
    // Keep the approved follow-up cue audible in the FAQ-only phase.
@@ -147,6 +149,7 @@ export async function advanceBehaviorCall(pack,state,input){
  let kind='retry',value=null;
  if(bounded&&behaviorCallStopRequested(bounded))kind='optout';
  else if(input.technicalFailure)kind='failure';
+ else if(behaviorDirectHumanRequest(speech))kind=behaviorDirectHumanRequest(speech);
  else if(end.test(n)||behaviorEndRequested(speech)||!q&&c.mode==='conversational'&&normalizeBehaviorAnswer({type:'yes_no'},speech)==='no')kind='end';
  else {
   // Derive the scoped topic from the immediately preceding persisted event.
