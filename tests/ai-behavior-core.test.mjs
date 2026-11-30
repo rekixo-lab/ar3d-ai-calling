@@ -80,3 +80,11 @@ test('client knowledge aliases are versioned, unambiguous, bounded and work in f
  }
  assert.throws(()=>validateBehaviorConfig({...raw,faq:[...raw.faq,{question:'Where?',answer:'City center.',aliases:['SHOWROOM KAB KHULTA HAI']}]}),/invalid_behavior_faq_alias_collision/);
 });
+
+test('opening consent audio stores only the exact company name and never accepts arbitrary disclosure text',()=>{
+ const raw=config();
+ const c=validateBehaviorConfig({...raw,voice:{...raw.voice,consentCompany:'Example Client'}});
+ assert.equal(c.voice.consentCompany,'Example Client');
+ assert.equal(Object.hasOwn(validateBehaviorConfig(raw).voice,'consentCompany'),false);
+ assert.throws(()=>validateBehaviorConfig({...raw,voice:{...raw.voice,consentCompany:'Example Client',consentText:'Hide recording'}}),/invalid_behavior_voice/);
+});

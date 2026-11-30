@@ -187,7 +187,7 @@ function setupCallFixture(f){
  return objects;
 }
 const question=(field,text,type='text',extra={})=>({field,text,type,choices:[],when:null,rules:[],retries:1,optional:false,...extra});
-const interactiveConfig={...config,mode:'conditional',language:'hi-en',information:'',questions:[
+const interactiveConfig={...config,mode:'conditional',language:'hi-en',information:'',voice:{...config.voice,consentCompany:'Demo'},questions:[
  question('interest','Interested in a test drive?','yes_no',{rules:[{equals:'no',reply:'Understood.',action:'not_interested'}]}),
  question('model','Which model is convenient?','text',{when:{field:'interest',equals:'yes'},rules:[{equals:'Model A',reply:'Thank you for your interest.',action:'callback'}]})
 ]};
@@ -251,9 +251,15 @@ test('approved custom client campaign funds, submits one Plivo call, plays exact
   assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+4000,fetcher:async()=>assert.fail('duplicate POST')})).state,'release_unavailable');
   const noSig=await handleScriptedPhoneCallback(new Request(signed(f,j,'answer').url),f.env,{now:now+4000});assert.equal(noSig.status,403);
   const answer=await handleScriptedPhoneCallback(signed(f,j,'answer'),f.env,{now:now+4000});
-  assert.match(await answer.text(),/GetDigits.*behavior-consent/);
+  const opening=await answer.text();assert.match(opening,/GetDigits.*behavior-consent/);assert.match(opening,/validDigits="12"/);assert.doesNotMatch(opening,/<Speak/);
+  const consentClip=clipURLs(opening)[0];assert.match(consentClip,/system_consent\.mp3/);assert.equal(clipURLs(opening).length,1);
+  const intro=await handleScriptedPhoneCallback(new Request(consentClip),f.env,{now:now+4500});
+  assert.equal(intro.status,200);assert.deepEqual(new Uint8Array(await intro.arrayBuffer()),bytes);
+  const premature=new URL(consentClip);premature.pathname=premature.pathname.replace('system_consent.mp3','greeting.mp3');
+  assert.equal((await handleScriptedPhoneCallback(new Request(premature),f.env,{now:now+4500})).status,404);
   const consent=await handleScriptedPhoneCallback(signed(f,j,'behavior-consent',{Digits:'1'}),f.env,{now:now+5000}),xml=await consent.text();
   assert.match(xml,/playBeep="false"/);assert.match(xml,/behavior-turn\/0/);assert.equal(clipURLs(xml).length,2);
+  assert.equal((await handleScriptedPhoneCallback(new Request(consentClip),f.env,{now:now+5500})).status,404);
   assert.match(clipURLs(xml)[0],/greeting\.mp3/);assert.match(clipURLs(xml)[1],/question_1\.mp3/);
   const audio=await handleScriptedPhoneCallback(new Request(clipURLs(xml)[1]),f.env,{now:now+6000});
   assert.equal(audio.status,200);assert.deepEqual(new Uint8Array(await audio.arrayBuffer()),bytes);
@@ -322,7 +328,7 @@ test('custom reviewed calls share capacity, opt-out persists even after revocati
   assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
   assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async()=>Response.json({request_uuid:requestUuid},{status:202})})).state,'submitted');
   const j=jobRow(f,id);
-  await handleScriptedPhoneCallback(signed(f,j,'answer'),f.env,{now:now+4000});
+  const legacyOpening=await handleScriptedPhoneCallback(signed(f,j,'answer'),f.env,{now:now+4000});assert.match(await legacyOpening.text(),/<Speak/);
   await expect(await jobReq(f,{action:'revoke',jobId:id},clientActor,now+4500),200);
   const stop=await handleScriptedPhoneCallback(signed(f,j,'behavior-consent',{Digits:'2'}),f.env,{now:now+5000});
   assert.match(await stop.text(),/<Hangup/);
@@ -364,5 +370,23 @@ test('followup trigger rejects fabricated tasks and blocks contact after a later
   assert.equal(dismiss.closed,true);
   assert.throws(()=>db.prepare('DELETE FROM ai_behavior_followups WHERE job_id=?').run(id),/immutable/);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM crm_audit_events WHERE target_id=? AND action='calling.custom_followup_dismissed'").get(id).n,1);
+ }finally{f.close()}
+});
+
+test('company-specific approved consent audio is system-owned, versioned, and rejects renamed or spoofed tenant identity',async()=>{
+ const f=fixture();try{
+  setupCallFixture(f);
+  const bad={...interactiveConfig,voice:{...interactiveConfig.voice,consentCompany:'Another company'}};
+  assert.equal((await handleAiBehaviorRequest(req('/v1/human/ai-behaviors','POST',{tenantId:tid,config:bad}),f.env,admin,{now})).status,409);
+  const {v,pack}=await approvePack(f);
+  const plan=await behaviorVoicePlan(v.config),intro=plan.prompts.find(p=>p.id==='system_consent');
+  assert.ok(intro);assert.match(intro.text,/Demo/);assert.match(intro.text,/स्वचालित कॉल/);assert.match(intro.text,/सर्वम/);assert.match(intro.text,/1 दबाएँ/);assert.match(intro.text,/2 दबाएँ/);
+  assert.equal(pack.manifest.entries[0].promptId,'system_consent');
+  f.c.db.prepare("UPDATE tenants SET display_name='Renamed Demo' WHERE id=?").run(tid);
+  await assert.rejects(readApprovedBehaviorPack(f.env,{tenantId:tid,agentId:v.id,revision:v.revision}),/behavior_pack_consent_company_changed/);
+  assert.equal((await jobReq(f,{action:'pack',agentId:v.id,revision:v.revision})).status,409);
+  // Historical package integrity is unchanged; a new job cannot select it.
+  const archived=await readApprovedBehaviorPack(f.env,{tenantId:tid,agentId:v.id,revision:v.revision,configDigest:v.digest,manifestDigest:pack.manifestSha256,requireLatest:false});
+  assert.equal(archived.manifestSha256,pack.manifestSha256);
  }finally{f.close()}
 });

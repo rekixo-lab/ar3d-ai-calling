@@ -517,6 +517,7 @@ try{
  // Build a custom category with answer-dependent routing from the real browser UI.
  const custom=behavior.locator('.custom-behavior-panel');
  await custom.getByRole('button',{name:'Create custom behavior',exact:true}).click();
+ assert.equal(await custom.getByLabel('Use the selected AI voice for opening consent',{exact:true}).isChecked(),true);
  await custom.getByLabel('Custom AI name',{exact:true}).fill('Fictional test-drive assistant');
  await custom.getByLabel('Custom business category',{exact:true}).fill('Automobile');
  await custom.getByLabel('Calling purpose',{exact:true}).fill('Test drive enquiry');
@@ -558,6 +559,8 @@ try{
  await custom.getByRole('heading',{name:'Saved-version voice preparation',exact:true}).waitFor();
  await custom.getByText('Script review: awaiting independent review',{exact:true}).waitFor();
  await custom.getByText('A different MFA-enabled Super Admin must review this saved script before audio preparation.',{exact:true}).waitFor();
+ await custom.getByLabel('Saved voice prompt',{exact:true}).selectOption('system_consent');
+ await custom.getByText(/यह स्वचालित कॉल है/).last().waitFor();
  await custom.getByLabel('Saved voice prompt',{exact:true}).selectOption('question_1');
  // Custom calling workspace is separate from draft/audio review and never dials on open.
  await custom.getByText('Interested in a test drive?',{exact:true}).last().waitFor();

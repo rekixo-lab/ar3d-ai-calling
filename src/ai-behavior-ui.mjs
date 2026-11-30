@@ -1,5 +1,5 @@
 export const aiBehaviorJs=String.raw`// Custom AI behavior editor and immutable-version rehearsal, Super Admin only.
-function customBehaviorPanel(tenantId,content){
+function customBehaviorPanel(tenantId,content,companyName=''){
  const endpoint='/v1/human/ai-behaviors',query='?tenantId='+encodeURIComponent(tenantId);
  const card=div('card custom-behavior-panel',title('Custom AI behavior','h3'),
   node('p',{class:'note',text:'Create an AI for any business category. Configure information, questions, answer rules and voice preferences. Custom versions require independent script and audio review before the separate Custom AI calling campaigns workspace can authorize static recorded calls.'}));
@@ -23,6 +23,7 @@ function customBehaviorPanel(tenantId,content){
  const pace=node('input',{class:'field',type:'number',min:'0.8',max:'1.2',step:'0.05','aria-label':'Voice speaking speed'});
  const pause=node('input',{class:'field',type:'number',min:'200',max:'900',step:'50','aria-label':'Natural pause milliseconds'});
  const barge=node('input',{type:'checkbox','aria-label':'Allow customer interruptions'});
+ const consentVoice=node('input',{type:'checkbox','aria-label':'Use the selected AI voice for opening consent'});
  const replies=area('Fictional custom conversation answers',10000,5);
  let agents=[],activeId='',selectedRevision=0,latestRevision=0,copyMode=false,dirty=false,busy=false,hasEditor=false,questionRows=[],faqRows=[];
  const connected=()=>card.isConnected&&content.isConnected;
@@ -85,7 +86,7 @@ function customBehaviorPanel(tenantId,content){
  function defaultConfig(){
   return {schemaVersion:1,category:'',purpose:'',name:'AI Assistant',mode:'interactive',language:'hi-en',
    greeting:'नमस्ते, मैं आपकी कंपनी की AI सहायक हूँ।',information:'',questions:[{...blankQuestion('interest'),text:'क्या आप जानकारी लेना चाहेंगे?',type:'yes_no'}],
-   faq:[],closing:'धन्यवाद।',voice:{delivery:'hybrid',speaker:'default',style:'friendly',pace:0.95,pauseMs:450,bargeIn:true}};
+   faq:[],closing:'धन्यवाद।',voice:{delivery:'hybrid',speaker:'default',style:'friendly',pace:0.95,pauseMs:450,bargeIn:true,...(companyName?{consentCompany:companyName}:{})}};
  }
  function appendQuestion(q){
   const box=div('card'),heading=title('Question','h4'),id=field('Question field',40),prompt=area('Question text',250,2);
@@ -144,7 +145,7 @@ function customBehaviorPanel(tenantId,content){
     when:r.when.value?{field:r.when.value,equals:r.equals.value.trim()}:null,
     rules:r.rules.map(v=>({equals:v.match.value.trim(),reply:v.reply.value.trim(),action:v.action.value})),retries:Number(r.retries.value),optional:r.optional.checked
    })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{})}}),closing:closing.value.trim(),
-   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked}};
+   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,...(consentVoice.checked?{consentCompany:companyName}:{})}};
  }
  function syncControls(){
   const locked=busy||readOnly();
@@ -156,7 +157,7 @@ function customBehaviorPanel(tenantId,content){
   addFaq.disabled=locked||faqRows.length>=20||mode.value!=='conversational';
   questionRows.forEach((r,i)=>{r.up.disabled=locked||i===0;r.down.disabled=locked||i===questionRows.length-1;r.addRule.disabled=locked||r.rules.length>=12});
   rehearse.disabled=busy||!activeId||!selectedRevision||dirty;replies.disabled=busy||!selectedRevision||dirty;
-  openVoice.disabled=busy||dirty||!savedVersion;voiceBox.hidden=dirty||!savedVersion;
+  openVoice.disabled=busy||dirty||!savedVersion;voiceBox.hidden=dirty||!savedVersion;consentVoice.disabled=locked||!companyName;
   modeHelp.textContent=mode.value==='announcement'?'Information is required. Remove all questions and FAQs.':
    mode.value==='conditional'?'Add at least one condition or answer-specific reply/action.':
    mode.value==='conversational'?'Add questions and/or approved FAQs with alternative spoken phrases. Rehearsal and recorded calling match approved phrases; no unrestricted AI answer is generated.':
@@ -166,7 +167,7 @@ function customBehaviorPanel(tenantId,content){
   hasEditor=true;questionRows=[];faqRows=[];
   name.value=c.name;category.value=c.category;purpose.value=c.purpose;mode.value=c.mode;language.value=c.language;
   greeting.value=c.greeting;information.value=c.information;closing.value=c.closing;
-  delivery.value=c.voice.delivery;style.value=c.voice.style;speaker.value=c.voice.speaker;pace.value=String(c.voice.pace);pause.value=String(c.voice.pauseMs);barge.checked=c.voice.bargeIn;
+  delivery.value=c.voice.delivery;style.value=c.voice.style;speaker.value=c.voice.speaker;pace.value=String(c.voice.pace);pause.value=String(c.voice.pauseMs);barge.checked=c.voice.bargeIn;consentVoice.checked=c.voice.consentCompany!==undefined;
   c.questions.forEach(appendQuestion);c.faq.forEach(appendFaq);renderQuestions();renderFaqs();
   replies.value='';result.replaceChildren();voiceBox.replaceChildren();dirty=false;syncControls();
  }
@@ -207,7 +208,7 @@ function customBehaviorPanel(tenantId,content){
   questions,addQuestion,title('Client knowledge base — approved questions and answers','h4'),faqs,addFaq,lab('Custom AI closing',closing),
   title('Voice preferences','h4'),node('p',{class:'note',text:'These preferences are versioned. Open saved voice and review to upload or generate static MP3 clips with the selected speaker. Reviewed static calls use recorded answers; live interruption support is still separate.'}),
   div('formrow',lab('Voice delivery preference',delivery),lab('Voice speaking style',style)),lab('Requested voice identifier',speaker),
-  div('formrow',lab('Voice speaking speed',pace),lab('Natural pause milliseconds',pause)),node('label',{class:'row'},[barge,'Allow customer interruptions']));
+  div('formrow',lab('Voice speaking speed',pace),lab('Natural pause milliseconds',pause)),node('label',{class:'row'},[barge,'Allow customer interruptions']),node('label',{class:'row'},[consentVoice,'Use the selected AI voice for opening consent']),node('p',{class:'muted',text:'The required AI identity, selected company name, recording notice, consent and opt-out wording are fixed by the system. When enabled, approve the opening consent clip with the rest of this version’s audio before calling. Older versions retain their original carrier consent voice.'}));
  preview.append(title('Rehearse an exact saved version','h4'),node('p',{class:'muted',text:'Use fictional answers only, one per line. Use natural Hindi, English or Hinglish yes/no replies, exact numeric amounts, dates with a year, approved alternative FAQ phrases, skip for optional questions, and done after conversational FAQs.'}),lab('Fictional custom conversation answers',replies),rehearse,result);
  editor.append(div('formrow',lab('Custom behavior version',history),copy),historyNote,form,save,preview,openVoice,voiceBox);
  card.append(div('formrow',lab('Saved custom agents',list),create,refresh),status,editor);

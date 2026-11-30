@@ -14,10 +14,19 @@ export function behaviorVoiceSettings(c){
 export function speechEstimateMicros(text,model){
  return model==='bulbul:v4-flash'?text.length*1180:model==='bulbul:v3'?text.length*3540:null;
 }
+// The pre-consent wording is system-owned; an editor can select the voice,
+// but cannot remove AI disclosure, recording information or the opt-out choice.
+export function behaviorConsentText(company,language){
+ if(typeof company!=='string'||!company.trim()||company.length>160||/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(company))throw Error('invalid_behavior_consent_company');
+ return language==='en'?
+  'Hello. I am the AR3D AI assistant calling on behalf of '+company+'. This is an automated call. Short answers may be recorded and processed by Sarvam AI. Please do not share private identification, account, health or payment details. Press 1 to consent and continue, or 2 to opt out of future calls.':
+  'नमस्ते। मैं '+company+' की ओर से ए आर थ्री डी की ए आई सहायक हूँ। यह स्वचालित कॉल है। छोटे जवाब रिकॉर्ड होकर सर्वम ए आई से प्रोसेस हो सकते हैं। कृपया निजी पहचान, बैंक, स्वास्थ्य या भुगतान की जानकारी न दें। सहमति देकर आगे बढ़ने के लिए 1 दबाएँ। आगे कॉल नहीं चाहिए तो 2 दबाएँ।';
+}
 export async function behaviorVoicePlan(raw){
  const c=validateBehaviorConfig(raw),voice=behaviorVoiceSettings(c),p=[];
  const add=(id,label,text)=>{if(text)p.push({id,label,text})};
  const english=c.language==='en';
+ if(c.voice.consentCompany!==undefined)add('system_consent','Opening AI disclosure and consent (system wording)',behaviorConsentText(c.voice.consentCompany,c.language));
  add('greeting','Opening greeting',c.greeting);
  add('information','Information',c.information);
  c.questions.forEach((q,i)=>{
