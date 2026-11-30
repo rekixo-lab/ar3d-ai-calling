@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.mjs';
 import {fixture,tid,at} from './helpers/calling-fixture.mjs';
+import {assertCurrentPropertyKnowledge} from '../src/ai-behavior-property-knowledge.mjs';
 import {newSession,COOKIE} from '../src/human-auth.mjs';
 const endpoint='/v1/human/ai-behaviors',origin='https://app.example.invalid';
 const other='77777777-7777-4777-8777-777777777777';
@@ -65,11 +66,16 @@ test('CRM property FAQ preview is read-only, tenant-scoped, role-gated, and excl
   assert.equal((await call(f,admin,base+'&propertyId='+id+'&language=hi&tenantId='+tid)).status,400);
   const preview=await ok(await call(f,admin,base+'&propertyId='+id+'&language=hi'),200);
   assert.equal(preview.revision,1);assert.equal(preview.faq.length,2);assert.equal(preview.callsStarted,0);
+  assert.deepEqual(preview.faq[0].propertySource,{propertyId:id,revision:1});
+  assert.equal(await assertCurrentPropertyKnowledge(f.env.CRM_DB,tid,{faq:preview.faq}),true);
+  await assert.rejects(assertCurrentPropertyKnowledge(f.env.CRM_DB,other,{faq:preview.faq}),/behavior_property_knowledge_stale/);
   assert.equal(preview.faq[0].context.topic,preview.faq[1].context.topic);assert.ok(preview.faq[1].context.followUps.includes('और इसका साइज?'));
   assert.match(JSON.stringify(preview),/Central Area/);assert.match(JSON.stringify(preview),/1000/);
   for(const forbidden of ['PRIVATE DESCRIPTION','Private Person','9123456789','1234567','Other project'])assert.equal(JSON.stringify(preview).includes(forbidden),false);
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_versions').get().n,0);
   f.r.db.prepare("UPDATE properties SET status='sold',revision=2 WHERE tenant_id=? AND id=?").run(tid,id);
+  await assert.rejects(assertCurrentPropertyKnowledge(f.env.CRM_DB,tid,{faq:preview.faq}),/behavior_property_knowledge_stale/);
+  assert.equal(await assertCurrentPropertyKnowledge(f.env.CRM_DB,tid,{faq:[]}),true);
   assert.equal((await call(f,admin,base+'&propertyId='+id+'&language=hi')).status,404);
  }finally{f.close()}
 });

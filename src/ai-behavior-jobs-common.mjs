@@ -100,7 +100,7 @@ export async function currentBehaviorJob(env,j,now,{hold=false,session=false,lat
   if(!exactBehaviorSession(j,s)||s.hangup_at!==null||s.expires_at<=now||now>=Date.parse(s.created_at)+behaviorDeadline(j))return null;
  }
  const approved=pack||latest?await currentBehaviorPack(env,j,{latest}):null;
- if(approved)await assertCurrentPropertyKnowledge(env.CRM_DB,j.tenant_id,approved.config);
+ if(approved){try{await assertCurrentPropertyKnowledge(env.CRM_DB,j.tenant_id,approved.config)}catch{return null}}
  // Only current active work is subject to the current duration policy.
  // Terminal settlement must still read the historical pinned package.
  if(realtimeBehaviorPack(approved)&&!realtimeDurationAllowed(env,j.max_seconds))return null;

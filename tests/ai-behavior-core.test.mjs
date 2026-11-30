@@ -150,3 +150,11 @@ test('context FAQ groups preserve old packages, reject conflicts and use the sam
   {topic:'beta',followUps:['और इसका साइज?']}
  ])assert.throws(()=>validateBehaviorConfig({...raw,faq:raw.faq.map((f,i)=>i===1?{...f,context:bad}:f)}),/invalid_behavior_faq_context/);
 });
+
+test('property knowledge revisions are immutable configuration pins and conflicting revisions cannot be saved',()=>{
+ const pin={propertyId:'11111111-1111-4111-8111-111111111111',revision:2};
+ const raw=config({mode:'conversational',questions:[],faq:[{question:'Where is Alpha?',answer:'Durg',retrievalVersion:3,propertySource:pin}]});
+ assert.deepEqual(validateBehaviorConfig(raw),raw);
+ for(const propertySource of [{...pin,revision:0},{...pin,propertyId:'other'}, {...pin,extra:1}])assert.throws(()=>validateBehaviorConfig({...raw,faq:[{...raw.faq[0],propertySource}]}),/invalid_behavior_faq_property_source/);
+ assert.throws(()=>validateBehaviorConfig({...raw,faq:[raw.faq[0],{question:'What is the size of Alpha?',answer:'1000 square feet',propertySource:{...pin,revision:3}}]}),/invalid_behavior_faq_property_source_conflict/);
+});

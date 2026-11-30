@@ -7,7 +7,7 @@ const locationOk=s=>safe(s,120);
 const units={sqft:['square feet','वर्ग फीट'],sqm:['square metres','वर्ग मीटर'],sqyd:['square yards','वर्ग गज'],acre:['acres','एकड़']};
 function faq(language,questions,en,hi){
  const idx=language==='en'?0:language==='hi'?1:2;
- return {question:questions[idx],answer:language==='en'?en:hi,aliases:questions.filter((_,i)=>i!==idx),retrievalVersion:2};
+ return {question:questions[idx],answer:language==='en'?en:hi,aliases:questions.filter((_,i)=>i!==idx),retrievalVersion:3};
 }
 export function buildPropertyKnowledgeFaq(p,language){
  if(!['hi','en','hi-en'].includes(language)||!nameOk(p?.name)||!locationOk(p.city)||p.locality&&!locationOk(p.locality))return null;

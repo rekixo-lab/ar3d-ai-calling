@@ -134,5 +134,5 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    return r.meta.changes===1?reply({revoked:true}):err('behavior_job_not_revocable',409);
   }
   return err('invalid_behavior_job_action');
- }catch{return err('behavior_job_conflict_or_unavailable',409)}
+ }catch(e){return err(e?.message==='behavior_property_knowledge_stale_reimport_and_review'?'behavior_property_knowledge_stale_reimport_and_review':'behavior_job_conflict_or_unavailable',409)}
 }

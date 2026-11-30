@@ -117,6 +117,13 @@ function questionLikeText(s){
  return /^(?:what|when|where|why|how|which|who|whose|whom|can you|could you|would you|do you|does it|do they|is there|are there|is it|will you|will it|tell me|please tell|please share|please explain)(?:\s|$)/u.test(n)||
   /(?:^|\s)(?:बताइए|बताएं|बताओ|बता दीजिए|bataye|batayiye|bataiye|batao|bata dijiye)(?:\s|$)/u.test(n);
 }
+// Ambiguous support-control statements are not contact or qualification
+// fields. Do not schedule anything for negated or conditional requests.
+function supportRequestLike(s){
+ const n=behaviorSpokenKey(s);
+ return /\b(?:talk|speak|connect|transfer)\b.{0,70}\b(?:human|agent|staff|representative|real person)\b|\bcall me (?:back|later)\b|\bcallback\b/iu.test(n)||
+ /(?:इंसान|एजेंट|स्टाफ|प्रतिनिधि|अधिकारी|व्यक्ति)\s+से\s+बात|(?:बाद में|दोबारा|फिर से)\s+(?:कॉल|फोन|फ़ोन)|(?:insaan|insan|agent|human|staff|representative)\s+se\s+baat|(?:baad mein|baad me|dobara|phir se)\s+(?:call|phone)/iu.test(n);
+}
 export function normalizeBehaviorAnswer(q,s){
  if(!valid(s)||behaviorStopRequested(s)||behaviorEndRequested(s)||behaviorRepeatRequested(s)||behaviorSkipRequested(s)||behaviorDirectHumanRequest(s))return null;
  const n=behaviorSpokenKey(s);
@@ -128,7 +135,7 @@ export function normalizeBehaviorAnswer(q,s){
  }
  if(q.type==='number')return numberValue(n);
  if(q.type==='date')return dateValue(n);
- if(q.type!=='text'||privateValue.test(s)||questionLikeText(s))return null;
+ if(q.type!=='text'||privateValue.test(s)||questionLikeText(s)||supportRequestLike(s))return null;
  return s.normalize('NFC').trim();
 }
 // This is exact approved-intent matching, not open-ended semantic search.
@@ -181,10 +188,11 @@ function structuredKnowledgeSignature(s){
  const n=behaviorSpokenKey(s).replace(/^(?:please |kindly |जी |कृपया |ji )/u,'').replace(/[?।.!]+$/u,'').trim();
  if(!n||n.split(' ').length>18||/[,;:/\\]|(?:^|\s)(?:and|और|aur)(?:\s|$)/u.test(n))return null;
  const frames=[
-  ['location',/^(?:where (?:is|are) |how (?:do|can) i (?:get to|reach) |(?:what is|what's) (?:the )?(?:address|location) of )(.+)$/u],
+  ['location',/^(?:where (?:is|are) |how (?:do|can) i (?:get to|reach) |(?:what is|what's) (?:the )?(?:address|location) of )(.+?)(?: located)?$/u],
   ['location',/^(.+?) (?:कहाँ|कहां|किधर|kaha|kahan|kidhar) (?:है|हैं|hai|hain|स्थित है|located hai)$/u],
   ['location',/^(.+?) (?:का|की|के|ka|ki|ke) (?:पता|लोकेशन|address|location) (?:क्या है|बताइए|kya hai|bataiye)$/u],
-  ['price',/^(?:(?:what is|what's) (?:the )?(?:price|cost) of |how much (?:does|do) )(.+?)(?: cost)?$/u],
+  ['price',/^(?:what is|what's) (?:the )?(?:price|cost) of (.+)$/u],
+  ['price',/^how much (?:does|do) (.+?) cost$/u],
   ['price',/^(.+?) (?:का|की|के|ka|ki|ke) (?:दाम|कीमत|kimat|keemat|price|cost) (?:क्या है|कितना है|कितनी है|kya hai|kitna hai|kitni hai)$/u],
   ['hours',/^(?:when (?:does|do) )(.+?) (?:open|opens)$/u],
   ['hours',/^(.+?) (?:कब|kab) (?:खुलता है|खुलती है|खुलते हैं|khulta hai|khulti hai|khulte hain|open hai)$/u],

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeBehaviorAnswer,matchBehaviorKnowledge,behaviorStopRequested,safeBehaviorKnowledgeAlias} from '../src/ai-behavior-language.mjs';
+import {normalizeBehaviorAnswer,matchBehaviorKnowledge,behaviorStopRequested,safeBehaviorKnowledgeAlias,behaviorDirectHumanRequest} from '../src/ai-behavior-language.mjs';
 import {transcribeSarvamRecordedAnswer} from '../src/scripted-speech.mjs';
 const q=type=>({type,choices:[]});
 test('natural Indian spoken quantities are canonical only when unambiguous',()=>{
@@ -97,4 +97,26 @@ test('context-only questions select the immediately preceding reviewed topic and
  assert.equal(matchBehaviorKnowledge(faq,'Where is Beta?',0),2);
  assert.equal(matchBehaviorKnowledge(faq,'What is its size?',-1),-1);
  assert.equal(matchBehaviorKnowledge(faq,'What is its size?',99),-1);
+});
+
+test('structured multilingual question frames keep complete entities and reject ambiguous or unapproved details',()=>{
+ const faq=[
+  {question:'Where is the showroom located?',answer:'Central area.',retrievalVersion:3},
+  {question:'What is the price of Alpha plot?',answer:'See reviewed rate card.',retrievalVersion:3},
+  {question:'When does the school open?',answer:'Ten.',retrievalVersion:3}
+ ];
+ for(const [phrase,index] of [
+  ['How can I reach the showroom?',0],['शोरूम का पता बताइए',0],['showroom ka address kya hai',0],
+  ['How much does Alpha plot cost?',1],['Alpha प्लॉट की कीमत कितनी है',1],['Alpha plot ka price kitna hai',1],
+  ['स्कूल कब खुलता है',2],['school kab open hai',2]
+ ])assert.equal(matchBehaviorKnowledge(faq,phrase),index,phrase);
+ for(const phrase of ['How much does Alpha plot','Alpha plot or Beta plot ka price kitna hai','How much does Alpha cost?','How much does Alpha plot cost after discount?','Where is the showroom and school?','Where is it?','Beta plot ka price kitna hai','where is showroom 2'])assert.equal(matchBehaviorKnowledge(faq,phrase),-1,phrase);
+ assert.equal(matchBehaviorKnowledge([...faq,{question:'What is the address of the showroom?',answer:'Other.'}],'How can I reach the showroom?'),-1);
+ assert.equal(matchBehaviorKnowledge([{...faq[0],retrievalVersion:2}],'How can I reach the showroom?'),-1);
+});
+test('multilingual direct assistance is recognized only as unambiguous whole-utterance control',()=>{
+ for(const s of ['Could you connect me to a real person?','जी, मुझे एजेंट से बात करवाइए।','mujhe kisi agent se baat karwa do'])assert.equal(behaviorDirectHumanRequest(s),'human_transfer',s);
+ for(const s of ['Could you call me back tomorrow?','मुझे कल फोन कीजिए','mujhe baad mein phone karo'])assert.equal(behaviorDirectHumanRequest(s),'callback',s);
+ for(const s of ['Do not connect me to a human','मुझे एजेंट से बात नहीं करनी है','agent se baat nahi karni hai','call me back or send a message','If available connect me to an agent']){assert.equal(behaviorDirectHumanRequest(s),null,s);assert.equal(normalizeBehaviorAnswer(q('text'),s),null,s)}
+ assert.equal(behaviorDirectHumanRequest('Do not call me again. Could you call me back?'),null);
 });

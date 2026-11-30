@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateBehaviorConfig} from '../src/ai-behavior-core.mjs';
+import {validateBehaviorConfig,runBehaviorRehearsal,behaviorControlReply} from '../src/ai-behavior-core.mjs';
 import {behaviorVoicePlan} from '../src/ai-behavior-voice-plan.mjs';
 import {beginBehaviorCall,advanceBehaviorCall,inspectBehaviorCall} from '../src/ai-behavior-call-runtime.mjs';
 import {sha256hex} from '../src/core.mjs';
@@ -195,4 +195,26 @@ test('direct human requests bypass generic answers and create only existing CRM 
  }
  const failed=await advanceBehaviorCall(p,start.state,input(0,'please call me back','a',true));
  assert.equal(failed.status,'needs_review');assert.deepEqual(failed.effects,['request_human_review']);
+});
+
+test('new reviewed assistance acknowledgement clips match rehearsal and leave historical audio packages unchanged',async()=>{
+ const raw=config({mode:'conversational',questions:[q('location','Which location?','text',{retries:2})],faq:[{question:'Where is the showroom located?',answer:'Central area.',retrievalVersion:3}]});
+ const old=await pack(raw),updated={...raw,voice:{...raw.voice,controlReplyVersion:1}},p=await pack(updated,2);
+ assert.notEqual(p.manifest.configDigest,old.manifest.configDigest);
+ assert.ok(p.manifest.entries.some(x=>x.promptId==='system_callback'));assert.ok(p.manifest.entries.some(x=>x.promptId==='system_handoff'));
+ assert.ok(!old.manifest.entries.some(x=>x.promptId==='system_callback'));
+ for(const [phrase,kind,status,clip] of [['Could you connect me to a real person?','human_transfer','transfer_requested','system_handoff'],['Could you call me back tomorrow?','callback','callback_requested','system_callback']]){
+  const start=await beginBehaviorCall(p),r=await advanceBehaviorCall(p,start.state,input(0,phrase));
+  assert.equal(r.status,status);assert.deepEqual(r.play,[clip,'closing']);assert.deepEqual(r.fields,{});
+  const rehearsal=runBehaviorRehearsal(updated,{answers:[phrase]});
+  assert.equal(rehearsal.status,status);assert.deepEqual(rehearsal.fields,{});assert.ok(rehearsal.transcript.some(x=>x.text===behaviorControlReply(raw.language,kind)));
+  assert.deepEqual((await inspectBehaviorCall(p,r.state)).play,r.play);
+ }
+ const start=await beginBehaviorCall(p),r=await advanceBehaviorCall(p,start.state,input(0,'How can I reach the showroom?'));
+ assert.deepEqual(r.play,['faq_1','question_1']);
+ const negative=await advanceBehaviorCall(p,start.state,input(0,'I do not want to talk to a human'));
+ assert.deepEqual(negative.fields,{});
+ assert.deepEqual((await advanceBehaviorCall(old,(await beginBehaviorCall(old)).state,input(0,'Please call me back'))).play,['closing']);
+ const stop=await advanceBehaviorCall(p,start.state,input(0,'Stop calling. Please call me back.'));
+ assert.deepEqual(stop.play,['system_optout']);
 });

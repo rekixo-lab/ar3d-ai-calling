@@ -233,8 +233,8 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
    if(rule){
     say(rule.reply);
     if(rule.action!=='continue'){
-     if(rule.action==='callback')effects.push('would_create_callback_task');
-     if(rule.action==='transfer')effects.push('would_request_human_transfer');
+     if(rule.action==='callback'){effects.push('would_create_callback_task');if(c.voice.controlReplyVersion===1)say(behaviorControlReply(c.language,'callback'))}
+     if(rule.action==='transfer'){effects.push('would_request_human_transfer');if(c.voice.controlReplyVersion===1)say(behaviorControlReply(c.language,'human_transfer'))}
      if(rule.action==='not_interested')effects.push('would_save_not_interested');
      if(rule.action==='needs_review')effects.push('would_request_human_review');
      return finish(rule.action==='end'?'completed':rule.action);
