@@ -152,8 +152,11 @@ export async function handleMfaSettings(req,env,user,body){
     ]);
     if(Number(results[0]?.meta?.changes)!==1||results.slice(1,1+codes.length).some(r=>Number(r?.meta?.changes)!==1))
       return fail('MFA setup already finalized',409);
+    // The enrollment session predates enabled_at and is intentionally not an
+    // MFA-authenticated session. Mint a fresh session after the atomic enable.
+    const upgraded=await newSession(db,user.id);
     return json({ok:true,enabled:true,recoveryCodes:codes,
-      notice:'Save these one-time backup codes now; the server will never show them again.'});
+      notice:'Save these one-time backup codes now; the server will never show them again.'},200,{'Set-Cookie':cookieFor(upgraded)});
   }
   if(path==='/v1/human/mfa/recovery/regenerate'&&req.method==='POST'){
     if(!mfaConfigured(env))return fail('MFA security secret unavailable',503);
