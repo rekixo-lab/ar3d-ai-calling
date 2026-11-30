@@ -63,7 +63,7 @@ export function buildPlivoReadinessSnapshot(env){
   boundedCustomRealtimeImplemented:true,
   customRealtime:{maxConfiguredSeconds:behaviorRealtimePolicy(env).maxSeconds,callingSwitchConfigured:behaviorCallsEnabled(env),liveAudioVerified:false,liveStaffTransferImplemented:false},
   billing:{gateway:'Razorpay',credentialsSyntacticallyConfigured:razorpayRecoveryConfigured(env),newCheckoutEnabled:razorpayCheckoutAvailable(env),recurringCheckoutConfigured:razorpayCheckoutAvailable(env)&&env.AR3D_RAZORPAY_SUBSCRIPTIONS_ENABLED==='true',automaticRefundRecoveryConfigured:env.AR3D_RAZORPAY_REFUND_RECOVERY_ENABLED==='true',recoveryQueueConfigured:typeof env.BEHAVIOR_TICKS?.send==='function',gstNumberingSwitchConfigured:env.AR3D_GST_DOCUMENTS_ENABLED==='true',merchantSettlementVerified:false,liveRenewalVerified:false,statutoryIssuanceVerified:false,gstIrpRegistrationImplemented:true,gstIrpConfigured:!!gstIrpConfig(env||{})},
-  commercialControls:{semanticSelectionImplemented:true,semanticFundingConfigured:!!semanticFundingConfig(env||{}),privateRecordIssuerAdapterImplemented:true,privateIdentityIssuerAdapterImplemented:true,privateIssuerBindingsConfigured:typeof env?.INDUSTRY_NOTICE_RECORD_SERVICE?.fetch==='function'&&typeof env?.INDUSTRY_NOTICE_IDENTITY_SERVICE?.fetch==='function',strictPairedRestoreImplemented:true,productionBackupVerified:false,independentSecurityReviewVerified:false},
+  commercialControls:{semanticSelectionImplemented:true,semanticFundingConfigured:!!semanticFundingConfig(env||{}),privateRecordIssuerAdapterImplemented:true,privateIdentityIssuerAdapterImplemented:true,privateIssuerBindingsConfigured:typeof env?.INDUSTRY_NOTICE_RECORD_SERVICE?.fetch==='function'&&typeof env?.INDUSTRY_NOTICE_IDENTITY_SERVICE?.fetch==='function',privateIssuerKeyRegistryPresent:typeof env?.AR3D_NOTICE_ISSUER_KEYS_JSON==='string'&&env.AR3D_NOTICE_ISSUER_KEYS_JSON.length>0,carrierDndBindingConfigured:typeof env?.CALLING_DND_SERVICE?.fetch==='function',strictPairedRestoreImplemented:true,productionBackupVerified:false,independentSecurityReviewVerified:false},
   approvedLocalCallerBinding:env?.AR3D_PLIVO_CALLER_NUMBER==='+918065491333',
   productionOriginMatched:env?.AR3D_SCRIPTED_PILOT_ORIGIN==='https://aicalling.ar3dstudio.in',
   credentialsValidatedWithProvider:false,
@@ -115,7 +115,28 @@ export function productionSetupActions(snapshot,audioPacks,internalLead){
   step('internal_call','Operator','Complete one signed Production acceptance call',false,
    'With allowed purpose and verified owned recipient only, temporarily enable the internal pilot, then review Plivo Logs, seven Hindi turns, signed callbacks and CRM.'),
   step('customer_campaigns','Provider/operator','Keep customer campaigns disabled until independent gates pass',false,
-   'Do not enable AR3D_SCRIPTED_CAMPAIGNS_ENABLED for new property marketing on this 080 number. Allocated minutes and a funding envelope do not grant dial permission.')
+   'Do not enable AR3D_SCRIPTED_CAMPAIGNS_ENABLED for new property marketing on this 080 number. Allocated minutes and a funding envelope do not grant dial permission.'),
+  step('carrier_dnd','Operator/provider','Bind private carrier DND suppression service',
+   snapshot?.commercialControls?.carrierDndBindingConfigured,
+   'Configure the private CALLING_DND_SERVICE binding. Every outbound attempt must receive a fresh nonce-bound allowed decision for the exact tenant, Indian mobile and purpose; a present binding is not proof of live carrier health.'),
+  step('industry_notice_issuers','Operator/data provider','Bind independent industry record and recipient identity issuers',
+   snapshot?.commercialControls?.privateIssuerBindingsConfigured&&snapshot?.commercialControls?.privateIssuerKeyRegistryPresent,
+   'Configure separate INDUSTRY_NOTICE_RECORD_SERVICE and INDUSTRY_NOTICE_IDENTITY_SERVICE bindings plus tenant-specific AR3D_NOTICE_ISSUER_KEYS_JSON. Verify independent keys and signed live records; no customer data is sent to the identity issuer.'),
+  step('semantic_faq','Operator','Approve separately funded semantic FAQ selection',
+   snapshot?.commercialControls?.semanticFundingConfigured,
+   'Configure SARVAM_CONVERSATION_API_KEY, AR3D_SEMANTIC_CONVERSATION_ENABLED, a written funding reference, daily request cap and expiry. This only selects reviewed public FAQ answers; it does not enable unrestricted answer generation.'),
+  step('razorpay_live','Payment provider/operator','Verify Razorpay merchant settlement, webhook signatures and refund reconciliation',false,
+   'Complete live merchant onboarding, verify successful INR settlement and signed webhook delivery, and reconcile a real refund/chargeback before accepting customer money or enabling automatic renewal.'),
+  step('gst_irp_live','GST provider/operator','Verify GST IRP/GSP registration and accepted e-invoice issuance',false,
+   'Confirm GSTIN, authorized GSP credentials, production IRP registration and a successfully accepted statutory invoice. Numbering code alone is not statutory issuance.'),
+  step('backup_restore','Operator','Schedule encrypted paired D1/R2 backups and pass an isolated restore drill',false,
+   'Run the authorized encrypted Control D1, CRM D1 and R2 snapshot workflow on private off-repository storage; verify restore evidence and recovery objectives before sign-off.'),
+  step('custom_ai_acceptance','Operator/customer','Complete real Custom AI call and reconcile audio, CRM, wallet, CDR and provider costs',false,
+   'Use an explicitly consenting internal recipient only after carrier/DND gates pass. Verify signed session, interruption, playback acknowledgement, measured reply, CRM result, wallet settlement and both Plivo/Sarvam expenses.'),
+  step('live_staff_transfer','Operator','Verify a staffed human handoff destination and signed completion',false,
+   'Configure an actually staffed destination and prove transfer, fallback, opt-out and audit behavior. A handoff request or callback task is not a live transfer.'),
+  step('independent_security_review','Independent reviewer','Complete independent security and commercial audit',false,
+   'Review tenant isolation, auth/MFA, consent/DND, billing, Razorpay, GST, privacy deletion, backup/restore, logging and production deployment evidence.')
  ];
 }
 export async function handleLaunchReadiness(req,env,user){
