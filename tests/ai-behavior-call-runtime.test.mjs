@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateBehaviorConfig} from '../src/ai-behavior-core.mjs';
+import {behaviorVoicePlan} from '../src/ai-behavior-voice-plan.mjs';
+import {beginBehaviorCall,advanceBehaviorCall,inspectBehaviorCall} from '../src/ai-behavior-call-runtime.mjs';
+import {sha256hex} from '../src/core.mjs';
+const tenantId='11111111-1111-4111-8111-111111111111',agentId='22222222-2222-4222-8222-222222222222';
+const q=(field,text,type='text',extra={})=>({field,text,type,choices:[],when:null,rules:[],retries:1,optional:false,...extra});
+const config=(extra={})=>({schemaVersion:1,category:'Automobile',purpose:'Test drive',name:'Fictional AI',mode:'interactive',language:'hi-en',
+ greeting:'नमस्ते, मैं AI सहायक हूँ।',information:'',questions:[q('interest','Interested?','yes_no')],faq:[],closing:'धन्यवाद।',
+ voice:{delivery:'hybrid',speaker:'default',style:'friendly',pace:0.95,pauseMs:450,bargeIn:true},...extra});
+async function pack(raw,revision=1){
+ const c=validateBehaviorConfig(raw),plan=await behaviorVoicePlan(c);
+ const configDigest=await sha256hex('ar3d:behavior:v1:'+JSON.stringify([tenantId,agentId,revision,JSON.stringify(c)]));
+ const manifest={schemaVersion:1,tenantId,agentId,revision,configDigest,
+  entries:plan.prompts.map(p=>({promptId:p.id,speechSha256:p.speechSha256,audioSha256:'a'.repeat(64),bytes:4}))};
+ return {config:c,manifest,manifestSha256:await sha256hex('ar3d:behavior-pack:v1:'+JSON.stringify(manifest))};
+}
+const input=(turn,text,recording='a',technicalFailure=false)=>({expectedTurn:turn,transcript:text,recordingSha256:recording.repeat(64),technicalFailure});
+test('announcement emits the exact approved clip sequence without an answer or an outbound call',async()=>{
+ const p=await pack(config({mode:'announcement',information:'Open on Monday.',questions:[]}));
+ const start=await beginBehaviorCall(p);
+ assert.deepEqual(start.play,['greeting','information','closing']);assert.equal(start.status,'completed');
+ assert.equal(start.expectedField,null);assert.equal(start.dispatchAuthorized,false);
+ await assert.rejects(advanceBehaviorCall(p,start.state,input(0,'Yes')),/behavior_call_progress_invalid/);
+});
+test('conditional calls use exact pinned clips, normalized Hindi answers and callback intent',async()=>{
+ const p=await pack(config({mode:'conditional',questions:[
+  q('interest','Interested?','yes_no',{rules:[{equals:'no',reply:'Understood.',action:'not_interested'}]}),
+  q('budget','Budget?','number',{when:{field:'interest',equals:'yes'}}),
+  q('visit','Visit?','yes_no',{rules:[{equals:'yes',reply:'Thank you for your interest.',action:'callback'}]})
+ ]}));
+ let r=await beginBehaviorCall(p);assert.deepEqual(r.play,['greeting','question_1']);
+ r=await advanceBehaviorCall(p,r.state,input(0,'हाँ।'));assert.deepEqual(r.play,['question_2']);
+ r=await advanceBehaviorCall(p,r.state,input(1,'₹१५,००,०००','b'));assert.equal(r.fields.budget,'1500000');
+ r=await advanceBehaviorCall(p,r.state,input(2,'yes please','c'));
+ assert.equal(r.status,'callback_requested');assert.deepEqual(r.play,['question_3_reply_1','closing']);assert.deepEqual(r.effects,['request_callback']);
+ assert.deepEqual(r.fields,{interest:'yes',budget:'1500000',visit:'yes'});
+ const again=await advanceBehaviorCall(p,r.state,input(2,'yes please','c'));assert.equal(again.replayed,true);assert.equal(again.turn,3);
+ await assert.rejects(advanceBehaviorCall(p,r.state,input(2,'no','b')),/behavior_call_progress_invalid/);
+ const declined=await advanceBehaviorCall(p,(await beginBehaviorCall(p)).state,input(0,'नहीं'));
+ assert.equal(declined.status,'declined');assert.deepEqual(declined.play,['question_1_reply_1','closing']);
+ assert.equal(Object.hasOwn(declined.fields,'budget'),false);
+});
+test('FAQ answers remain approved, clarification is bounded, rejected sensitive speech is not retained',async()=>{
+ const p=await pack(config({mode:'conversational',questions:[q('model','Which model?')],faq:[{question:'What are your hours?',answer:'Ten to six.'}]}));
+ let r=await beginBehaviorCall(p);
+ r=await advanceBehaviorCall(p,r.state,input(0,'what are your hours?'));assert.deepEqual(r.play,['faq_1','question_1']);
+ r=await advanceBehaviorCall(p,r.state,input(1,'my password is abc','b'));assert.deepEqual(r.play,['system_retry','question_1']);
+ assert.equal(JSON.stringify(r.state).includes('password'),false);
+ r=await advanceBehaviorCall(p,r.state,input(2,'Fictional model','c'));assert.deepEqual(r.play,['system_more']);
+ r=await advanceBehaviorCall(p,r.state,input(3,'Unapproved question','d'));assert.deepEqual(r.play,['system_unknown']);
+ r=await advanceBehaviorCall(p,r.state,input(4,'Another unknown question','e'));assert.deepEqual(r.play,['system_unknown','closing']);assert.equal(r.status,'needs_review');
+ assert.equal(Object.values(r.fields).includes('Another unknown question'),false);
+});
+test('STOP takes precedence even after technical failure; no new question or raw speech retained',async()=>{
+ const p=await pack(config());
+ const r=await advanceBehaviorCall(p,(await beginBehaviorCall(p)).state,input(0,'Please do not call me again.','a',true));
+ assert.equal(r.status,'opted_out');assert.deepEqual(r.play,['system_optout']);assert.deepEqual(r.effects,['record_opt_out']);assert.equal(r.state.events[0].value,null);
+});
+test('forged cursor, changed config or manifest, private questions and replayed recordings are refused',async()=>{
+ const p=await pack(config()),start=await beginBehaviorCall(p);
+ await assert.rejects(inspectBehaviorCall(p,{...start.state,index:1}),/behavior_call_progress_invalid/);
+ await assert.rejects(beginBehaviorCall({...p,manifestSha256:'0'.repeat(64)}),/behavior_call_progress_invalid/);
+ await assert.rejects(beginBehaviorCall({...p,config:{...p.config,greeting:'Changed'}}),/behavior_call_progress_invalid/);
+ await assert.rejects(beginBehaviorCall(await pack(config({questions:[q('account_number','Account?','number')]}))),/behavior_call_private_question_not_supported/);
+ await assert.rejects(advanceBehaviorCall(p,start.state,input(1,'yes')),/behavior_call_progress_invalid/);
+ const next=await advanceBehaviorCall(p,start.state,input(0,'yes'));
+ assert.equal(next.status,'completed');
+ await assert.rejects(inspectBehaviorCall(await pack(config(),2),next.state),/behavior_call_progress_invalid/);
+});

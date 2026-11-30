@@ -137,10 +137,10 @@ export async function advanceBehaviorCall(pack,state,input){
   invalid();
  }
  if(view.status!=='awaiting_reply'||input.expectedTurn!==view.turn)invalid();
- const c=p.config,q=c.questions[view.index],speech=typeof input.transcript==='string'&&input.transcript.length<=160&&!bad.test(input.transcript)?input.transcript.trim():'';
+ const c=p.config,q=c.questions[view.index],bounded=typeof input.transcript==='string'&&input.transcript.length<=2000&&!bad.test(input.transcript)?input.transcript.trim():'',speech=bounded.length<=160?bounded:'';
  const n=norm(speech);
  let kind='retry',value=null;
- if(speech&&stop.test(speech))kind='optout';
+ if(bounded&&stop.test(bounded))kind='optout';
  else if(input.technicalFailure)kind='failure';
  else if(end.test(n))kind='end';
  else {
