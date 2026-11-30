@@ -150,3 +150,32 @@ test('Super Admin without MFA is restricted to enrollment and receives an MFA st
   assert.equal(me.status,200);
   const summary=await me.json();assert.equal(summary.securitySetupRequired,true);assert.equal(summary.mfaEnabled,false);
 });
+
+
+test('enabling MFA replaces the pre-enrollment session with a fresh verified session',async()=>{
+  const secret=new TextEncoder().encode('another RFC6238 test secret 123');
+  const stored=await encryptSecret(secret,env);
+  const code=await totpAt(secret,Math.floor(Date.now()/30000));
+  const statements=[];
+  const db={
+    prepare(sql){statements.push(sql);return {bind(){return {
+      async first(){
+        if(sql.includes('SELECT secret_ciphertext,secret_iv,last_used_step FROM human_mfa_settings'))
+          return {secret_ciphertext:stored.secret_ciphertext,secret_iv:stored.secret_iv,last_used_step:-1};
+        return null;
+      },
+      async run(){return {meta:{changes:1}}}
+    }}}},
+    async batch(rows){return rows.map(()=>({meta:{changes:1}}))}
+  };
+  const oldSession='b'.repeat(64);
+  const request=new Request('https://example.test/v1/human/mfa/enable',{method:'POST',
+    headers:{cookie:'ar3d_calling_session='+oldSession,origin:'https://example.test','content-type':'application/json'},
+    body:JSON.stringify({code})});
+  const result=await handleMfaSettings(request,env,{id:'admin1',globalRole:'super_admin'}, {code});
+  assert.equal(result.status,200);
+  const body=await result.json();assert.equal(body.enabled,true);assert.equal(body.recoveryCodes.length,8);
+  assert.match(result.headers.get('set-cookie'),/ar3d_calling_session=[a-f0-9]{64};.*HttpOnly; Secure; SameSite=Strict/);
+  assert.ok(statements.some(sql=>sql.includes('UPDATE human_sessions SET revoked_at')));
+  assert.ok(statements.some(sql=>sql.includes('INSERT INTO human_sessions')));
+});
