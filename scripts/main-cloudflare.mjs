@@ -325,7 +325,7 @@ export const REQUIRED_TOPUP_TRIGGERS=Object.freeze({
  trg_topup_insert:['before insert on tenant_credit_topups',"new.state<>'requested'",'raise(abort'],
  trg_topup_transition:['before update on tenant_credit_topups','new.requested_seconds<>old.requested_seconds',"new.state='credited'",'tenant_credit_purchases','raise(abort'],
  trg_topup_no_delete:['before delete on tenant_credit_topups','raise(abort'],
- trg_topup_purchase_guard:['before insert on tenant_credit_purchases','q.receipt_ref=new.receipt_ref','q.quoted_paise=new.paid_paise','raise(abort'],
+ trg_topup_purchase_guard:['before insert on tenant_credit_purchases','q.tenant_id=new.tenant_id','q.receipt_ref=new.receipt_ref','q.quoted_paise=new.paid_paise','raise(abort'],
  trg_topup_purchase_close:['after insert on tenant_credit_purchases',"set state='credited'","where id=new.id and state='submitted'"]
 });
 export function checkTopupTriggers(records){

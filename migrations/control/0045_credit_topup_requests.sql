@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS tenant_credit_topups (
  quoted_by TEXT REFERENCES human_users(id) ON DELETE RESTRICT,
  quoted_at TEXT,
  quote_expires_at TEXT,
- receipt_ref TEXT COLLATE NOCASE UNIQUE CHECK(length(receipt_ref) BETWEEN 4 AND 120),
+ receipt_ref TEXT COLLATE NOCASE CHECK(length(receipt_ref) BETWEEN 4 AND 120),
  submitted_by TEXT REFERENCES human_users(id) ON DELETE RESTRICT,
  submitted_at TEXT,
  closed_by TEXT REFERENCES human_users(id) ON DELETE RESTRICT,
@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS tenant_credit_topups (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_topup_one_open ON tenant_credit_topups(tenant_id) WHERE state IN('requested','quoted','submitted');
 CREATE INDEX IF NOT EXISTS idx_topup_history ON tenant_credit_topups(tenant_id,requested_at DESC,id);
+CREATE INDEX IF NOT EXISTS idx_topup_receipt ON tenant_credit_topups(tenant_id,receipt_ref) WHERE state='submitted';
 CREATE TRIGGER IF NOT EXISTS trg_topup_insert BEFORE INSERT ON tenant_credit_topups
  WHEN NEW.state<>'requested' OR EXISTS(SELECT 1 FROM tenant_credit_purchases p WHERE p.id=NEW.id)
  BEGIN SELECT RAISE(ABORT,'invalid top-up request'); END;
@@ -39,15 +40,17 @@ CREATE TRIGGER IF NOT EXISTS trg_topup_transition BEFORE UPDATE ON tenant_credit
  OR (NOT(OLD.state='requested' AND NEW.state='quoted') AND (NEW.quoted_paise IS NOT OLD.quoted_paise OR NEW.quoted_by IS NOT OLD.quoted_by OR NEW.quoted_at IS NOT OLD.quoted_at OR NEW.quote_expires_at IS NOT OLD.quote_expires_at))
  OR (NOT(OLD.state='quoted' AND NEW.state='submitted') AND (NEW.receipt_ref IS NOT OLD.receipt_ref OR NEW.submitted_by IS NOT OLD.submitted_by OR NEW.submitted_at IS NOT OLD.submitted_at))
  OR NOT((OLD.state='requested' AND NEW.state IN('quoted','cancelled')) OR (OLD.state='quoted' AND NEW.state IN('submitted','cancelled')) OR (OLD.state='submitted' AND NEW.state IN('credited','rejected')))
- OR (NEW.state='submitted' AND EXISTS(SELECT 1 FROM tenant_credit_purchases p WHERE p.receipt_ref=NEW.receipt_ref OR p.id=NEW.id))
+ OR (NEW.state='submitted' AND EXISTS(SELECT 1 FROM tenant_credit_purchases p WHERE p.id=NEW.id))
  OR (NEW.state='credited' AND NOT EXISTS(SELECT 1 FROM tenant_credit_purchases p WHERE p.id=NEW.id AND p.tenant_id=NEW.tenant_id AND p.receipt_ref=NEW.receipt_ref AND p.paid_paise=NEW.quoted_paise AND p.purchased_seconds=NEW.requested_seconds AND p.actor=NEW.closed_by AND p.created_at=NEW.closed_at))
  BEGIN SELECT RAISE(ABORT,'invalid top-up transition'); END;
 CREATE TRIGGER IF NOT EXISTS trg_topup_no_delete BEFORE DELETE ON tenant_credit_topups
  BEGIN SELECT RAISE(ABORT,'immutable top-up history'); END;
--- Also protect the pre-existing manual purchase entry point: a reserved
--- receipt or top-up ID cannot be credited with a different scope or amount.
+-- Unverified claims must never reserve a global bank reference or let a
+-- tenant probe another tenant's paid receipts. Global uniqueness belongs to
+-- tenant_credit_purchases. The old manual purchase entry point must respect
+-- an open claim for the SAME company and must not reuse a top-up ID.
 CREATE TRIGGER IF NOT EXISTS trg_topup_purchase_guard BEFORE INSERT ON tenant_credit_purchases
- WHEN EXISTS(SELECT 1 FROM tenant_credit_topups q WHERE (q.id=NEW.id OR q.receipt_ref=NEW.receipt_ref)
+ WHEN EXISTS(SELECT 1 FROM tenant_credit_topups q WHERE (q.id=NEW.id OR (q.tenant_id=NEW.tenant_id AND q.state='submitted' AND q.receipt_ref=NEW.receipt_ref))
  AND NOT(q.id=NEW.id AND q.tenant_id=NEW.tenant_id AND q.state='submitted' AND q.receipt_ref=NEW.receipt_ref
  AND q.quoted_paise=NEW.paid_paise AND q.requested_seconds=NEW.purchased_seconds AND NEW.created_at>=q.submitted_at))
  BEGIN SELECT RAISE(ABORT,'top-up receipt reserved or scope changed'); END;

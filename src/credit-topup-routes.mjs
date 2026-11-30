@@ -68,7 +68,7 @@ export async function handleCreditTopups(req,env,user,{now=Date.now()}={}){
    if(!exact(d,['tenantId','id','action','quotedPaise','receiptRef'])||!paise(d.quotedPaise)||!receipt(d.receiptRef))return err('invalid payment reference');
    const ref=d.receiptRef.toUpperCase();
    if(['submitted','credited'].includes(row.state)&&row.quoted_paise===d.quotedPaise&&row.receipt_ref===ref)return done();
-   result=await db.prepare("UPDATE tenant_credit_topups SET state='submitted',receipt_ref=?,submitted_by=?,submitted_at=? WHERE state='quoted' AND quoted_paise=? AND quote_expires_at>? AND quoted_at<=? AND "+scope+" AND NOT EXISTS(SELECT 1 FROM tenant_credit_topups WHERE receipt_ref=?) AND NOT EXISTS(SELECT 1 FROM tenant_credit_purchases WHERE receipt_ref=? OR id=?) RETURNING id").bind(ref,user.id,stamp,d.quotedPaise,stamp,stamp,...args,ref,ref,d.id).first();
+   result=await db.prepare("UPDATE tenant_credit_topups SET state='submitted',receipt_ref=?,submitted_by=?,submitted_at=? WHERE state='quoted' AND quoted_paise=? AND quote_expires_at>? AND quoted_at<=? AND "+scope+" AND NOT EXISTS(SELECT 1 FROM tenant_credit_purchases WHERE id=?) RETURNING id").bind(ref,user.id,stamp,d.quotedPaise,stamp,stamp,...args,d.id).first();
   }else if(d.action==='approve'){
    if(!admin)return err('super admin required',403);
    if(!exact(d,['tenantId','id','action','quotedPaise','receiptRef','confirmReceived'])||!paise(d.quotedPaise)||!receipt(d.receiptRef)||d.confirmReceived!==true)return err('confirm the exact externally received payment');

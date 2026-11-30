@@ -32,8 +32,8 @@ test('client quote and receipt do not mint credits; confirmed exact receipt allo
  assert.deepEqual(counts(f),[0,0]);
  assert.equal((await send(f,admin,{action:'approve',receiptRef:'bank-ref-123',quotedPaise:1,confirmReceived:true},now+3)).status,409);
  assert.throws(()=>f.c.db.prepare("UPDATE tenant_credit_topups SET state='credited',closed_by='admin',closed_at=?,close_reason='Fabricated payment' WHERE id=?").run(at,id),/invalid top-up transition|constraint/i);
- // The old manual route cannot book this reserved receipt to a different client/ID.
- assert.throws(()=>f.c.db.prepare("INSERT INTO tenant_credit_purchases(id,tenant_id,receipt_ref,paid_paise,purchased_seconds,previous_seconds,actor,created_at) VALUES(?,?,'BANK-REF-123',12345,6000,0,'admin',?)").run(other,other,new Date(now+3).toISOString()),/reserved/);
+ // The old manual route cannot silently bypass an open claim in this company.
+ assert.throws(()=>f.c.db.prepare("INSERT INTO tenant_credit_purchases(id,tenant_id,receipt_ref,paid_paise,purchased_seconds,previous_seconds,actor,created_at) VALUES(?,?,'BANK-REF-123',12345,6000,0,'admin',?)").run(other,tid,new Date(now+3).toISOString()),/reserved/);
  const res=await Promise.all([approve(f),approve(f)]);assert.ok(res.every(x=>x.status===200));
  assert.deepEqual(counts(f),[1,1]);
  const p=f.c.db.prepare('SELECT * FROM tenant_credit_purchases').get();assert.equal(p.id,id);assert.equal(p.paid_paise,12345);
@@ -69,17 +69,22 @@ test('wallet overflow rolls back purchase and leaves the submitted receipt intac
  }finally{f.close()}
 });
 
-test('rejected receipt remains reserved and a second request cannot reuse it',async()=>{
+test('unverified reference from another company cannot block a real payment or reveal whether it was already recorded',async()=>{
  const f=fixture();try{setup(f);
+ // Company A's unverified claim must not reserve the actual receipt from B.
  await open(f);await quote(f);await submit(f);
- assert.equal((await send(f,admin,{action:'reject',reason:'No matching bank payment'},now+3)).status,200);
+ const legitimate='88888888-8888-4888-8888-888888888888';
+ f.c.db.prepare("INSERT INTO tenant_credit_purchases(id,tenant_id,receipt_ref,paid_paise,purchased_seconds,previous_seconds,actor,created_at) VALUES(?,?,'BANK-REF-123',12345,6000,0,'admin',?)").run(legitimate,other,new Date(now+3).toISOString());
  assert.equal((await approve(f)).status,409);
- const second='88888888-8888-4888-8888-888888888888';
- assert.equal((await send(f,actor,{id:second,action:'request',requestedSeconds:6000},now+4)).status,201);
- assert.equal((await send(f,admin,{id:second,action:'quote',quotedPaise:12345},now+5)).status,200);
- assert.equal((await send(f,actor,{id:second,action:'submit',quotedPaise:12345,receiptRef:'BANK-REF-123'},now+6)).status,409);
- assert.deepEqual(counts(f),[0,0]);
- assert.equal(f.c.db.prepare('SELECT state FROM tenant_credit_topups WHERE id=?').get(second).state,'quoted');
- assert.throws(()=>f.c.db.prepare("INSERT INTO tenant_credit_purchases(id,tenant_id,receipt_ref,paid_paise,purchased_seconds,previous_seconds,actor,created_at) VALUES(?,?,'BANK-REF-123',12345,6000,0,'admin',?)").run(second,tid,new Date(now+7).toISOString()),/reserved/);
+ assert.equal(f.c.db.prepare('SELECT balance_seconds FROM tenant_minute_ledger WHERE tenant_id=?').get(other).balance_seconds,6000);
+ assert.equal((await send(f,admin,{action:'reject',reason:'No matching bank payment for this company'},now+4)).status,200);
+ assert.equal((await approve(f)).status,409);
+ const second='55555555-5555-4555-8555-555555555555';
+ assert.equal((await send(f,actor,{id:second,action:'request',requestedSeconds:6000},now+5)).status,201);
+ assert.equal((await send(f,admin,{id:second,action:'quote',quotedPaise:12345},now+6)).status,200);
+ // Same client submission behavior for any syntactically valid reference.
+ assert.equal((await send(f,actor,{id:second,action:'submit',quotedPaise:12345,receiptRef:'BANK-REF-123'},now+7)).status,200);
+ assert.equal((await send(f,admin,{id:second,action:'approve',quotedPaise:12345,receiptRef:'BANK-REF-123',confirmReceived:true},now+8)).status,409);
+ assert.deepEqual(counts(f),[1,1]);assert.equal(f.c.db.prepare('SELECT COUNT(*) n FROM tenant_minute_ledger WHERE tenant_id=?').get(tid).n,0);
  }finally{f.close()}
 });
