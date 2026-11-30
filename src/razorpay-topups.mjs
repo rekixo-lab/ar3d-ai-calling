@@ -88,6 +88,46 @@ async function refreshLink(db,row,c,{now,fetcher,webhookLink=null,webhookPayment
  }
  return read(db,row.topup_id);
 }
+// Post-capture review is deliberately separate from immutable credit allocation.
+const REVIEW_PAGE=20;
+function reviewCollection(data){
+ if(data?.entity!=='collection'||!Array.isArray(data.items)||data.count!==data.items.length||data.items.length>REVIEW_PAGE)throw Error('razorpay_review_collection_mismatch');
+ return data.items;
+}
+const moneyWithin=(value,max)=>Number.isSafeInteger(value)&&value>=0&&value<=max;
+async function reviewPayment(row,c,{now,fetcher}){
+ if(row.account_id!==c.account||!validId(row.payment_id,'pay_')||!validId(row.order_id,'order_'))throw Error('razorpay_review_identity_mismatch');
+ const pid=row.payment_id;
+ const p=await vendor(c,'payments/'+pid,{fetcher});
+ if(p?.id!==pid||p.order_id!==row.order_id||p.currency!=='INR'||p.amount!==row.amount_paise||!moneyWithin(p.amount_refunded,row.amount_paise))throw Error('razorpay_review_payment_mismatch');
+ const refunded=p.amount_refunded,refundStatus=refunded===0?null:refunded===p.amount?'full':'partial';
+ if(p.refund_status!==refundStatus||!(p.status==='captured'&&p.captured===true&&refundStatus!=='full'||p.status==='refunded'&&refundStatus==='full'))throw Error('razorpay_review_payment_state_mismatch');
+ // Only fixed GET paths. The account-wide dispute page is filtered server-side
+ // before returning any information; absence from this bounded page proves nothing.
+ const [refundResult,disputeResult]=await Promise.allSettled([
+  vendor(c,'payments/'+pid+'/refunds?count='+REVIEW_PAGE+'&skip=0',{fetcher}).then(data=>{
+   const items=reviewCollection(data),seen=new Set();
+   return items.map(r=>{
+    if(r?.entity!=='refund'||!validId(r.id,'rfnd_')||seen.has(r.id)||r.payment_id!==pid||r.currency!=='INR'||!moneyWithin(r.amount,p.amount)||r.amount===0||!['pending','processed','failed'].includes(r.status))throw Error('razorpay_review_refund_mismatch');
+    seen.add(r.id);return {id:r.id,amountPaise:r.amount,status:r.status};
+   });
+  }),
+  vendor(c,'disputes?count='+REVIEW_PAGE+'&skip=0',{fetcher}).then(data=>{
+   const items=reviewCollection(data),seen=new Set(),matches=[];
+   for(const d of items){
+    if(d?.entity!=='dispute'||!validId(d.id,'disp_')||seen.has(d.id)||!validId(d.payment_id,'pay_'))throw Error('razorpay_review_dispute_mismatch');
+    seen.add(d.id);if(d.payment_id!==pid)continue;
+    if(d.currency!=='INR'||!moneyWithin(d.amount,p.amount)||d.amount===0||!moneyWithin(d.amount_deducted,p.amount)||!['open','under_review','won','lost','closed'].includes(d.status)||!['fraud','retrieval','chargeback','pre_arbitration','arbitration'].includes(d.phase))throw Error('razorpay_review_dispute_mismatch');
+    matches.push({id:d.id,amountPaise:d.amount,amountDeductedPaise:d.amount_deducted,status:d.status,phase:d.phase});
+   }
+   return matches;
+  })
+ ]);
+ const refunds=refundResult.status==='fulfilled'?refundResult.value:null,disputes=disputeResult.status==='fulfilled'?disputeResult.value:null;
+ return {paymentId:pid,currency:'INR',amountPaise:p.amount,paymentStatus:p.status,refundedPaise:refunded,refundStatus,refunds,disputes,
+  refundCoverage:refunds===null?'unavailable':'bounded_page',disputeCoverage:disputes===null?'unavailable':'bounded_account_page',
+  checkedAt:iso(now),creditsAllocated:row.state==='credited',walletChanged:false,settlementVerified:false};
+}
 async function authorized(db,user,tid,now){
  if(!user?.id||typeof user.token_hash!=='string'||!/^[a-f0-9]{64}$/.test(user.token_hash))return false;
  const admin=user.globalRole==='super_admin';
@@ -105,13 +145,18 @@ export async function handleRazorpayTopup(req,env,user,{now=Date.now(),fetcher=f
   if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return err('invalid request');
   d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,2048)));
  }catch{return err('invalid request')}
- if(!exact(d,['tenantId','id','action'])||typeof d.tenantId!=='string'||typeof d.id!=='string'||!UUID.test(d.tenantId)||!UUID.test(d.id)||!['create','refresh'].includes(d.action))return err('invalid request');
+ if(!exact(d,['tenantId','id','action'])||typeof d.tenantId!=='string'||typeof d.id!=='string'||!UUID.test(d.tenantId)||!UUID.test(d.id)||!['create','refresh','reconcile'].includes(d.action))return err('invalid request');
  try{
   if(!await authorized(db,user,d.tenantId,now))return err('forbidden',403);
   const q=await db.prepare('SELECT * FROM tenant_credit_topups WHERE tenant_id=? AND id=?').bind(d.tenantId,d.id).first();
   if(!q)return err('top-up not found',404);
   let row=await read(db,d.id);
   if(row&&row.tenant_id!==d.tenantId)return err('top-up not found',404);
+  if(d.action==='reconcile'){
+   if(user.globalRole!=='super_admin')return err('forbidden',403);
+   if(!row||!['captured','credited'].includes(row.state))return err('A verified capture is required for review',409);
+   return json(await reviewPayment(row,c,{now,fetcher}));
+  }
   if(row){
    // Creating, ready and captured links are recovered via read-only API.
    row=await refreshLink(db,row,c,{now,fetcher});
