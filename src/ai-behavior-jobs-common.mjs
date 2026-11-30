@@ -42,7 +42,7 @@ export function realtimeConcurrencyLimit(env={}){
  return typeof raw==='string'&&/^[1-9]\d{0,2}$/.test(raw)&&Number(raw)<=100?Number(raw):20;
 }
 export const realtimeBehaviorPack=p=>p?.config?.voice?.delivery==='live'&&p.config.voice.streamAudio==='mulaw8k';
-export const realtimeBudgetOkay=c=>c?.sarvam?.currency==='INR'&&c.sarvam.pulseMicros>=289100;
+export const realtimeBudgetOkay=(c,pack=null)=>c?.sarvam?.currency==='INR'&&c.sarvam.pulseMicros>=(pack?.config?.voice?.groundedRepliesVersion===1?3100000:289100);
 export async function validatePublicCallPack(pack){
  const c=pack.config;
  const texts=[c.greeting,c.information,c.closing,...(c.voice.consentCompany?[c.voice.consentCompany]:[]),...c.questions.flatMap(q=>[q.text,...q.choices,...(q.answerAliases||[]).map(a=>a.phrase),...q.rules.flatMap(r=>[r.equals,r.reply])]),...c.faq.flatMap(f=>[f.question,f.answer,...(f.aliases||[]),...(f.context?.followUps||[])])];
@@ -149,7 +149,7 @@ export async function currentBehaviorJob(env,j,now,{hold=false,session=false,lat
  if(realtimeBehaviorPack(approved)&&!realtimeDurationAllowed(env,j.max_seconds))return null;
  const company=t.display_name.normalize('NFC').trim();
  if(approved?.config.voice.consentCompany!==undefined&&approved.config.voice.consentCompany!==company)return null;
- if(hold&&realtimeBehaviorPack(approved)&&(h.sarvam_currency!=='INR'||h.sarvam_micros<j.max_seconds/30*289100))return null;
+ if(hold&&realtimeBehaviorPack(approved)&&(h.sarvam_currency!=='INR'||h.sarvam_micros<j.max_seconds/30*(approved.config.voice.groundedRepliesVersion===1?3100000:289100)))return null;
  return {company,pack:approved};
 }
 export async function behaviorTerminalOutcome(env,j,row){
