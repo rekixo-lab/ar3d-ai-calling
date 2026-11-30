@@ -508,6 +508,47 @@ try{
  await behavior.getByRole('button',{name:'Rehearse frozen version (no calls)',exact:true}).click();
  await behavior.getByText('Simulation only · simulated_complete · Draft r2',{exact:true}).waitFor();
  await adminPage.screenshot({path:'artifacts/super-admin-ai-behavior.png',fullPage:true});
+ // Build a custom category with answer-dependent routing from the real browser UI.
+ const custom=behavior.locator('.custom-behavior-panel');
+ await custom.getByRole('button',{name:'Create custom behavior',exact:true}).click();
+ await custom.getByLabel('Custom AI name',{exact:true}).fill('Fictional test-drive assistant');
+ await custom.getByLabel('Custom business category',{exact:true}).fill('Automobile');
+ await custom.getByLabel('Calling purpose',{exact:true}).fill('Test drive enquiry');
+ await custom.getByLabel('Behavior mode',{exact:true}).selectOption('conditional');
+ await custom.getByLabel('Question text',{exact:true}).fill('Interested in a test drive?');
+ await custom.getByRole('button',{name:'Add answer rule',exact:true}).click();
+ await custom.getByLabel('Answer matches',{exact:true}).fill('no');
+ await custom.getByLabel('Action after answer',{exact:true}).selectOption('not_interested');
+ await custom.getByLabel('AI reply for this answer',{exact:true}).fill('Thank you for your time.');
+ await custom.getByRole('button',{name:'Add custom question',exact:true}).click();
+ await custom.getByLabel('Question field',{exact:true}).nth(1).fill('visit');
+ await custom.getByLabel('Question text',{exact:true}).nth(1).fill('Which showroom is convenient?');
+ await custom.getByLabel('Ask only when earlier field',{exact:true}).nth(1).selectOption('interest');
+ await custom.getByLabel('Earlier answer equals',{exact:true}).nth(1).fill('yes');
+ await custom.getByRole('button',{name:'Save custom behavior version',exact:true}).click();
+ await custom.getByText('Custom behavior version 1 saved. No live calls enabled.',{exact:true}).waitFor();
+ const customSaved=f.c.db.prepare('SELECT config_json,revision,agent_id FROM ai_behavior_versions WHERE tenant_id=?').get(tid);
+ const customConfig=JSON.parse(customSaved.config_json);
+ assert.equal(customConfig.category,'Automobile');assert.equal(customConfig.questions[1].when.field,'interest');
+ assert.equal(customConfig.questions[0].rules[0].action,'not_interested');
+ await custom.getByLabel('Fictional custom conversation answers',{exact:true}).fill('no');
+ await custom.getByRole('button',{name:'Rehearse saved custom version',exact:true}).click();
+ await custom.getByText('Rehearsal · not_interested · 0 provider requests',{exact:true}).waitFor();
+ assert.equal(await custom.getByText('AI: Which showroom is convenient?',{exact:true}).count(),0);
+ await custom.getByLabel('Custom AI closing',{exact:true}).fill('Thank you, goodbye.');
+ await custom.getByRole('button',{name:'Save custom behavior version',exact:true}).click();
+ await custom.getByText('Custom behavior version 2 saved. No live calls enabled.',{exact:true}).waitFor();
+ await custom.getByLabel('Custom behavior version',{exact:true}).selectOption('1');
+ await custom.getByText('Historical version 1 (read only).',{exact:true}).waitFor();
+ assert.equal(await custom.getByLabel('Custom AI closing',{exact:true}).isDisabled(),true);
+ assert.equal(await custom.getByRole('button',{name:'Save custom behavior version',exact:true}).isDisabled(),true);
+ await custom.getByRole('button',{name:'Use this historical draft as a new version',exact:true}).click();
+ await custom.getByRole('button',{name:'Save custom behavior version',exact:true}).click();
+ await custom.getByText('Custom behavior version 3 saved. No live calls enabled.',{exact:true}).waitFor();
+ assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=?').get(tid,customSaved.agent_id).n,3);
+ assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM calling_agent_publications').get().n,0);
+ await adminPage.screenshot({path:'artifacts/custom-ai-behavior-studio.png',fullPage:true});
+
 
  await adminPage.getByRole('link',{name:'Calling Setup'}).click();
  assert.equal(await adminPage.getByRole('combobox',{name:'Recorded prompt language'}).inputValue(),'en');
