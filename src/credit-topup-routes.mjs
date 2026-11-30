@@ -1,6 +1,7 @@
 // Quote and external payment evidence workflow. Never calls a payment provider.
 import {currentSuperAdminMfa,requireMembership,mutationOriginAllowed} from './human-auth.mjs';
 import {readBoundedBytes} from './scripted-speech.mjs';
+import {razorpayCheckoutAvailable,razorpayView} from './razorpay-topups.mjs';
 const BASE='/v1/human/credits/topups';
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(x);
 const token=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -39,14 +40,18 @@ export async function handleCreditTopups(req,env,user,{now=Date.now()}={}){
   const auth=authority(user,tid,now,admin),allowed=await db.prepare('SELECT 1 AS ok WHERE '+auth.sql).bind(...auth.args).first();
   if(!allowed)return err('forbidden',403);
   if(req.method==='GET'){
-   const rows=(await db.prepare("SELECT * FROM tenant_credit_topups WHERE tenant_id=? ORDER BY CASE WHEN state IN('requested','quoted','submitted') THEN 0 ELSE 1 END,requested_at DESC,id LIMIT 51 OFFSET ?").bind(tid,Number(d.offset)).all()).results;
-   return json({requests:rows.slice(0,50).map(view),hasMore:rows.length>50,onlinePayments:false});
+   const rows=(await db.prepare("SELECT q.*,p.state AS razorpay_state,p.checkout_url AS razorpay_url,p.payment_id AS razorpay_payment_id FROM tenant_credit_topups q LEFT JOIN razorpay_topup_links p ON p.topup_id=q.id AND p.tenant_id=q.tenant_id WHERE q.tenant_id=? ORDER BY CASE WHEN q.state IN('requested','quoted','submitted') THEN 0 ELSE 1 END,q.requested_at DESC,q.id LIMIT 51 OFFSET ?").bind(tid,Number(d.offset)).all()).results;
+   return json({requests:rows.slice(0,50).map(r=>({...view(r),razorpay:razorpayView(r,env),closeReason:r.razorpay_state==='credited'?'Razorpay captured payment verified by API':r.close_reason})),hasMore:rows.length>50,onlinePayments:razorpayCheckoutAvailable(env)});
   }
   if(!uuid(d.id))return err('invalid top-up request ID');
   const get=()=>db.prepare('SELECT * FROM tenant_credit_topups WHERE tenant_id=? AND id=?').bind(tid,d.id).first();
   const stamp=new Date(now).toISOString(),conflict=()=>err('Top-up changed, receipt already used, or action no longer available. Refresh requests.',409);
   const done=async(status=200)=>{const row=await get();return row?json({request:view(row),onlinePayments:false},status):conflict()};
   let row=await get(),result;
+  if(row&&['submit','cancel'].includes(d.action)){
+   const link=await db.prepare('SELECT state FROM razorpay_topup_links WHERE topup_id=? AND tenant_id=?').bind(d.id,tid).first();
+   if(link&&(d.action==='submit'||link.state!=='closed'))return err('Razorpay checkout owns this quote. Refresh payment status before any further action.',409);
+  }
   if(d.action==='request'){
    if(admin)return err('client admin required',403);
    if(!exact(d,['tenantId','id','action','requestedSeconds'])||!seconds(d.requestedSeconds))return err('invalid calling minutes');
@@ -89,7 +94,7 @@ export async function handleCreditTopups(req,env,user,{now=Date.now()}={}){
   return result?done():conflict();
  }catch(e){
   // Constraint collisions are safe conflicts, never an indication of payment.
-  if(/constraint|unique|top-up transition|receipt reserved/i.test(String(e?.message||'')))return err('Top-up conflicts with an existing request, receipt or balance. Refresh.',409);
+  if(/constraint|unique|top-up transition|receipt reserved|Razorpay checkout owns/i.test(String(e?.message||'')))return err('Top-up conflicts with an existing request, receipt or balance. Refresh.',409);
   console.error('Credit top-up unavailable',String(e?.name||'error'));return err('top-up service unavailable',503);
  }
 }

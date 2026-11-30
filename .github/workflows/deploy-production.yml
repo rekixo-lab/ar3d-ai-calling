@@ -78,6 +78,9 @@ jobs:
           else
             echo "::error::Unsupported operation"; exit 1
           fi
+      - name: Install Razorpay hosted checkout and immutable settlement guards (no payment activation)
+        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_razorpay_upgrade'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0046_razorpay_topup_links.sql
       - name: Install client credit purchase requests (no payment or calling activation)
         if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_credit_topup_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0045_credit_topup_requests.sql
@@ -267,6 +270,7 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0043_ai_behavior_versions.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0044_ai_behavior_voice.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0045_credit_topup_requests.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0046_razorpay_topup_links.sql
       - name: Initialize NEW AR3D Calling Shared CRM D1 database
         if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: |

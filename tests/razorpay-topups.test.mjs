@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import {fixture,tid,now,at,admin,client} from './helpers/calling-fixture.mjs';
+import {handleCreditTopups} from '../src/credit-topup-routes.mjs';
+import {handleRazorpayTopup,handleRazorpayWebhook,razorpayCheckoutAvailable} from '../src/razorpay-topups.mjs';
+const actor={...client,token_hash:'d'.repeat(64)},id='77777777-7777-4777-8777-777777777777',other='99999999-9999-4999-8999-999999999999';
+const origin='https://app.example.invalid',linkId='plink_Synthetic123',payId='pay_Synthetic123',orderId='order_Synthetic123',merchant='acc_Synthetic123',secret='synthetic-webhook-secret-only';
+const url=origin+'/v1/human/credits/';
+const request=(path,body,headers={})=>new Request(url+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+const topup=(f,user,action,data={},stamp=now)=>handleCreditTopups(request('topups',{tenantId:tid,id,action,...data}),f.env,user,{now:stamp});
+function setup(f){
+ f.c.db.prepare('INSERT INTO human_sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)').run(actor.token_hash,actor.id,at,now+86400000);
+ Object.assign(f.env,{AR3D_RAZORPAY_KEY_ID:'rzp_live_Synthetic123',AR3D_RAZORPAY_KEY_SECRET:'synthetic-key-secret-only',AR3D_RAZORPAY_WEBHOOK_SECRET:secret,AR3D_RAZORPAY_ACCOUNT_ID:merchant,AR3D_RAZORPAY_LIVE_ENABLED:'true'});
+}
+async function quote(f){
+ assert.equal((await topup(f,actor,'request',{requestedSeconds:6000})).status,201);
+ assert.equal((await topup(f,admin,'quote',{quotedPaise:12345},now+1000)).status,200);
+}
+function provider({createFailure=false}={}){
+ let posts=0,reads=0,link=null;
+ const payment={id:payId,order_id:orderId,amount:12345,currency:'INR',status:'captured',captured:true,amount_refunded:0,refund_status:null,created_at:Math.floor((now+4000)/1000)};
+ const api=async(url,opts)=>{
+  assert.equal(opts.headers.Authorization,'Basic '+btoa('rzp_live_Synthetic123:synthetic-key-secret-only'));
+  assert.ok(url.startsWith('https://api.razorpay.com/v1/'));
+  if(opts.method==='POST'){
+   posts++;assert.equal(url,'https://api.razorpay.com/v1/payment_links');
+   const body=JSON.parse(opts.body);assert.equal(body.amount,12345);assert.equal(body.currency,'INR');assert.equal(body.reference_id,id);assert.equal(body.accept_partial,false);
+   assert.deepEqual(body.notify,{sms:false,email:false,whatsapp:false});assert.equal(body.reminder_enable,false);assert.equal(Object.hasOwn(body,'customer'),false);
+   link={id:linkId,reference_id:id,amount:body.amount,currency:'INR',accept_partial:false,expire_by:body.expire_by,short_url:'https://rzp.io/rzp/Synthetic123',status:'created',amount_paid:0,payments:null};
+   if(createFailure)throw Error('synthetic ambiguous timeout');
+   return Response.json(link);
+  }
+  reads++;
+  if(url.endsWith('payment_links?reference_id='+id))return Response.json({payment_links:link?[link]:[]});
+  if(url.endsWith('payment_links/'+linkId))return Response.json(link);
+  if(url.endsWith('payments/'+payId))return Response.json(payment);
+  throw Error('unexpected provider request');
+ };
+ return {api,payment,paid(){Object.assign(link,{status:'paid',amount_paid:12345,order_id:orderId,payments:[{payment_id:payId,amount:12345,status:'captured'}]})},expire(){link.status='expired'},get link(){return link},get posts(){return posts},get reads(){return reads}};
+}
+const go=(f,v,action='create',user=actor,stamp=now+2000,body={})=>handleRazorpayTopup(request('razorpay',{tenantId:tid,id,action,...body}),f.env,user,{now:stamp,fetcher:v.api});
+const event=()=>({entity:'event',account_id:merchant,event:'payment_link.paid',payload:{payment_link:{entity:{id:linkId,reference_id:id}},payment:{entity:{id:payId}}}});
+function hook(f,v,body=event(),signature=null,stamp=now+6000){
+ const raw=JSON.stringify(body),sig=signature??createHmac('sha256',secret).update(raw).digest('hex');
+ return handleRazorpayWebhook(new Request(origin+'/v1/provider/razorpay/webhook',{method:'POST',headers:{'X-Razorpay-Signature':sig},body:raw}),f.env,{now:stamp,fetcher:v.api});
+}
+const balance=f=>f.c.db.prepare('SELECT COALESCE(MAX(balance_seconds),0) AS n FROM tenant_minute_ledger').get().n;
+const count=f=>f.c.db.prepare('SELECT COUNT(*) AS n FROM tenant_credit_purchases').get().n;
+test('one hosted link, verified provider capture and replay-safe atomic wallet credit',async()=>{
+ const f=fixture(),v=provider();try{setup(f);await quote(f);
+ assert.equal(razorpayCheckoutAvailable(f.env),true);
+ assert.equal((await go(f,v,'create',actor,now+2000,{amount:1})).status,400);
+ assert.equal((await go(f,v,'create',admin)).status,403);
+ const pair=await Promise.all([go(f,v),go(f,v)]);assert.ok(pair.every(x=>x.status===200||x.status===201));assert.equal(v.posts,1);
+ assert.equal(count(f),0);assert.equal(balance(f),0);
+ assert.equal((await topup(f,actor,'submit',{quotedPaise:12345,receiptRef:'bank-reference'},now+3000)).status,409);
+ assert.equal((await topup(f,actor,'cancel',{reason:'No payment was made'},now+3000)).status,409);
+ assert.equal((await hook(f,v,event(),'a'.repeat(64))).status,401);
+ assert.equal((await hook(f,v,{...event(),account_id:'acc_Other123'})).status,403);
+ assert.equal(count(f),0);
+ v.paid();v.payment.amount=1;assert.equal((await hook(f,v)).status,503);assert.equal(count(f),0);v.payment.amount=12345;
+ const result=await Promise.all([hook(f,v),hook(f,v)]);
+ assert.ok(result.every(x=>x.status===200));assert.equal(count(f),1);assert.equal(balance(f),6000);
+ const q=f.c.db.prepare('SELECT * FROM tenant_credit_topups WHERE id=?').get(id);assert.equal(q.state,'credited');
+ const purchase=f.c.db.prepare('SELECT * FROM tenant_credit_purchases').get();assert.equal(purchase.actor,'system:razorpay');assert.equal(purchase.paid_paise,12345);
+ assert.equal(f.c.db.prepare('SELECT state FROM razorpay_topup_links').get().state,'credited');
+ assert.equal((await go(f,v,'refresh',actor,now+7000)).status,200);assert.equal(count(f),1);
+ assert.throws(()=>f.c.db.prepare("UPDATE human_users SET status='active' WHERE id='system:razorpay'").run(),/immutable/);
+ assert.throws(()=>f.c.db.exec('DELETE FROM razorpay_topup_links'),/immutable/);
+ }finally{f.close()}
+});
+test('uncertain create recovers by unique reference without repeating a payment-link POST',async()=>{
+ const f=fixture(),v=provider({createFailure:true});try{setup(f);await quote(f);
+ assert.equal((await go(f,v)).status,503);assert.equal(v.posts,1);
+ assert.equal(f.c.db.prepare('SELECT state FROM razorpay_topup_links').get().state,'creating');
+ const recovered=await go(f,v,'refresh',actor,now+3000);assert.equal(recovered.status,200);assert.equal((await recovered.json()).state,'ready');
+ assert.equal(v.posts,1);assert.equal(count(f),0);
+ v.expire();assert.equal((await go(f,v,'refresh',actor,now+5000)).status,200);
+ assert.equal(f.c.db.prepare('SELECT state FROM razorpay_topup_links').get().state,'closed');
+ assert.equal((await topup(f,actor,'cancel',{reason:'Verified expired payment link'},now+6000)).status,200);
+ assert.equal(count(f),0);
+ }finally{f.close()}
+});
+test('captured payment persists if tenant suspended; disabled checkout still reconciles, no double credit',async()=>{
+ const f=fixture(),v=provider();try{setup(f);await quote(f);assert.equal((await go(f,v)).status,201);
+ f.env.AR3D_RAZORPAY_LIVE_ENABLED='false';assert.equal(razorpayCheckoutAvailable(f.env),false);
+ f.c.db.prepare("UPDATE tenants SET status='suspended',suspended_from_status='active' WHERE id=?").run(tid);
+ v.paid();const result=await hook(f,v);assert.equal(result.status,200);assert.equal((await result.json()).allocationPending,true);
+ assert.equal(f.c.db.prepare('SELECT state FROM razorpay_topup_links').get().state,'captured');assert.equal(count(f),0);
+ f.c.db.prepare("UPDATE tenants SET status='active',suspended_from_status=NULL WHERE id=?").run(tid);
+ const retry=await hook(f,v,event(),null,now+7000);assert.equal(retry.status,200);assert.equal(count(f),1);assert.equal(balance(f),6000);
+ }finally{f.close()}
+});
+test('unconfigured/test credentials never create live links, other tenants and disabled sessions denied',async()=>{
+ const f=fixture(),v=provider();try{setup(f);await quote(f);
+ f.env.AR3D_RAZORPAY_KEY_ID='rzp_test_Synthetic123';assert.equal((await go(f,v)).status,503);assert.equal(v.posts,0);
+ f.env.AR3D_RAZORPAY_KEY_ID='rzp_live_Synthetic123';assert.equal((await go(f,v,'create',actor,now+2000,{tenantId:other})).status,403);
+ f.c.db.prepare("UPDATE human_sessions SET revoked_at=? WHERE user_id='client'").run(at);
+ assert.equal((await go(f,v)).status,403);assert.equal(v.posts,0);assert.equal(count(f),0);
+ assert.throws(()=>f.c.db.prepare("INSERT INTO tenant_credit_purchases(id,tenant_id,receipt_ref,paid_paise,purchased_seconds,previous_seconds,actor,created_at) VALUES(?,?,'RAZORPAY:PAY_FAKE',12345,6000,0,'admin',?)").run(other,tid,at),/unverified Razorpay purchase/);
+ }finally{f.close()}
+});
