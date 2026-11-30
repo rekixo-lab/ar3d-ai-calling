@@ -5,7 +5,7 @@ import {currentIndustryDispatchAuthorizer} from './industry-dispatch-authority.m
 import {readBoundedBytes} from './scripted-speech.mjs';
 import {approvedCampaignPhone} from './scripted-phone-pilot.mjs';
 import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
-import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,behaviorRealtimePolicy,realtimeDurationAllowed,behaviorVoiceEvidence} from './ai-behavior-jobs-common.mjs';
+import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorVoiceEvidence} from './ai-behavior-jobs-common.mjs';
 import {behaviorDispatchConfig} from './ai-behavior-dispatch.mjs';
 import {moneyBudgetConfig} from './provider-cost-reservations.mjs';
 const BASE='/v1/human/ai-behavior-jobs';
@@ -55,7 +55,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    if(!admin||!exact(d,['tenantId','action','agentId','revision'])||!uuid(d.agentId)||!Number.isInteger(d.revision)||d.revision<1||d.revision>100)return err('invalid_behavior_pack_scope');
    const p=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId:tid,agentId:d.agentId,revision:d.revision}));
    return reply({id:p.manifest.agentId,revision:p.manifest.revision,configDigest:p.manifest.configDigest,manifestDigest:p.manifestSha256,
-    category:p.config.category,purpose:p.config.purpose,mode:p.config.mode,language:p.config.language,prompts:p.manifest.entries.length,deliveryMode:realtimeBehaviorPack(p)?'realtime':'recorded',maxSeconds:realtimeBehaviorPack(p)?behaviorRealtimePolicy(env).maxSeconds:600,reviewReady:true,callsStarted:0});
+    category:p.config.category,purpose:p.config.purpose,mode:p.config.mode,language:p.config.language,prompts:p.manifest.entries.length,deliveryMode:realtimeBehaviorPack(p)?'realtime':'recorded',maxSeconds:realtimeBehaviorPack(p)?behaviorRealtimePolicy(env).maxSeconds:600,...(realtimeBehaviorPack(p)?{realtimeSharedSlots:realtimeConcurrencyLimit(env)}:{}),reviewReady:true,callsStarted:0});
   }
   if(d.action==='review'){
    if(!admin)return err('super_admin_required',403);

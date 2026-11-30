@@ -1,6 +1,6 @@
 // One durable claim and carrier submission; no retry after uncertain POST.
 // Shares the original wallet/provider reservation and capacity serialization.
-import {behaviorJob,behaviorEligibility,currentBehaviorJob,behaviorSessionDoc,exactBehaviorSession,behaviorReviewDigest,uuid,requestId,iso,behaviorCallsEnabled,behaviorDeadline,behaviorTerminalOutcome,realtimeBehaviorPack,realtimeBudgetOkay,parseBehaviorSession} from './ai-behavior-jobs-common.mjs';
+import {behaviorJob,behaviorEligibility,currentBehaviorJob,behaviorSessionDoc,exactBehaviorSession,behaviorReviewDigest,uuid,requestId,iso,behaviorCallsEnabled,behaviorDeadline,behaviorTerminalOutcome,realtimeBehaviorPack,realtimeBudgetOkay,realtimeConcurrencyLimit,parseBehaviorSession} from './ai-behavior-jobs-common.mjs';
 import {approvedCampaignPhone,submitScriptedPhone,finishCampaignOptOut} from './scripted-phone-pilot.mjs';
 import {resolveFundingEnv} from './provider-funding.mjs';
 import {fundedDispatchApproved,inCallingWindow,providerThrottledUntil,dispatchSettings} from './scripted-campaign-dispatch.mjs';
@@ -55,7 +55,7 @@ export async function fundBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Date.no
  if(!j||j.state!=='authorized'||j.release_expires_at<=now+behaviorDeadline(j))return state('release_unavailable');
  const approved=await currentBehaviorJob(env,j,now,{latest:true});
  if(!approved||realtimeBehaviorPack(approved.pack)&&!realtimeBudgetOkay(moneyBudgetConfig(env)))return state('release_unavailable');
- const settings=await dispatchSettings(env),stamp=clock(),liveCap=realtimeBehaviorPack(approved.pack)?Math.min(20,settings.maxConcurrent):settings.maxConcurrent;
+ const settings=await dispatchSettings(env),stamp=clock(),liveCap=realtimeBehaviorPack(approved.pack)?Math.min(realtimeConcurrencyLimit(env),settings.maxConcurrent):settings.maxConcurrent;
  if(!inCallingWindow(stamp)||j.release_expires_at<=stamp+behaviorDeadline(j))return state('release_unavailable');
  const claim=await db.prepare("UPDATE ai_behavior_call_jobs SET state='claiming',claimed_at=?,updated_at=? WHERE tenant_id=? AND id=? AND state='authorized' AND updated_at=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<? AND "+sharedCapacityCount+"<? AND NOT EXISTS(SELECT 1 FROM ("+commercialCapacityRows+") occupied WHERE occupied.tenant_id=ai_behavior_call_jobs.tenant_id AND occupied.lead_id=ai_behavior_call_jobs.lead_id)").bind(stamp,stamp,tid,id,j.updated_at,stamp+behaviorDeadline(j),tid,tid,Math.min(liveCap,settings.maxPerCompany),liveCap).run();
  if(claim.meta.changes!==1)return state('capacity_or_scope_changed');
@@ -85,7 +85,7 @@ export async function dispatchBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Dat
  let approved;try{approved=await currentBehaviorJob(env,j,now,{hold:true,latest:true,pack:true})}catch{}
  if(j.release_expires_at<=now+behaviorDeadline(j)||!approved?.pack)return noPost(env,j,clock());
  try{
-  const settings=await dispatchSettings(env),sessionId=crypto.randomUUID(),stamp=clock(),liveCap=realtimeBehaviorPack(approved.pack)?Math.min(20,settings.maxConcurrent):settings.maxConcurrent;
+  const settings=await dispatchSettings(env),sessionId=crypto.randomUUID(),stamp=clock(),liveCap=realtimeBehaviorPack(approved.pack)?Math.min(realtimeConcurrencyLimit(env),settings.maxConcurrent):settings.maxConcurrent;
   const claim=await db.prepare("UPDATE ai_behavior_call_jobs SET state='claimed',session_id=?,updated_at=? WHERE tenant_id=? AND id=? AND state='funded' AND updated_at=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<=? AND "+sharedCapacityCount+"<=?").bind(sessionId,stamp,tid,id,j.updated_at,stamp+behaviorDeadline(j),tid,tid,Math.min(liveCap,settings.maxPerCompany),liveCap).run();
   if(claim.meta.changes!==1)return state('claim_unavailable');
   owner={...j,state:'claimed',session_id:sessionId,updated_at:stamp};

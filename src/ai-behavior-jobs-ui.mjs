@@ -58,7 +58,7 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
   for(const option of seconds.options)option.disabled=Number(option.value)>cap;
   if(Number(seconds.value)>cap||!seconds.value)seconds.value='90';
   packInfo.replaceChildren();
-  if(pack)packInfo.append(node('p',{class:'note',text:pack.category+' · '+pack.purpose+' · '+pack.mode+' · '+(pack.deliveryMode==='realtime'?'Real-time voice · '+cap+'-second configured limit':'Recorded voice')+' · '+pack.prompts+' approved audio prompts'}),node('p',{class:'muted',text:'Script r'+pack.revision+' · Audio '+pack.manifestDigest.slice(0,12)}));
+  if(pack)packInfo.append(node('p',{class:'note',text:pack.category+' · '+pack.purpose+' · '+pack.mode+' · '+(pack.deliveryMode==='realtime'?'Real-time voice · '+cap+'-second configured limit · '+(Number.isInteger(pack.realtimeSharedSlots)?pack.realtimeSharedSlots:20)+' configured shared slots (also subject to global and company limits)':'Recorded voice')+' · '+pack.prompts+' approved audio prompts'}),node('p',{class:'muted',text:'Script r'+pack.revision+' · Audio '+pack.manifestDigest.slice(0,12)}));
   leads.replaceChildren();
   if(admin){
    for(const l of state.leads){
