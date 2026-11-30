@@ -81,6 +81,10 @@ export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
   if(!id&&!exact(d,['tenantId','config'])||id&&(!exact(d,['tenantId','baseRevision','config'])||!revision(d.baseRevision)))
    return error('invalid_behavior_save');
   const config=validateBehaviorConfig(d.config),configJson=JSON.stringify(config);
+  if(config.voice.consentCompany!==undefined){
+   const tenant=await db.prepare("SELECT display_name FROM tenants WHERE id=? AND status IN('active','trial')").bind(tid).first();
+   if(typeof tenant?.display_name!=='string'||tenant.display_name.normalize('NFC').trim()!==config.voice.consentCompany)return error('invalid_behavior_consent_company',409);
+  }
   const agentId=id||crypto.randomUUID(),next=id?d.baseRevision+1:1,stamp=new Date(now).toISOString();
   if(!revision(next))return error('behavior_version_limit_reached',409);
   if(id&&!await row(db,tid,id))return error('behavior_version_not_found',404);

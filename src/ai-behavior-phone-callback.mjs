@@ -4,6 +4,7 @@ import {sha256hex} from './core.mjs';
 import {behaviorJob,parseBehaviorSession,exactBehaviorSession,currentBehaviorJob,behaviorDeadline,isBehaviorCallSession,requestId,digest,uuid} from './ai-behavior-jobs-common.mjs';
 import {inspectBehaviorCall,advanceBehaviorCall} from './ai-behavior-call-runtime.mjs';
 import {readBehaviorPackPrompt} from './ai-behavior-voice-routes.mjs';
+import {behaviorConsentText} from './ai-behavior-voice-plan.mjs';
 import {ANSWER_MAX_BYTES,answerContentType,readBoundedBytes,supportsAnswerAudio,speechFailureCode,transcribeSarvamRecordedAnswer} from './scripted-speech.mjs';
 import {recordProviderFault,providerFaultBlocked} from './provider-safety.mjs';
 import {signalProviderThrottle} from './capacity-signals.mjs';
@@ -28,11 +29,16 @@ async function current(env,row,now,{pack=true}={}){
  const doc=parseBehaviorSession(j,row),view=pack?await inspectBehaviorCall(live.pack,doc.behavior.progress):null;
  return {j,doc,view,pack:live.pack,company:live.company,deadline:deadline(j,row)};
 }
-function disclosure(config,row,c){
- const text=row.language==='en'?
-  'Hello. I am the AR3D AI assistant calling on behalf of '+c.company+'. This is an automated call. Short answers may be recorded and processed by Sarvam AI. Please do not share private identification, account, health or payment details. Press 1 to consent and continue, or 2 to opt out of future calls.':
-  'नमस्ते। मैं '+c.company+' की ओर से ए आर थ्री डी की ए आई सहायक हूँ। यह स्वचालित कॉल है। छोटे जवाब रिकॉर्ड होकर सर्वम ए आई से प्रोसेस हो सकते हैं। कृपया निजी पहचान, बैंक, स्वास्थ्य या भुगतान की जानकारी न दें। सहमति देकर आगे बढ़ने के लिए 1 दबाएँ। आगे कॉल नहीं चाहिए तो 2 दबाएँ।';
- return xml('<GetDigits action="'+esc(href(config,row,'behavior-consent'))+'" method="GET" numDigits="1" retries="1" timeout="8"><Speak voice="Polly.Aditi" language="'+(row.language==='en'?'en-IN':'hi-IN')+'">'+esc(text)+'</Speak></GetDigits><Hangup/>');
+async function disclosure(config,row,c,now){
+ let prompt;
+ if(c.pack.config.voice.consentCompany!==undefined){
+  // This clip belongs only to the consent phase, not to a conversation turn.
+  prompt='<Play>'+esc(await mediaURL(config,row,c,'system_consent',now))+'</Play>';
+ }else{
+  // Preserve the exact existing consent behavior for older frozen packages.
+  prompt='<Speak voice="Polly.Aditi" language="'+(row.language==='en'?'en-IN':'hi-IN')+'">'+esc(behaviorConsentText(c.company,row.language))+'</Speak>';
+ }
+ return xml('<GetDigits action="'+esc(href(config,row,'behavior-consent'))+'" method="GET" numDigits="1" validDigits="12" playBeep="false" retries="1" timeout="8">'+prompt+'</GetDigits><Hangup/>');
 }
 const mediaKey=(config,uses)=>crypto.subtle.importKey('raw',enc.encode(config.token),{name:'HMAC',hash:'SHA-256'},false,uses);
 const mediaPayload=(row,pin,id,expires)=>'ar3d:behavior-media:v1:'+JSON.stringify([row.id,row.provider_call_id,row.turn,pin.manifestDigest,id,expires]);
@@ -59,12 +65,14 @@ export async function serveBehaviorVoiceAudio(req,env,config,id,arg,now){
    !Number.isSafeInteger(expires)||expires<=now||expires>now+60000||!digest(sig))return err('behavior_audio_unavailable',404);
   const row=await freshRow(env.CONTROL_DB,id);
   if(!row||!isBehaviorCallSession(row)||row.provider_account_id!==config.authId||row.caller!==config.caller||
-   !uuid(row.provider_call_id)||!['question','completed','declined','needs_review'].includes(row.phase)||row.hangup_at!==null)return err('behavior_audio_unavailable',404);
+   !uuid(row.provider_call_id)||!['consent','question','completed','declined','needs_review'].includes(row.phase)||row.hangup_at!==null)return err('behavior_audio_unavailable',404);
   const pin=JSON.parse(row.survey_json).behavior?.progress?.pin;
   const valid=await crypto.subtle.verify('HMAC',await mediaKey(config,['verify']),Uint8Array.from(sig.match(/../g),v=>parseInt(v,16)),enc.encode(mediaPayload(row,pin,prompt,expires)));
   if(!valid)return err('behavior_audio_unavailable',404);
   const c=await current(env,row,now);
-  if(expires>c.deadline||!c.view.play.includes(prompt)||row.phase==='question'!==(c.view.status==='awaiting_reply'))return err('behavior_audio_unavailable',404);
+  const allowed=row.phase==='consent'?row.turn===0&&prompt==='system_consent'&&c.pack.config.voice.consentCompany===c.company:
+   prompt!=='system_consent'&&c.view.play.includes(prompt)&&(row.phase==='question')===(c.view.status==='awaiting_reply');
+  if(expires>c.deadline||!allowed)return err('behavior_audio_unavailable',404);
   const bytes=await readBehaviorPackPrompt(env,c.pack,prompt);
   const fresh=await freshRow(env.CONTROL_DB,id),at=clock();
   if(!activeRow(row,fresh)||expires<=at)return err('behavior_audio_unavailable',404);
@@ -131,9 +139,9 @@ export async function handleBehaviorVoiceCallback(env,config,original,step,arg,p
   if(step==='answer'){
    if(!target(row,p)||request!==row.provider_request_id)return end();
    const c=await current(env,row,clock());
-   if(row.provider_call_id)return row.provider_call_id===call&&row.phase==='consent'&&row.turn===0?disclosure(config,row,c):end();
+   if(row.provider_call_id)return row.provider_call_id===call&&row.phase==='consent'&&row.turn===0?await disclosure(config,row,c,clock()):end();
    const saved=await db.prepare("UPDATE scripted_phone_pilots SET provider_call_id=?,phase='consent' WHERE id=? AND phase IN('requested','unknown') AND provider_call_id IS NULL AND provider_request_id=? AND hangup_at IS NULL AND survey_json=?").bind(call,row.id,row.provider_request_id,row.survey_json).run();
-   return saved.meta.changes===1?disclosure(config,{...row,provider_call_id:call,phase:'consent'},c):end();
+   return saved.meta.changes===1?await disclosure(config,{...row,provider_call_id:call,phase:'consent'},c,clock()):end();
   }
   if(row.provider_call_id!==call)return end();
   if(step==='behavior-consent'){
