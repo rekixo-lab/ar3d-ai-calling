@@ -1392,6 +1392,23 @@ function creditGstDraftPanel(tenantId,id){
  box.append(node('p',{class:'note',text:'Domestic regular forward-charge services only. Enter accountant-reviewed details. The draft does not assign an invoice number, save billing information, or issue a tax document.'}),div('formrow',lab('Document type',kind),lab('Supplier name',supplierName),lab('Supplier GSTIN',supplierGstin),lab('Supplier address',supplierAddress),lab('Recipient name',recipientName),lab('Recipient GSTIN',recipientGstin),lab('Recipient address',recipientAddress),lab('Place of supply state code',pos),lab('SAC',sac),lab('GST %',rate)),node('label',{},confirmed,node('span',{text:' I confirm the supplied amount includes GST and the document type, tax rate and place of supply have been reviewed for domestic regular forward-charge services.'})),preview,result);
  return box;
 }
+function purchaseAdjustmentReviewPanel(tenantId,purchaseId){
+ const box=div('stack'),history=div('stack'),status=node('p',{class:'note',role:'status'}),dispute=node('input',{class:'field',type:'text',maxlength:'80','aria-label':'Razorpay dispute ID'}),result=div('stack');
+ let busy=false,cursor=null,rows=[];
+ const endpoint='/v1/human/credits/payment-adjustments',money=p=>'₹'+(p/100).toFixed(2);
+ async function work(fn){if(busy)return;busy=true;try{await fn()}catch(e){status.textContent=e.message}finally{busy=false}}
+ async function load(reset){
+  const r=await api(endpoint,'POST',{tenantId,purchaseId,action:'history',...(!reset&&cursor?{cursor}:{})}),h=r.adjustmentHistory;
+  rows=reset?h.events:[...rows,...h.events];cursor=h.nextCursor;
+  history.replaceChildren(node('p',{class:'muted',text:rows.length+' signed historical events. Missing events before webhook configuration or verified capture remain possible.'}),...rows.map(x=>div('formrow',node('span',{text:formatIst(x.providerCreatedAt*1000)+' · '+x.kind+' · '+x.objectId+' · '+money(x.amountPaise)}),...(x.kind.startsWith('payment.dispute.')?[btn('Verify this dispute',()=>work(async()=>{dispute.value=x.objectId;await verify()}),true)]:[]))),...(h.hasMore?[btn('Load older events',()=>work(()=>load(false)),true)]:[]));
+ }
+ async function verify(){
+  const d=await api(endpoint,'POST',{tenantId,purchaseId,action:'dispute',disputeId:dispute.value.trim()}),x=d.dispute;
+  result.replaceChildren(node('p',{text:x.id+' · '+x.status+' · '+x.phase}),node('p',{text:'Disputed '+money(x.amountPaise)+' · provider-reported deduction '+money(x.amountDeductedPaise)}),node('p',{class:'note',text:'Provider dispute verified at '+formatIst(d.checkedAt)+'. Bank settlement and any overlap with processed refunds require separate reconciliation. Wallet unchanged.'}));
+ }
+ box.append(node('p',{class:'muted',text:'Razorpay payment adjustments — signed history and exact dispute verification for this purchase.'}),btn('Load signed payment adjustment history',()=>work(()=>load(true)),true),history,div('formrow',lab('Exact dispute ID',dispute),btn('Verify current dispute',()=>work(verify),true)),result,status);
+ return box;
+}
 function refundRecoveryPanel(tenantId,purchaseId){
  const box=div('stack'),output=div('stack'),button=btn('Verify processed refund and wallet recovery',()=>work(false),true);
  let busy=false,review=null;
@@ -1405,7 +1422,7 @@ function refundRecoveryPanel(tenantId,purchaseId){
    output.replaceChildren(node('p',{text:'Processed refund '+fmt(d.refundedPaise)+' · target '+d.targetSeconds+' sec · recovered '+d.recoveredSeconds+' sec'}),node('p',{class:'note',text:d.pendingSeconds?'Pending '+d.pendingSeconds+' sec. Uncommitted wallet: '+d.uncommittedSeconds+' sec. '+(d.canRecover?'Review previous manual recoveries before applying.':'Insufficient uncommitted minutes; review required.'):'No recovery outstanding for this verified refund.'}),...(d.pendingSeconds&&d.canRecover?[btn('Confirm credit recovery',()=>work(true),true)]:[]));
   }catch(e){output.replaceChildren(node('p',{class:'note',text:e.message+'. Verify again before retrying.'}))}finally{busy=false;button.disabled=false}
  }
- box.append(button,output);return box;
+ box.append(button,output,purchaseAdjustmentReviewPanel(tenantId,purchaseId));return box;
 }
 function recurringSubscriptionsPanel(main,tenantId,admin){
  const card=div('card',title('Monthly calling subscriptions','h3')),body=div('stack'),status=node('p',{class:'note',role:'status'}),endpoint='/v1/human/credits/subscriptions';
