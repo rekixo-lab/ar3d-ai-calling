@@ -71,7 +71,7 @@ function evidenceSummary(e){
   reactivatedContacts:p.reactivatedContacts
  };
 }
-function manifestSignature(raw,key){return createHmac('sha256',key).update('ar3d:calling-backup-manifest:v1\\n').update(raw).digest('hex')}
+function manifestSignature(raw,key){return createHmac('sha256',key).update('ar3d:calling-backup-manifest:v1\n').update(raw).digest('hex')}
 function copyTree(source,destination){
  mkdirSync(destination,{recursive:false,mode:0o700});
  for(const e of readdirSync(source,{withFileTypes:true})){
@@ -115,7 +115,7 @@ export async function createBackupBundle({workDirectory,bundleDirectory,key,now=
  writePrivate(join(bundle,D1_NAME),archive);
  copyTree(snapshotPath,join(bundle,snapshotName));
  writePrivate(join(bundle,MANIFEST),raw);
- writePrivate(join(bundle,SIGNATURE),Buffer.from(signature+'\\n'));
+ writePrivate(join(bundle,SIGNATURE),Buffer.from(signature+'\n'));
  return {createdAt,d1ArchiveBytes:archive.length,r2Objects:manifest.r2.objectCount,restoreEvidence:restore};
 }
 export async function verifyBackupBundle({bundleDirectory,key,verifyPair=verifyCurrentRestore}){
