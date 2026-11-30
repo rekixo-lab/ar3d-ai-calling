@@ -31,7 +31,8 @@ test('Super Admin dry-run enumerates actual dependencies without deleting anythi
   assert.equal(result.dependentRecords.consentReferences,1);
   assert.equal(result.dependentRecords.campaignCandidates,1);
   assert.equal(result.dependentRecords.calls,0);
-  for(const key of ['leadNotes','staffAssignments','callIntentProposals','scriptedCallResults','verifiedProviderCosts','directLeadAuditEvents','phoneSessions','whatsAppPermissions','whatsAppThreads','whatsAppMessages','whatsAppInboundMessages','aiBehaviorCallJobs','aiBehaviorFollowups'])assert.ok(Number.isSafeInteger(result.dependentRecords[key]),key);
+  for(const key of ['leadNotes','staffAssignments','callIntentProposals','scriptedCallResults','verifiedProviderCosts','directLeadAuditEvents','phoneSessions','whatsAppPermissions','whatsAppThreads','whatsAppMessages','whatsAppInboundMessages','whatsAppStatusReceipts','aiBehaviorCallJobs','aiBehaviorFollowups'])assert.ok(Number.isSafeInteger(result.dependentRecords[key]),key);
+  assert.ok(Number.isSafeInteger(result.tenantWideBlockers.unresolvedWhatsAppBatchReceipts));
   assert.ok(result.checksRequired.includes('verified_production_backup_and_isolated_restore'));
   assert.equal(f.r.db.prepare('SELECT total_changes() AS n').get().n,before);
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE tenant_id=? AND id=?').get(tid,lead).n,1);
@@ -130,5 +131,22 @@ test('Custom AI jobs appear in the erasure dependency inventory and remain untou
   assert.equal(body.dependentRecords.aiBehaviorFollowups,0);
   assert.equal(body.executionAllowed,false);
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=?').get(tid,lead).n,1);
+ }finally{f.close()}
+});
+
+
+test('WhatsApp status receipts are counted by recipient and unresolved batch receipts are reported tenant-wide',async()=>{
+ const f=fixture();try{
+  currentMfa(f);
+  f.r.db.prepare('INSERT INTO whatsapp_event_receipts(tenant_id,event_key,received_at,payload_json,processed_at) VALUES(?,?,?,?,NULL)')
+   .run(tid,'status:synthetic-status-1','2026-11-20T00:00:00Z',JSON.stringify({recipient:'+919000000001'}));
+  f.r.db.prepare('INSERT INTO whatsapp_event_receipts(tenant_id,event_key,received_at,payload_json,processed_at) VALUES(?,?,?,?,NULL)')
+   .run(tid,'batch:synthetic-batch-1','2026-11-20T00:00:00Z',JSON.stringify({status:'pending'}));
+  const res=await handleDeletionReadiness(req(),f.env,admin);assert.equal(res.status,200,await res.clone().text());
+  const body=await res.json();
+  assert.equal(body.dependentRecords.whatsAppStatusReceipts,1);
+  assert.equal(body.tenantWideBlockers.unresolvedWhatsAppBatchReceipts,1);
+  assert.ok(!JSON.stringify(body).includes('+919000000001'));
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM whatsapp_event_receipts WHERE tenant_id=?').get(tid).n,2);
  }finally{f.close()}
 });
