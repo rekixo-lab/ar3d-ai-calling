@@ -67,6 +67,8 @@ export async function verifyIrpEvidence(value,cfg,payload){
  if(!exact(value,['status','irn','ackNo','ackDate','signedInvoice','signedQrCode'])||value.status!=='active'||!digest(value.irn)||typeof value.ackNo!=='string'||!/^\d{1,18}$/.test(value.ackNo)||typeof value.ackDate!=='string'||!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value.ackDate))throw Error('IRP registration unavailable');
  const invoice=await jws(value.signedInvoice,cfg,32768),qr=await jws(value.signedQrCode,cfg,4096);
  const expectedQr={SellerGstin:payload.SellerDtls.Gstin,BuyerGstin:payload.BuyerDtls.Gstin,DocNo:payload.DocDtls.No,DocTyp:'INV',DocDt:payload.DocDtls.Dt,TotInvVal:payload.ValDtls.TotInvVal,ItemCnt:1,MainHsnCode:payload.ItemList[0].HsnCd,Irn:value.irn};
+ const zeroOrAbsent=(actual,expected,keys)=>keys.every(k=>Object.hasOwn(expected,k)||!Object.hasOwn(actual,k)||actual[k]===0);
+ if(!invoice?.ValDtls||!invoice?.ItemList?.[0]||!zeroOrAbsent(invoice.ValDtls,payload.ValDtls,['IgstVal','CgstVal','SgstVal','CesVal','StCesVal','Discount','OthChrg','RndOffAmt','TotInvValFc'])||!zeroOrAbsent(invoice.ItemList[0],payload.ItemList[0],['IgstAmt','CgstAmt','SgstAmt','CesRt','CesAmt','CesNonAdvlAmt','StateCesRt','StateCesAmt','StateCesNonAdvlAmt','Discount','PreTaxVal','OthChrg','FreeQty']))throw Error('Unexpected signed tax or charge');
  if(!subset(invoice,payload)||invoice.Irn!==value.irn||String(invoice.AckNo)!==value.ackNo||invoice.AckDt!==value.ackDate||!subset(qr,expectedQr))throw Error('Signed IRP invoice or QR does not match reserved document');
  return value;
 }

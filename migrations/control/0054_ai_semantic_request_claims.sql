@@ -2,7 +2,7 @@
 -- selected answer, customer data, token, or raw provider response.
 CREATE TABLE IF NOT EXISTS ai_semantic_request_claims (
  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
- session_id TEXT NOT NULL REFERENCES scripted_phone_pilots(id) ON DELETE RESTRICT,
+ session_id TEXT NOT NULL CHECK(length(session_id)=36),
  turn INTEGER NOT NULL CHECK(typeof(turn)='integer' AND turn BETWEEN 0 AND 59),
  day_utc TEXT NOT NULL CHECK(length(day_utc)=10),
  created_at INTEGER NOT NULL CHECK(typeof(created_at)='integer' AND created_at>0 AND day_utc=strftime('%Y-%m-%d',created_at/1000,'unixepoch')),

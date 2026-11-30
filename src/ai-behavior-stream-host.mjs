@@ -183,7 +183,7 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
   bridge=await createBehaviorRealtimeBridge({pack,callId:row.provider_call_id,accountId:config.authId,maxSeconds:j.max_seconds,deadlineAt:deadline,now:clock,
    authorize,selectSemanticFaq:async({turn,transcript})=>{
     if(!semanticFundingConfig(env)||queries+5>activeLimit||clock()+4000>=deadline)return null;
-    return selectSemanticQuestion({env,config:pack.config,transcript,scope:{tenantId:j.tenant_id,sessionId:row.id,turn},authorize:()=>authorize(),now:clock(),fetcher,claim:async(...args)=>{take();return claimSemanticRequest(...args)}});
+    return selectSemanticQuestion({env,config:pack.config,transcript,scope:{tenantId:j.tenant_id,sessionId:row.id,turn},authorize:()=>authorize(true),now:clock(),fetcher,claim:async(...args)=>{take();return claimSemanticRequest(...args)}});
    },readClip:p=>readBehaviorPackPrompt(env,pack,p),commitTurn,recordOptOut,sendPlivo:x=>local.send(x),sendSarvam:x=>{if(!sarvam)throw Error('provider_not_connected');sarvam.send(x)},onFinish,onProviderSignal});
   local.addEventListener('message',e=>{void bridge.onPlivo(e.data).then(s=>{if(s.carrierStarted&&!connecting&&!closed)void connect()}).catch(fail)});
   local.addEventListener('error',()=>{void fail()});
