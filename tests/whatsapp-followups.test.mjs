@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {encryptCredentials,decryptCredentials,verifySignature,normalizeTemplate,publicRules,iso,hex,graphRequest,leadPreferences} from '../src/whatsapp-core.mjs';
 import {handleWhatsAppRequest,handleWhatsAppWebhook,runWhatsAppCron} from '../src/whatsapp-routes.mjs';
-import {enqueueMessage,dispatchMessage,reconcileAcceptedCalls,reconcileVisits,sendReply} from '../src/whatsapp-dispatch.mjs';
+import {enqueueMessage,dispatchMessage,reconcileAcceptedCalls,reconcileBehaviorPropertyFollowups,reconcileVisits,sendReply} from '../src/whatsapp-dispatch.mjs';
 import {statusTransition,applyPendingStatusEvents} from '../src/whatsapp-webhook.mjs';
 import {enqueueWhatsAppTick,handleWhatsAppQueue,WHATSAPP_TICK_QUEUE} from '../src/whatsapp-queue.mjs';
 
@@ -526,3 +526,35 @@ async function checkBacklog(t,sparse){
  assert.ok(maxQueries<=50);
  t.diagnostic('16 clients; first/last mock provider acceptance in ms: '+(acceptedAt[0]-NOW)+'/'+latest+'; duplicates suppressed: '+duplicates+'; max D1 queries incl. replay: '+maxQueries);
 }
+
+test('reviewed custom property mapping schedules once, honors permission and sends exact property links',async()=>{
+ for(const variant of ['ok','missing_permission','changed','negative','removed_candidate']){
+  const f=fixture(),connection=await ready(f),db=f.db.sqlite,id=crypto.randomUUID(),a=crypto.randomUUID();
+  db.prepare("INSERT INTO property_assets(tenant_id,id,property_id,kind,file_name,content_type,size_bytes,object_key,active,created_by,created_at) VALUES(?,?,?,'brochure','brochure.pdf','application/pdf',100,?,1,'client-a',?)").run(T,a,P,'brochure/'+a,AT);
+  const m={campaignId:C,propertyId:P,propertyRevision:1,propertyName:'Green Estate',interestField:'interest'};
+  const j={tenant_id:T,id,lead_id:L,agent_id:crypto.randomUUID(),revision:1,config_sha256:'a'.repeat(64),manifest_sha256:'b'.repeat(64),purpose_code:'property_information',max_seconds:120,language:'hi',destination:'+919876543210',lead_updated_at:AT,review_sha256:'c'.repeat(64),consent_ref:'web-consent',dnd_ref:'dnd-evidence',provider_ref:'provider-approval',provider_account_id:'test-account',caller:'+918000000001',reviewed_by:'admin',reviewed_at:NOW,review_expires_at:NOW+3600000,updated_at:NOW};
+  const keys=Object.keys(j);db.prepare('INSERT INTO ai_behavior_call_jobs('+keys.join(',')+') VALUES('+keys.map(()=>'?').join(',')+')').run(...Object.values(j));
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='authorized',actor_id='client-a',authorized_at=?,release_expires_at=?,updated_at=? WHERE id=?").run(NOW+1,NOW+360000,NOW+1,id);
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='claiming',claimed_at=?,updated_at=? WHERE id=?").run(NOW+2,NOW+2,id);
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='funded',updated_at=? WHERE id=?").run(NOW+3,id);
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='claimed',session_id=?,updated_at=? WHERE id=?").run(crypto.randomUUID(),NOW+4,id);
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='posting',updated_at=? WHERE id=?").run(NOW+5,id);
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='receipt',request_id=?,call_uuid=?,hangup_at=?,billed_seconds=60,connected_seconds=35,reported_amount='0.01',result='completed',result_json=?,verified_at=?,updated_at=? WHERE id=?").run(crypto.randomUUID(),crypto.randomUUID(),NOW+35000,JSON.stringify({status:'completed',fields:{interest:variant==='negative'?'no':'yes'},skipped:[],effects:[],propertyFollowup:m}),NOW+60000,NOW+60000,id);
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='settled',updated_at=? WHERE id=?").run(NOW+60001,id);
+  if(variant==='missing_permission')db.prepare('DELETE FROM whatsapp_permissions').run();
+  const rules=publicRules(db.prepare('SELECT * FROM whatsapp_rules').get()),t=NOW+60002;
+  const eligible=['ok','changed','removed_candidate'].includes(variant);
+  assert.equal(await reconcileBehaviorPropertyFollowups(f.env,f.member,f.db,rules,{now:t}),eligible?1:0);
+  assert.equal(await reconcileBehaviorPropertyFollowups(f.env,f.member,f.db,rules,{now:t}),0);
+  const msg=db.prepare('SELECT * FROM whatsapp_messages').get();
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM whatsapp_messages').get().n,1);
+  if(!eligible){assert.equal(msg.status,'review_required');continue}
+  assert.equal(msg.campaign_id,C);assert.equal(msg.property_id,P);assert.equal(msg.source_key,'behavior:'+id+':first');
+  if(variant==='changed')db.prepare('UPDATE properties SET revision=2').run();
+  if(variant==='removed_candidate')db.prepare('DELETE FROM call_campaign_candidates').run();
+  let payload,posts=0;
+  const result=await dispatchMessage(f.env,f.member,f.db,connection,rules,msg,{now:Date.parse(msg.due_at)+1,origin:'https://aicalling.ar3dstudio.in',fetcher:async(url,init)=>{if(init.method==='GET')return templateResponse();posts++;payload=JSON.parse(init.body);return Response.json({messages:[{id:'wamid.custom-property'}]})}});
+  assert.equal(result.sent,variant==='ok');assert.equal(posts,variant==='ok'?1:0);
+  if(variant==='ok'){assert.match(JSON.stringify(payload),/maps.google.com/);assert.match(JSON.stringify(payload),/property-media/);assert.equal(db.prepare('SELECT status FROM whatsapp_messages').get().status,'submitted')}
+ }
+});

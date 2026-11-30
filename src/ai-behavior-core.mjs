@@ -1,3 +1,4 @@
+import {validatePropertyFollowup} from './ai-behavior-property-followup.mjs';
 // Universal behavior contract and deterministic fictional conversation runner.
 // No provider, CRM, wallet or publication side effects.
 import {behaviorSpokenKey,behaviorStopRequested,behaviorEndRequested,behaviorSkipRequested,behaviorRepeatRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,safeBehaviorKnowledgeAlias,safeBehaviorAnswerAlias,safeBehaviorContextAlias,behaviorContextOnlyQuestion} from './ai-behavior-language.mjs';
@@ -108,7 +109,8 @@ function validateQuestion(v,previous){
 }
 /** Complete, bounded, independently versionable draft. */
 export function validateBehaviorConfig(v){
- if(!exact(v,['schemaVersion','category','purpose','name','mode','language','greeting','information','questions','faq','closing','voice'])||
+ const hasFollowup=!!v&&Object.hasOwn(v,'propertyFollowup');
+ if(!exact(v,['schemaVersion','category','purpose','name','mode','language','greeting','information','questions','faq','closing','voice',...(hasFollowup?['propertyFollowup']:[])])||
   v.schemaVersion!==BEHAVIOR_SCHEMA_VERSION||!BEHAVIOR_MODES.includes(v.mode)||!['hi','en','hi-en'].includes(v.language)||
   !Array.isArray(v.questions)||v.questions.length>20||!Array.isArray(v.faq)||v.faq.length>20)fail('config');
  const previous=new Map(),questions=v.questions.map(q=>validateQuestion(q,previous)),faqKeys=new Set();
@@ -164,6 +166,7 @@ export function validateBehaviorConfig(v){
  const result={schemaVersion:BEHAVIOR_SCHEMA_VERSION,category:text(v.category,100,'category'),purpose:text(v.purpose,300,'purpose'),
   name:text(v.name,120,'name'),mode:v.mode,language:v.language,greeting:text(v.greeting,650,'greeting'),
   information,questions,faq,closing:text(v.closing,450,'closing'),voice:validateVoice(v.voice)};
+ if(hasFollowup)result.propertyFollowup=validatePropertyFollowup(v.propertyFollowup,questions);
  const encoded=JSON.stringify(result);
  if(encoded.length>24000||new TextEncoder().encode(encoded).length>48000)fail('configuration_too_large');
  return result;

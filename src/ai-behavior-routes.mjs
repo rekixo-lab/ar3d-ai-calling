@@ -1,3 +1,4 @@
+import {listPropertyFollowups,currentPropertyFollowup} from './ai-behavior-property-followup.mjs';
 // Tenant-admin draft authoring and current-MFA Super Admin management. Review and dispatch stay separate.
 import {industryEditorDenied} from './industry-editor-access.mjs';
 import {mutationOriginAllowed} from './human-auth.mjs';
@@ -44,11 +45,11 @@ export async function readBehaviorVersion(db,tid,id,rev){
 export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
  const url=new URL(req.url),path=url.pathname;
  if(path!==BASE&&!path.startsWith(BASE+'/'))return null;
- const propertyFaq=path===BASE+'/property-faq';
- const matched=path===BASE||propertyFaq?null:path.match(/^\/v1\/human\/ai-behaviors\/([^/]+)(?:\/(rehearse))?$/);
- if(path!==BASE&&!propertyFaq&&(!matched||!uuid(matched[1])))return error('not_found',404);
+ const propertyFaq=path===BASE+'/property-faq',propertyFollowups=path===BASE+'/property-followup-options',propertyLookup=propertyFaq||propertyFollowups;
+ const matched=path===BASE||propertyLookup?null:path.match(/^\/v1\/human\/ai-behaviors\/([^/]+)(?:\/(rehearse))?$/);
+ if(path!==BASE&&!propertyLookup&&(!matched||!uuid(matched[1])))return error('not_found',404);
  const id=matched?.[1]||null,rehearse=matched?.[2]==='rehearse',method=req.method;
- const allowed=propertyFaq?['GET']:rehearse?['POST']:id?['GET','PATCH']:['GET','POST'];
+ const allowed=propertyLookup?['GET']:rehearse?['POST']:id?['GET','PATCH']:['GET','POST'];
  if(!allowed.includes(method))return error('method_not_allowed',405);
  const admin=user?.globalRole==='super_admin';
  if(!user?.id)return error('forbidden',403);
@@ -56,6 +57,13 @@ export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
  try{
   const d=method==='GET'?Object.fromEntries(url.searchParams):await body(req),tid=d.tenantId;
   if(!uuid(tid))return error('invalid_behavior_tenant');
+  if(propertyFollowups){
+   if(!exact(d,['tenantId'])||[...url.searchParams].length!==1)return error('invalid_behavior_property_scope');
+   const denied=await industryEditorDenied(env.CONTROL_DB,user,tid,{write:!admin,now});if(denied)return error(denied.code,denied.status);
+   const t=await env.CONTROL_DB.prepare("SELECT id FROM tenants WHERE id=? AND status IN('active','trial') AND storage_mode='shared'").bind(tid).first();
+   if(!t)return error('behavior_property_shared_tenant_required',409);
+   return json({options:await listPropertyFollowups(env.CRM_DB,tid)});
+  }
   if(propertyFaq){
    const keys=Object.hasOwn(d,'propertyId')?['tenantId','propertyId','language']:['tenantId'];
    if(!exact(d,keys)||[...url.searchParams].length!==keys.length||Object.hasOwn(d,'propertyId')&&(!uuid(d.propertyId)||!['hi','en','hi-en'].includes(d.language)))return error('invalid_behavior_property_scope');
@@ -95,6 +103,10 @@ export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
   if(!id&&!exact(d,['tenantId','config'])||id&&(!exact(d,['tenantId','baseRevision','config'])||!revision(d.baseRevision)))
    return error('invalid_behavior_save');
   const config=validateBehaviorConfig(d.config),configJson=JSON.stringify(config);
+  if(config.propertyFollowup){
+   const t=await db.prepare("SELECT id FROM tenants WHERE id=? AND status IN('active','trial') AND storage_mode='shared'").bind(tid).first();
+   if(!t||!await currentPropertyFollowup(env.CRM_DB,tid,config.propertyFollowup))return error('behavior_property_followup_changed',409);
+  }
   if(config.voice.consentCompany!==undefined){
    const tenant=await db.prepare("SELECT display_name FROM tenants WHERE id=? AND status IN('active','trial')").bind(tid).first();
    if(typeof tenant?.display_name!=='string'||tenant.display_name.normalize('NFC').trim()!==config.voice.consentCompany)return error('invalid_behavior_consent_company',409);

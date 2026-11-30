@@ -20,6 +20,8 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
  const propertySelect=options('CRM property for knowledge draft',[['','Load CRM properties first']]);
  const propertyInfo=node('p',{class:'muted',role:'status'});
  let propertyCatalog=[];
+ const followupSelect=options('Property WhatsApp campaign and property',[['','Load available campaign properties']]),followupField=field('Existing property-interest yes/no field',40,'interest'),followupInfo=node('p',{class:'muted',role:'status'});
+ let followupOptions=[],followupChoice=null;
  const delivery=options('Voice delivery preference',[['mp3','Existing recorded MP3'],['generated','Generate audio from text'],['live','Real-time stream — prepare reviewed 8 kHz audio'],['hybrid','Cached and live voice']]);
  const style=options('Voice speaking style',[['friendly','Friendly'],['professional','Professional'],['calm','Calm']]);
  const speaker=field('Requested voice identifier',64,'default');
@@ -91,6 +93,19 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
   fresh.forEach(appendFaq);renderFaqs();dirtyEdit();
   propertyInfo.textContent=fresh.length+' FAQ entries imported from CRM revision '+data.revision+'. Review the text, save a new version, and approve its audio. Not a live inventory feed.';
  }),true);
+ const loadFollowup=btn('Load campaign properties',()=>work(async()=>{
+  const data=await api(endpoint+'/property-followup-options'+query);if(!connected())return;
+  followupOptions=data.options||[];followupSelect.replaceChildren(node('option',{value:'',text:'Choose a campaign property'}),...followupOptions.map((m,i)=>node('option',{value:String(i),text:m.campaignName+' — '+m.propertyName+' · revision '+m.propertyRevision})));
+  followupInfo.textContent=followupOptions.length+' available options. Apply a selection explicitly to update the draft.';
+ }),true);
+ const applyFollowup=btn('Apply property follow-up',()=>{
+  if(busy||readOnly()||!followupSelect.value)return;
+  const m=followupOptions[Number(followupSelect.value)];if(!m)return;
+  followupChoice={campaignId:m.campaignId,propertyId:m.propertyId,propertyRevision:m.propertyRevision,propertyName:m.propertyName};
+  if(!followupField.value)followupField.value='interest';
+  followupInfo.textContent='Selected '+m.propertyName+' · revision '+m.propertyRevision+'.';dirtyEdit();
+ },true);
+ const removeFollowup=btn('Disable property follow-up',()=>{if(busy||readOnly())return;followupChoice=null;followupField.value='';followupSelect.value='';followupInfo.textContent='No automatic property message.';dirtyEdit()},true);
  const openVoice=btn('Open saved voice and review',()=>{
   if(!admin||!savedVersion||dirty||busy)return;
   voiceBox.replaceChildren();customBehaviorVoicePanel(tenantId,savedVersion,voiceBox);
@@ -196,7 +211,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
     when:r.when.value?{field:r.when.value,equals:r.equals.value.trim()}:null,
     rules:r.rules.map(v=>({equals:v.match.value.trim(),reply:v.reply.value.trim(),action:v.action.value})),retries:Number(r.retries.value),optional:r.optional.checked,...collectAnswerAliases(r)
    })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{}),...(r.retrieval.value!=='0'?{retrievalVersion:Number(r.retrieval.value)}:{}),...collectFaqContext(r)}}),closing:closing.value.trim(),
-   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,prosodyVersion:1,...(consentVoice.checked?{consentCompany:companyName}:{}),...(delivery.value==='live'&&streamAudio?{streamAudio:'mulaw8k',...(consentVoice.checked?{streamConsentVersion:1}:{})}:{}),...(recognitionKeyterms.length?{recognitionKeyterms}:{})}};
+   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,prosodyVersion:1,...(consentVoice.checked?{consentCompany:companyName}:{}),...(delivery.value==='live'&&streamAudio?{streamAudio:'mulaw8k',...(consentVoice.checked?{streamConsentVersion:1}:{})}:{}),...(recognitionKeyterms.length?{recognitionKeyterms}:{})},...(followupChoice?{propertyFollowup:{...followupChoice,interestField:followupField.value.trim()}}:{})};
  }
  function syncControls(){
   const locked=busy||readOnly();
@@ -217,6 +232,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
  }
  function show(c){
   hasEditor=true;questionRows=[];faqRows=[];propertyCatalog=[];propertySelect.replaceChildren(node('option',{value:'',text:'Load CRM properties first'}));propertyInfo.textContent='';
+  followupOptions=[];followupSelect.replaceChildren(node('option',{value:'',text:'Load available campaign properties'}));followupChoice=c.propertyFollowup?{campaignId:c.propertyFollowup.campaignId,propertyId:c.propertyFollowup.propertyId,propertyRevision:c.propertyFollowup.propertyRevision,propertyName:c.propertyFollowup.propertyName}:null;followupField.value=c.propertyFollowup?.interestField||'';followupInfo.textContent=followupChoice?'Saved: '+followupChoice.propertyName+' · revision '+followupChoice.propertyRevision:'No automatic property message.';
   name.value=c.name;category.value=c.category;purpose.value=c.purpose;mode.value=c.mode;language.value=c.language;
   greeting.value=c.greeting;information.value=c.information;closing.value=c.closing;
   delivery.value=c.voice.delivery;style.value=c.voice.style;speaker.value=c.voice.speaker;pace.value=String(c.voice.pace);pause.value=String(c.voice.pauseMs);barge.checked=c.voice.bargeIn;consentVoice.checked=c.voice.consentCompany!==undefined;streamAudio=c.voice.streamAudio==='mulaw8k';recognition.value=(c.voice.recognitionKeyterms||[]).join('\n');
@@ -260,7 +276,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
   lab('Calling purpose',purpose),div('formrow',lab('Behavior mode',mode),lab('Custom AI language',language)),modeHelp,
   lab('Custom AI greeting',greeting),lab('Information to speak',information),
   title('Questions — up to 20','h4'),node('p',{class:'muted',text:'Give each answer a unique field name. Conditions may refer only to an earlier question. Never request PINs, OTPs, passwords or private account details.'}),
-  questions,addQuestion,title('Client knowledge base — approved questions and answers','h4'),faqs,addFaq,div('card',title('CRM property knowledge draft','h4'),node('p',{class:'muted',text:'Import location and available size fields from your own CRM catalog into editable FAQs. No contact details, prices or live availability claims are imported.'}),loadProperties,lab('CRM property for knowledge draft',propertySelect),importProperty,propertyInfo),lab('Custom AI closing',closing),
+  questions,addQuestion,title('Client knowledge base — approved questions and answers','h4'),faqs,addFaq,div('card',title('CRM property knowledge draft','h4'),node('p',{class:'muted',text:'Import location and available size fields from your own CRM catalog into editable FAQs. No contact details, prices or live availability claims are imported.'}),loadProperties,lab('CRM property for knowledge draft',propertySelect),importProperty,propertyInfo),div('card',title('Optional WhatsApp property follow-up','h4'),node('p',{class:'muted',text:'Choose an existing yes/no question specifically about interest in this exact property. A positive reviewed answer after a completed call can schedule one brochure and location message only with separate current WhatsApp permission. No extra spoken prompt is added.'}),loadFollowup,lab('Campaign and property',followupSelect),lab('Existing yes/no answer field',followupField),applyFollowup,removeFollowup,followupInfo),lab('Custom AI closing',closing),
   title('Voice preferences','h4'),node('p',{class:'note',text:'These preferences are versioned. Open saved voice and review to upload or generate static MP3 clips with the selected speaker. Reviewed static calls use recorded answers. Select real-time stream to prepare version-reviewed 8 kHz telephony audio; select the approved package in Custom AI calling campaigns for the bounded real-time path.'}),
   div('formrow',lab('Voice delivery preference',delivery),lab('Voice speaking style',style)),lab('Requested voice identifier',speaker),lab('Public speech recognition terms',recognition),node('p',{class:'muted',text:'Optional: add up to 20 public brand, project, product or place names (one per line, 48 characters each). Only for consented real-time calls. Terms are sent to the speech recognition provider, not used as new answers. Never enter customer names, account details or private data. New saved versions require independent review.'}),
   div('formrow',lab('Voice speaking speed',pace),lab('Natural pause milliseconds',pause)),node('label',{class:'row'},[barge,'Allow customer interruptions']),node('label',{class:'row'},[consentVoice,'Use the selected AI voice for opening consent']),node('p',{class:'muted',text:'The required AI identity, selected company name, recording notice, consent and opt-out wording are fixed by the system. When enabled, approve the opening consent clip with the rest of this version’s audio before calling. Older versions retain their original carrier consent voice.'}));

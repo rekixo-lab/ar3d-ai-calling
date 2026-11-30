@@ -242,9 +242,12 @@ try{
  assert.equal(await page.getByRole('heading',{name:'Operations & Security Report'}).count(),0);
  await page.getByText('Call activity and diagnostics',{exact:true}).click();
  await page.getByRole('heading',{name:'Operations & Security Report'}).waitFor();
- const outcomes=page.getByRole('region',{name:'Call job outcomes · recorded counts'});
+ const outcomes=page.getByRole('region',{name:'Property survey · legacy job counts'});
  await outcomes.waitFor();
  assert.equal(await outcomes.locator('meter[aria-label="Completed"]').getAttribute('value'),'1');
+ const unified=page.getByRole('region',{name:'All calling · recorded workflow states'});
+ await unified.waitFor();
+ assert.equal(await unified.locator('meter[aria-label="Legacy completed"]').getAttribute('value'),'1');
  const required=page.getByRole('region',{name:'Action required'});
  await required.getByText('Unknown provider outcomes requiring manual review: 0',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Refresh operations report'}).click();
