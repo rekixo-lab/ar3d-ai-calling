@@ -1,5 +1,5 @@
 // Exact saved-version speech plan. No network, storage, funding or call side effects.
-import {validateBehaviorConfig} from './ai-behavior-core.mjs';
+import {validateBehaviorConfig,behaviorControlReply} from './ai-behavior-core.mjs';
 import {sha256hex} from './core.mjs';
 const classic=new Set('shubh aditya ritu priya neha rahul pooja rohan simran kavya amit dev ishita shreya ratan varun manan sumit roopa kabir aayan ashutosh advait anand tanya tarun sunny mani gokul vijay shruti suhani mohit kavitha rehan soham rupali'.split(' '));
 const privateText=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\{\{|\b(?:otp|password|cvv|aadhaar|aadhar|pin number)\b|ओटीपी|पासवर्ड|आधार/iu;
@@ -40,6 +40,7 @@ export async function behaviorVoicePlan(raw){
  c.faq.forEach((f,i)=>add('faq_'+(i+1),'FAQ '+(i+1)+' answer',f.answer));
  add('closing','Closing',c.closing);
  if(c.mode!=='announcement'){
+  if(c.voice.controlReplyVersion===1){add('system_handoff','Human assistance request acknowledgement',behaviorControlReply(c.language,'human_transfer'));add('system_callback','Callback request acknowledgement',behaviorControlReply(c.language,'callback'))}
   add('system_optout','Opt-out acknowledgement',english?'Understood. We will not call again.':'ठीक है, आगे कॉल नहीं करेंगे।');
   if(c.questions.length)add('system_retry','Clarification',english?'Sorry, please say that again.':'माफ कीजिए, कृपया फिर से बताइए।');
   if(c.mode==='conversational'&&c.faq.length){

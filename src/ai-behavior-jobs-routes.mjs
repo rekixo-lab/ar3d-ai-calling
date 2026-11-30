@@ -6,6 +6,7 @@ import {currentIndustryDispatchAuthorizer} from './industry-dispatch-authority.m
 import {readBoundedBytes} from './scripted-speech.mjs';
 import {approvedCampaignPhone} from './scripted-phone-pilot.mjs';
 import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
+import {assertCurrentPropertyKnowledge} from './ai-behavior-property-knowledge.mjs';
 import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorVoiceEvidence} from './ai-behavior-jobs-common.mjs';
 import {behaviorDispatchConfig,behaviorDispatchReadiness} from './ai-behavior-dispatch.mjs';
 import {moneyBudgetConfig} from './provider-cost-reservations.mjs';
@@ -63,6 +64,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
   if(d.action==='pack'){
    if(!admin||!exact(d,['tenantId','action','agentId','revision'])||!uuid(d.agentId)||!Number.isInteger(d.revision)||d.revision<1||d.revision>100)return err('invalid_behavior_pack_scope');
    const p=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId:tid,agentId:d.agentId,revision:d.revision}));
+   await assertCurrentPropertyKnowledge(db,tid,p.config);
    return reply({id:p.manifest.agentId,revision:p.manifest.revision,configDigest:p.manifest.configDigest,manifestDigest:p.manifestSha256,
     category:p.config.category,purpose:p.config.purpose,mode:p.config.mode,language:p.config.language,prompts:p.manifest.entries.length,deliveryMode:realtimeBehaviorPack(p)?'realtime':'recorded',maxSeconds:realtimeBehaviorPack(p)?behaviorRealtimePolicy(env).maxSeconds:600,...(realtimeBehaviorPack(p)?{realtimeSharedSlots:realtimeConcurrencyLimit(env)}:{}),reviewReady:true,callsStarted:0});
   }
@@ -74,6 +76,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    const phoneConfig=await approvedCampaignPhone(env);
    if(!phoneConfig)return err('approved_carrier_setup_required',409);
    const pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId:tid,agentId:d.agentId,revision:d.revision,configDigest:d.configDigest,manifestDigest:d.manifestDigest}));
+   await assertCurrentPropertyKnowledge(db,tid,pack.config);
    const mapping=pack.config.propertyFollowup;
    if(mapping){
     if(d.purposeCode!=='property_information'||!await currentPropertyFollowup(db,tid,mapping))return err('behavior_property_followup_changed',409);
@@ -105,7 +108,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    for(const j of rows.results){
     if(await behaviorReviewDigest(j)!==j.review_sha256)return err('review_or_setup_changed',409);
     const key=j.agent_id+':'+j.revision+':'+j.config_sha256+':'+j.manifest_sha256;
-    if(!packages.has(key)){if(packages.size>=5)return err('release_at_most_five_distinct_agent_versions',409);const p=await currentBehaviorPack(env,j,{latest:true});packages.set(key,realtimeBehaviorPack(p))}
+    if(!packages.has(key)){if(packages.size>=5)return err('release_at_most_five_distinct_agent_versions',409);const p=await currentBehaviorPack(env,j,{latest:true});await assertCurrentPropertyKnowledge(db,tid,p.config);packages.set(key,realtimeBehaviorPack(p))}
     if(packages.get(key)){
      if(!realtimeDurationAllowed(env,j.max_seconds))return err('behavior_realtime_duration_exceeds_reviewed_capacity',409);
      if(!realtimeBudgetOkay(moneyBudgetConfig(ready.env)))return err('behavior_realtime_funding_rate_required',409);

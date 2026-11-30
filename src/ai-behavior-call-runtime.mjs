@@ -86,8 +86,8 @@ function render(c,events){
   if(event.kind==='optout'&&event.value===null){phase='opted_out';waiting=null;effects.push('record_opt_out');speak=['system_optout'];continue}
   if(event.kind==='end'&&event.value===null){closing(q?'declined':'completed');continue}
   if(event.kind==='failure'&&event.value===null){review();continue}
-  if(event.kind==='human_transfer'&&event.value===null){effects.push('request_human_transfer');closing('transfer_requested');continue}
-  if(event.kind==='callback'&&event.value===null){effects.push('request_callback');closing('callback_requested');continue}
+  if(event.kind==='human_transfer'&&event.value===null){effects.push('request_human_transfer');if(c.voice.controlReplyVersion===1)speak.push('system_handoff');closing('transfer_requested');continue}
+  if(event.kind==='callback'&&event.value===null){effects.push('request_callback');if(c.voice.controlReplyVersion===1)speak.push('system_callback');closing('callback_requested');continue}
   if(event.kind==='faq'&&Number.isInteger(event.value)&&event.value>=0&&event.value<c.faq.length&&c.mode==='conversational'){
    speak.push('faq_'+(event.value+1));faqUnknown=0;
    // Keep the approved follow-up cue audible in the FAQ-only phase.
@@ -106,8 +106,8 @@ function render(c,events){
    }else{
     fields[q.field]=value;
     if(rule&&rule.action!=='continue'){
-     if(rule.action==='callback'){effects.push('request_callback');closing('callback_requested')}
-     else if(rule.action==='transfer'){effects.push('request_human_transfer');closing('transfer_requested')}
+     if(rule.action==='callback'){effects.push('request_callback');if(c.voice.controlReplyVersion===1)speak.push('system_callback');closing('callback_requested')}
+     else if(rule.action==='transfer'){effects.push('request_human_transfer');if(c.voice.controlReplyVersion===1)speak.push('system_handoff');closing('transfer_requested')}
      else if(rule.action==='not_interested'){effects.push('mark_not_interested');closing('declined')}
      else if(rule.action==='needs_review')review();
      else closing('completed');

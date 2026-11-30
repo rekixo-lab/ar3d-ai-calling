@@ -1,7 +1,7 @@
 import {validatePropertyFollowup} from './ai-behavior-property-followup.mjs';
 // Universal behavior contract and deterministic fictional conversation runner.
 // No provider, CRM, wallet or publication side effects.
-import {behaviorSpokenKey,behaviorStopRequested,behaviorEndRequested,behaviorSkipRequested,behaviorRepeatRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,safeBehaviorKnowledgeAlias,safeBehaviorAnswerAlias,safeBehaviorContextAlias,behaviorContextOnlyQuestion} from './ai-behavior-language.mjs';
+import {behaviorSpokenKey,behaviorStopRequested,behaviorEndRequested,behaviorSkipRequested,behaviorRepeatRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,safeBehaviorKnowledgeAlias,safeBehaviorAnswerAlias,safeBehaviorContextAlias,behaviorContextOnlyQuestion,behaviorDirectHumanRequest} from './ai-behavior-language.mjs';
 export const BEHAVIOR_SCHEMA_VERSION=1;
 export const BEHAVIOR_MODES=Object.freeze(['announcement','interactive','hybrid','conditional','conversational']);
 export const ANSWER_TYPES=Object.freeze(['text','yes_no','choice','number','date']);
@@ -57,14 +57,14 @@ export function validateBehaviorRecognitionKeyterms(raw){
  return terms;
 }
 function validateVoice(v){
- const consentAudio=Object.hasOwn(v||{},'consentCompany'),stream=Object.hasOwn(v||{},'streamAudio'),streamConsent=Object.hasOwn(v||{},'streamConsentVersion'),prosody=Object.hasOwn(v||{},'prosodyVersion'),recognition=Object.hasOwn(v||{},'recognitionKeyterms');
- const keys=['delivery','speaker','style','pace','pauseMs','bargeIn',...(consentAudio?['consentCompany']:[]),...(stream?['streamAudio']:[]),...(streamConsent?['streamConsentVersion']:[]),...(prosody?['prosodyVersion']:[]),...(recognition?['recognitionKeyterms']:[])];
- if(!exact(v,keys)||stream&&(v.streamAudio!=='mulaw8k'||v.delivery!=='live')||streamConsent&&(!stream||!consentAudio||v.streamConsentVersion!==1)||prosody&&v.prosodyVersion!==1||recognition&&(!streamConsent||!stream||v.delivery!=='live')||
+ const consentAudio=Object.hasOwn(v||{},'consentCompany'),stream=Object.hasOwn(v||{},'streamAudio'),streamConsent=Object.hasOwn(v||{},'streamConsentVersion'),prosody=Object.hasOwn(v||{},'prosodyVersion'),recognition=Object.hasOwn(v||{},'recognitionKeyterms'),controlReply=Object.hasOwn(v||{},'controlReplyVersion');
+ const keys=['delivery','speaker','style','pace','pauseMs','bargeIn',...(consentAudio?['consentCompany']:[]),...(stream?['streamAudio']:[]),...(streamConsent?['streamConsentVersion']:[]),...(prosody?['prosodyVersion']:[]),...(recognition?['recognitionKeyterms']:[]),...(controlReply?['controlReplyVersion']:[])];
+ if(!exact(v,keys)||controlReply&&v.controlReplyVersion!==1||stream&&(v.streamAudio!=='mulaw8k'||v.delivery!=='live')||streamConsent&&(!stream||!consentAudio||v.streamConsentVersion!==1)||prosody&&v.prosodyVersion!==1||recognition&&(!streamConsent||!stream||v.delivery!=='live')||
   !['mp3','generated','live','hybrid'].includes(v.delivery)||
   !['friendly','professional','calm'].includes(v.style)||
   typeof v.pace!=='number'||!Number.isFinite(v.pace)||v.pace<0.8||v.pace>1.2||
   !Number.isInteger(v.pauseMs)||v.pauseMs<200||v.pauseMs>900||typeof v.bargeIn!=='boolean')fail('voice');
- return {delivery:v.delivery,speaker:text(v.speaker,64,'speaker'),style:v.style,pace:v.pace,pauseMs:v.pauseMs,bargeIn:v.bargeIn,...(consentAudio?{consentCompany:text(v.consentCompany,160,'consent_company')}:{}),...(stream?{streamAudio:v.streamAudio}:{}),...(streamConsent?{streamConsentVersion:1}:{}),...(prosody?{prosodyVersion:1}:{}),...(recognition?{recognitionKeyterms:validateBehaviorRecognitionKeyterms(v.recognitionKeyterms)}:{})};
+ return {delivery:v.delivery,speaker:text(v.speaker,64,'speaker'),style:v.style,pace:v.pace,pauseMs:v.pauseMs,bargeIn:v.bargeIn,...(consentAudio?{consentCompany:text(v.consentCompany,160,'consent_company')}:{}),...(stream?{streamAudio:v.streamAudio}:{}),...(streamConsent?{streamConsentVersion:1}:{}),...(prosody?{prosodyVersion:1}:{}),...(recognition?{recognitionKeyterms:validateBehaviorRecognitionKeyterms(v.recognitionKeyterms)}:{}),...(controlReply?{controlReplyVersion:1}:{})};
 }
 function validateQuestion(v,previous){
  const aliases=Object.hasOwn(v||{},'answerAliases');
@@ -115,8 +115,8 @@ export function validateBehaviorConfig(v){
   !Array.isArray(v.questions)||v.questions.length>20||!Array.isArray(v.faq)||v.faq.length>20)fail('config');
  const previous=new Map(),questions=v.questions.map(q=>validateQuestion(q,previous)),faqKeys=new Set();
  const faq=v.faq.map(f=>{
-  const hasAliases=Object.hasOwn(f||{},'aliases'),retrieval=Object.hasOwn(f||{},'retrievalVersion'),hasContext=Object.hasOwn(f||{},'context');
-  if(!exact(f,['question','answer',...(hasAliases?['aliases']:[]),...(retrieval?['retrievalVersion']:[]),...(hasContext?['context']:[])])||retrieval&&![1,2].includes(f.retrievalVersion))fail('faq');
+  const hasAliases=Object.hasOwn(f||{},'aliases'),retrieval=Object.hasOwn(f||{},'retrievalVersion'),hasContext=Object.hasOwn(f||{},'context'),hasSource=Object.hasOwn(f||{},'propertySource');
+  if(!exact(f,['question','answer',...(hasAliases?['aliases']:[]),...(retrieval?['retrievalVersion']:[]),...(hasContext?['context']:[]),...(hasSource?['propertySource']:[])])||retrieval&&![1,2,3].includes(f.retrievalVersion))fail('faq');
   const question=text(f.question,250,'faq_question'),answer=text(f.answer,450,'faq_answer');
   if(faqKeys.has(key(question))||stop.has(key(question))||done.has(key(question))||skip.has(key(question)))fail('faq_question');
   faqKeys.add(key(question));
@@ -136,8 +136,19 @@ export function validateBehaviorConfig(v){
    if(followUps.some(s=>!safeBehaviorContextAlias(s)))fail('faq_context_alias');
    out.context={topic:c.topic,followUps};
   }
+  if(hasSource){
+   const s=f.propertySource;
+   if(!exact(s,['propertyId','revision'])||typeof s.propertyId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(s.propertyId)||!Number.isSafeInteger(s.revision)||s.revision<1)fail('faq_property_source');
+   out.propertySource={propertyId:s.propertyId,revision:s.revision};
+  }
   return out;
  });
+ const sourceRevisions=new Map();
+ for(const f of faq)if(f.propertySource){
+  const {propertyId,revision}=f.propertySource;
+  if(sourceRevisions.has(propertyId)&&sourceRevisions.get(propertyId)!==revision)fail('faq_property_source_conflict');
+  sourceRevisions.set(propertyId,revision);
+ }
  if(faq.some(f=>f.aliases)){
   const spoken=new Set();
   for(const f of faq)for(const phrase of [f.question,...(f.aliases||[])]){
@@ -171,6 +182,11 @@ export function validateBehaviorConfig(v){
  if(encoded.length>24000||new TextEncoder().encode(encoded).length>48000)fail('configuration_too_large');
  return result;
 }
+export function behaviorControlReply(language,kind){
+ if(kind==='callback')return language==='en'?'I have noted your callback request.':'मैंने बाद में कॉल करने का आपका अनुरोध नोट कर लिया है।';
+ if(kind==='human_transfer')return language==='en'?'I have noted your request to speak with a team member.':'मैंने टीम के किसी सदस्य से बात करने का आपका अनुरोध नोट कर लिया है।';
+ throw Error('invalid_behavior_control_reply');
+}
 function localized(c,hi,en){return c.language==='en'?en:hi}
 /** Replay fictional inputs only. Actual calls require an independently authorized adapter. */
 export function runBehaviorRehearsal(raw,{answers=[]}={}){
@@ -190,6 +206,7 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
   answersUsed:used,unusedAnswers:answers.length-used,expectedField,fields:{...fields},skipped:[...skipped],transcript,effects});
  const finish=(status,{closing=true}={})=>{if(closing)say(c.closing);return result(status)};
  const optedOut=()=>{effects.push('would_record_opt_out');say(localized(c,'ठीक है, आगे कॉल नहीं करेंगे।','Understood. We will not call again.'));return finish('opted_out',{closing:false})};
+ const direct=answer=>{const kind=behaviorDirectHumanRequest(answer);if(!kind)return null;effects.push(kind==='callback'?'would_create_callback_task':'would_request_human_transfer');if(c.voice.controlReplyVersion===1)say(behaviorControlReply(c.language,kind));return finish(kind==='callback'?'callback_requested':'transfer_requested')};
  const retryText=()=>localized(c,'माफ कीजिए, कृपया फिर से बताइए।','Sorry, please say that again.');
  const unknown=()=>localized(c,'माफ कीजिए, इस बारे में स्वीकृत जानकारी उपलब्ध नहीं है।','Sorry, I do not have approved information about that.');
  say(c.greeting);say(c.information);
@@ -202,6 +219,7 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
    if(used===answers.length)return result('awaiting_fictional_reply',q.field);
    const response=hear(),faq= c.mode==='conversational'?faqAnswer(response):null;
    if(behaviorStopRequested(response))return optedOut();
+   const request=direct(response);if(request)return request;
    if(behaviorEndRequested(response))return finish('declined');
    if(faq!==null){say(faq);say(q.text);continue}
    if(q.optional&&behaviorSkipRequested(response)){skipped.push(q.field);break}
@@ -231,6 +249,7 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
   while(used<answers.length){
    const answer=hear(),faq=faqAnswer(answer);
    if(behaviorStopRequested(answer))return optedOut();
+   const request=direct(answer);if(request)return request;
    if(behaviorEndRequested(answer)||normalizeBehaviorAnswer({type:'yes_no'},answer)==='no')return finish('completed');
    if(faq!==null){say(faq);unknownCount=0}
    else {say(unknown());unknownCount++;if(unknownCount>=2){effects.push('would_request_human_review');return finish('needs_review')}}

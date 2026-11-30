@@ -7,6 +7,7 @@ import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
 import {beginBehaviorCall,inspectBehaviorCall} from './ai-behavior-call-runtime.mjs';
 import {industryActorPredicate} from './industry-dispatch-authority.mjs';
 import {campaignDispatchInterlock} from './calling-dispatch-pause.mjs';
+import {assertCurrentPropertyKnowledge} from './ai-behavior-property-knowledge.mjs';
 export {uuid,digest,requestId,reference,exact,iso};
 export const BEHAVIOR_CALL_MODE='ai_behavior_call_v1';
 export const purposeCode=x=>typeof x==='string'&&/^[a-z][a-z0-9_]{2,63}$/.test(x);
@@ -99,6 +100,7 @@ export async function currentBehaviorJob(env,j,now,{hold=false,session=false,lat
   if(!exactBehaviorSession(j,s)||s.hangup_at!==null||s.expires_at<=now||now>=Date.parse(s.created_at)+behaviorDeadline(j))return null;
  }
  const approved=pack||latest?await currentBehaviorPack(env,j,{latest}):null;
+ if(approved)await assertCurrentPropertyKnowledge(env.CRM_DB,j.tenant_id,approved.config);
  // Only current active work is subject to the current duration policy.
  // Terminal settlement must still read the historical pinned package.
  if(realtimeBehaviorPack(approved)&&!realtimeDurationAllowed(env,j.max_seconds))return null;
