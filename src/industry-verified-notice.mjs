@@ -60,6 +60,9 @@ function validateFields(t,f,now){
  default:return false;
  }
 }
+export function validateIndustryNoticeFields(templateId,fields,now=Date.now()){
+ const t=contracts.get(templateId);return !!t&&validTime(now)&&validateFields(t,fields,now);
+}
 const day=(x,lang)=>new Intl.DateTimeFormat(lang==='hi'?'hi-IN':'en-IN',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(x+'T00:00:00.000Z'));
 const appointment=(x,lang)=>new Intl.DateTimeFormat(lang==='hi'?'hi-IN':'en-IN',{day:'numeric',month:'long',year:'numeric',hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Asia/Kolkata'}).format(new Date(x));
 const amount=x=>new Intl.NumberFormat('en-IN',{minimumFractionDigits:x%100?2:0,maximumFractionDigits:2}).format(x/100);

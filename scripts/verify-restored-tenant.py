@@ -14,11 +14,14 @@ def inspect(control, crm, tenant, suppressed):
         WHERE tenant_id=? AND job_id=?
         UNION ALL SELECT call_uuid,billed_seconds FROM industry_notice_jobs
         WHERE tenant_id=? AND id=? AND state IN ('receipt','settled')"""
+    has_behavior = crm.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='ai_behavior_call_jobs'").fetchone() is not None
+    if has_behavior:
+        receipt += " UNION ALL SELECT call_uuid,billed_seconds FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=? AND state IN ('receipt','settled')"
     checked = mismatches = 0
     for job, seconds, evidence in control.execute(
             "SELECT job_id,charged_seconds,evidence_ref FROM tenant_minute_holds WHERE tenant_id=? AND state='settled'",
             (tenant,)):
-        rows = crm.execute(receipt, (tenant, job) * 3).fetchall()
+        rows = crm.execute(receipt, (tenant, job) * (4 if has_behavior else 3)).fetchall()
         checked += 1
         if len(rows) != 1 or rows[0][1] != seconds or evidence != 'plivo-cdr:' + str(rows[0][0]):
             mismatches += 1
