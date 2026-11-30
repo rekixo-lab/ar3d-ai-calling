@@ -1257,6 +1257,34 @@ function manualMinuteLedger(main,tenantId,admin,onBalance=()=>{},registerRefresh
 function creditReceiptLink(tenantId,transactionId,text='View payment receipt'){
  return node('a',{href:'/v1/human/credits/receipt?'+new URLSearchParams({tenantId,id:transactionId.slice('purchase:'.length)}),target:'_blank',rel:'noopener noreferrer',text});
 }
+function monthlyRazorpayPlansPanel(main){
+ const card=div('card',title('Razorpay monthly plan preparation','h3')),body=div('stack'),status=node('p',{class:'muted',role:'status'});
+ const field=(label,maxlength)=>node('input',{class:'field',type:'text',maxlength,'aria-label':label});
+ const provider=field('Razorpay plan ID',80),name=field('Monthly plan name',80),amount=field('Monthly total INR',12),minutes=field('Calling minutes per month',6),cycles=field('Number of monthly cycles (1–12)',2);
+ const endpoint='/v1/human/credits/razorpay-monthly-plans';let busy=false,offset=0,hasMore=false,pending=null;
+ const money=p=>'₹'+(p/100).toFixed(2);
+ function lock(){for(const el of card.querySelectorAll('button,input'))el.disabled=busy;prev.disabled=busy||offset===0;next.disabled=busy||!hasMore}
+ function work(fn){if(busy||!card.isConnected)return;busy=true;lock();return Promise.resolve().then(fn).catch(e=>{if(card.isConnected)status.textContent=e.message+'. Refresh before retrying.'}).finally(()=>{busy=false;if(card.isConnected)lock()})}
+ const prev=btn('Previous monthly plans',()=>work(async()=>{offset=Math.max(0,offset-50);await load()}),true),next=btn('More monthly plans',()=>work(async()=>{offset+=50;await load()}),true);
+ const save=btn('Verify and prepare monthly plan',()=>work(async()=>{
+  if(!pending){
+   const n=Number(minutes.value),k=Number(cycles.value),raw=amount.value.trim();
+   if(!/^plan_[A-Za-z0-9]+$/.test(provider.value.trim())||!/^\d{1,8}(?:\.\d{1,2})?$/.test(raw)||!Number.isSafeInteger(n)||n<1||n>100000||!Number.isSafeInteger(k)||k<1||k>12||name.value.trim().length<2)throw Error('Enter a valid Razorpay plan ID, name, monthly INR, minutes and 1–12 cycles');
+   const [w,f='']=raw.split('.'),p=Number(w)*100+Number(f.padEnd(2,'0'));
+   if(p<100||p>1000000000)throw Error('Monthly amount out of range');
+   if(!confirm('Prepare '+name.value.trim()+': '+money(p)+' per month for '+n+' calling minutes, '+k+' cycles? This does not create a subscription or charge any customer.'))return;
+   pending={id:crypto.randomUUID(),action:'prepare',providerPlanId:provider.value.trim(),name:name.value.trim(),amountPaise:p,purchasedSeconds:n*60,totalCount:k};
+  }
+  await api(endpoint,'POST',pending);pending=null;provider.value=name.value=amount.value=minutes.value=cycles.value='';offset=0;await load();
+ }));
+ async function load(){
+  const d=await api(endpoint+'?offset='+offset);if(!card.isConnected)return;
+  hasMore=d.hasMore;if(pending&&d.plans.some(p=>p.id===pending.id))pending=null;
+  body.replaceChildren(...d.plans.map(p=>div('card',title(p.name,'h4'),node('p',{text:money(p.amountPaise)+' / month · '+p.purchasedSeconds/60+' minutes · '+p.totalCount+' cycles · '+p.state}),node('p',{class:'muted',text:p.providerPlanId+' · verified '+formatIst(p.verifiedAt)}),...(p.state==='prepared'?[btn('Retire monthly plan',()=>{if(confirm('Retire this local plan preparation? No provider subscription will be modified.'))return work(async()=>{await api(endpoint,'POST',{id:p.id,action:'retire'});offset=0;await load()})},true)]:[]))));
+  status.textContent=(d.providerConfigured?'Live gateway credentials configured.':'Live gateway credentials not configured.')+' '+d.plans.length+' plans on this page. Customer mandate creation is not enabled by this screen.';
+ }
+ card.append(node('p',{class:'note',text:'Verify the amount and billing interval against an existing Razorpay monthly plan. This prepares local terms only; does not activate recurring payments.'}),div('formrow',lab('Razorpay plan ID',provider),lab('Name',name),lab('Monthly total INR',amount),lab('Minutes per month',minutes),lab('Monthly cycles',cycles)),save,status,body,div('formrow',btn('Refresh monthly plans',()=>work(load),true),prev,next));main.append(card);work(load);
+}
 function creditPackagesPanel(main){
  const card=div('card credit-packages-admin',title('Published calling credit packages','h3')),body=div('stack'),status=node('p',{class:'muted',role:'status'});
  const titleInput=node('input',{class:'field',type:'text',maxlength:'80','aria-label':'Package name'}),minutes=node('input',{class:'field',type:'number',min:'1',max:'100000',step:'1','aria-label':'Package calling minutes'}),price=node('input',{class:'field',type:'text',inputmode:'decimal',maxlength:'12','aria-label':'Package total INR'});
@@ -1283,7 +1311,7 @@ function creditPackagesPanel(main){
   body.replaceChildren(...d.packages.map(p=>div('card',title(p.name,'h4'),node('p',{text:p.purchasedSeconds/60+' calling minutes · '+fmt(p.amountPaise)+' · '+p.state}),node('p',{class:'muted',text:'Published '+formatIst(p.publishedAt)}),...(p.state==='active'?[btn('Retire package',()=>{if(confirm('Remove this package from future purchases? Already issued quotes remain unchanged.'))return work(async()=>{await api(endpoint,'POST',{id:p.id,action:'retire'});offset=0;await load()})},true)]:[]))));
   status.textContent=d.packages.length?d.packages.length+' package(s) on this page.':'No packages published. Set your own selling prices.';
  }
- card.append(node('p',{class:'note',text:'Clients receive automatic seven-day quotes for published packages. Prices are fixed and immutable. Retire and publish a replacement to change prices. No subscription or tax invoice is issued here.'}),div('formrow',lab('Package name',titleInput),lab('Calling minutes',minutes),lab('Total customer price INR',price)),publish,status,body,div('formrow',refresh,prev,next));main.append(card);work(load);
+ card.append(node('p',{class:'note',text:'Clients receive automatic seven-day quotes for published packages. Prices are fixed and immutable. Retire and publish a replacement to change prices. No subscription or tax invoice is issued here.'}),div('formrow',lab('Package name',titleInput),lab('Calling minutes',minutes),lab('Total customer price INR',price)),publish,status,body,div('formrow',refresh,prev,next));main.append(card);work(load);monthlyRazorpayPlansPanel(main);
 }
 function creditTopupPanel(main,tenantId,admin){
  const card=div('card credit-topup-panel',title('Credit purchase requests','h3')),status=node('p',{class:'note',role:'status'}),body=div('stack');
