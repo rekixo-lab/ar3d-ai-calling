@@ -10,7 +10,7 @@ import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
 import {behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit} from '../src/ai-behavior-jobs-common.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
 import {handleAiBehaviorVoiceRequest,readApprovedBehaviorPack,readPinnedBehaviorPrompt} from '../src/ai-behavior-voice-routes.mjs';
-import {behaviorVoicePlan,sarvamSpeechRequest} from '../src/ai-behavior-voice-plan.mjs';
+import {behaviorVoicePlan,sarvamSpeechRequest,speechEstimateMicros} from '../src/ai-behavior-voice-plan.mjs';
 import {telephonyAudioPreview,telephonyAudioFromWav} from '../src/ai-behavior-telephony-audio.mjs';
 import {syncManualBalance,readManualBalances} from '../src/manual-provider-balances.mjs';
 import {resolveFundingEnv,resolvedFunding} from '../src/provider-funding.mjs';
@@ -868,4 +868,23 @@ test('Super Admin sees configuration readiness reasons without exposing credenti
   const configured=await get();assert.equal(configured.readiness.realtimeMaxSeconds,600);assert.equal(configured.readiness.configuredSharedSlots,10);assert.equal(configured.readiness.providerAccountLiveVerified,false);
   assert.equal(JSON.stringify(configured.readiness).includes(key),false);
  }finally{f.close()}
+});
+
+test('grounded live reply consent is explicit and dynamic speech uses the same reviewed voice and 8 kHz telephony codec',async()=>{
+ const c={...config,mode:'conversational',questions:[],faq:[{question:'Where is the Metro City showroom?',answer:'The Metro City showroom is located at 10 Market Road.',retrievalVersion:3}],
+  voice:{delivery:'live',speaker:'default',style:'friendly',pace:.95,pauseMs:450,bargeIn:true,streamAudio:'mulaw8k',
+   consentCompany:'Demo Company',streamConsentVersion:1,semanticVersion:1,groundedRepliesVersion:1}};
+ const p=await behaviorVoicePlan(c);
+ assert.equal(p.prompts[0].id,'system_consent');
+ assert.match(p.prompts[0].text,/approved public information/);
+ assert.match(p.prompts[0].text,/Press 1 to consent or 2 to opt out/);
+ const voice=p.voice,text='The showroom is at 10 Market Road.';
+ const request=sarvamSpeechRequest({text,estimatedMicros:speechEstimateMicros(text,voice.model)},voice);
+ assert.equal(request.model,'bulbul:v4-flash');
+ assert.equal(request.speaker,voice.speaker);
+ assert.equal(request.output_audio_codec,'mulaw');
+ assert.equal(request.speech_sample_rate,8000);
+ assert.equal(request.text,text);
+ const oldSemantic=await behaviorVoicePlan({...c,voice:{...c.voice,groundedRepliesVersion:undefined}});
+ assert.match(oldSemantic.prompts[0].text,/selected public questions to find reviewed answers/);
 });
