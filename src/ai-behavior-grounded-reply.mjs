@@ -16,7 +16,7 @@ const tokenUsage=value=>{
 };
 const unknownUsage=()=>({kind:'unknown',index:null,answer:null,requestCount:1,inputTokens:0,outputTokens:0,usageUnknown:1});
 const privateText=/(?:[\\d०-९][\\s-]?){8}|[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}|\\b(?:otp|password|cvv|aadhaar|aadhar|pin|account|balance|loan|emi|installment|salary|medical|diagnosis|patient|card|mobile|phone|email)\\b|ओटीपी|पासवर्ड|आधार|खाता|बकाया|किस्त|मरीज|रोगी|मोबाइल|फोन/iu;
-const stopWords=new Set(('a an the and or but to of in on at for from with is are was were be been being this that these those it its as by we our you your can could may might will would should please yes sure okay thank thanks hello hi there here where what when which who how do does did has have had i me my mine us them they their about into near located find tell explain know more any some all only also than then please जी हाँ हां नहीं नही है हैं था थी थे और या में पर के की का को से यह ये वह इस इसका इसकी इसके उस उसका उसकी उसके आप आपका आपकी आपके कृपया जरूर ज़रूर बताइए बताइये क्या कहाँ कहां कब कौन कैसे कितना कितनी कितने और भी है। हैं। मुझे हम हमारा हमारी हमारे कर सकता सकती सकते चाहिये चाहिए होगा होगी होंगे मिलेगा मिले मिलती उपलब्ध स्थित पास पास में हमारा आपका आपकी आपका जी हाँ जी हाँजी ठीक जरूर).split(/\\s+/u));
+const stopWords=new Set(('a an the and or but to of in on at for from with is are was were be been being this that these those it its as by we our you your can could may might will would should please yes sure okay thank thanks hello hi there here where what when which who how do does did has have had i me my mine us them they their about into near located find tell explain know more any some all only also than then please जी हाँ हां नहीं नही है हैं था थी थे और या में पर के की का को से यह ये वह इस इसका इसकी इसके उस उसका उसकी उसके आप आपका आपकी आपके कृपया जरूर ज़रूर बताइए बताइये क्या कहाँ कहां कब कौन कैसे कितना कितनी कितने और भी है हैं मुझे हम हमारा हमारी हमारे कर सकता सकती सकते चाहिये चाहिए होगा होगी होंगे मिलेगा मिले मिलती उपलब्ध स्थित पास पास में हमारा आपका आपकी आपका जी हाँ जी हाँजी ठीक जरूर).split(/\\s+/u));
 const words=s=>(s.normalize('NFKC').toLocaleLowerCase().match(/[\\p{L}\\p{M}\\p{N}]+/gu)||[]);
 function groundedAnswerSafe(answer,source){
  if(typeof answer!=='string'||answer.length<2||Array.from(answer).length>260||answer!==answer.trim()||
@@ -63,12 +63,12 @@ export async function selectGroundedReply({env,config,transcript,scope,authorize
      const result=JSON.parse(data.choices[0].message.content);
      if(!result||typeof result!=='object'||Array.isArray(result))return usage?{...unknownUsage(),usageUnknown:0,...usage}:unknownUsage();
      if(exact(result,['kind','index'])&&result.kind==='faq'&&Number.isInteger(result.index)&&request.candidates.some(c=>c.index===result.index))
-      return usage?{kind:'faq',index:result.index,answer:null,requestCount:1,...usage,usageUnknown:0}: {kind:'faq',index:result.index,answer:null,...unknownUsage(),usageUnknown:1};
+      return usage?{kind:'faq',index:result.index,answer:null,requestCount:1,...usage,usageUnknown:0}: {...unknownUsage(),kind:'faq',index:result.index,answer:null};
      if(exact(result,['kind','index','answer'])&&result.kind==='answer'&&Number.isInteger(result.index)){
       const source=request.candidates.find(c=>c.index===result.index);
       if(source&&groundedAnswerSafe(result.answer,source.question+' '+source.answer))
        return usage?{kind:'answer',index:result.index,answer:result.answer,requestCount:1,...usage,usageUnknown:0}:
-        {kind:'answer',index:result.index,answer:result.answer,...unknownUsage(),usageUnknown:1};
+        {...unknownUsage(),kind:'answer',index:result.index,answer:result.answer};
      }
      if(exact(result,['kind'])&&result.kind==='unknown')
       return usage?{kind:'unknown',index:null,answer:null,requestCount:1,...usage,usageUnknown:0}:unknownUsage();
