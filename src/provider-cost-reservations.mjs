@@ -37,7 +37,7 @@ export function manualCostRows(config){
  const known=k=>`json_type(${doc},'$.phoneMeta.${k}')='integer' AND ${value(k)} BETWEEN 0 AND 1000000000`;
  const meterVersion=value('costMeterVersion');
  const ttsFields=['ttsRequests','ttsV4FlashCharacters','ttsV3Characters','ttsUsageUnknown'];
- const ttsVersionValid=`(${meterVersion}=1 OR (${meterVersion}=2 AND ${ttsFields.map(known).join(' AND ')}))`;
+ const ttsVersionValid=`(${meterVersion}=1 OR (${meterVersion}=2 AND ${ttsFields.map(known).join(' AND ')} AND ${value('ttsRequests')}<=20 AND ${value('ttsUsageUnknown')}<=${value('ttsRequests')} AND ${value('ttsV4FlashCharacters')}+${value('ttsV3Characters')}<=${value('ttsRequests')}*260))`;
  const ttsUsageSafe=`(${meterVersion}=1 OR (${meterVersion}=2 AND ${value('ttsUsageUnknown')}=0 AND
   ((${value('ttsRequests')}=0 AND ${value('ttsV4FlashCharacters')}=0 AND ${value('ttsV3Characters')}=0) OR
    (${value('ttsRequests')}>0 AND ${value('ttsV4FlashCharacters')}+${value('ttsV3Characters')}>0))))`;
