@@ -96,3 +96,16 @@ test('all legacy recorded opt-out phrases are also enforced by the live bridge',
  await f.sarvam('session.end',{request_id:'synthetic-stt',audio_duration_s:0});
  assert.equal(f.finished[0].status,'opted_out');
 });
+
+test('server-side voice evidence distinguishes queued audio, acknowledged playback, recognition and interruption latency',async()=>{
+ const f=await fixture();
+ await f.start();f.advance(120);await f.begin();f.advance(200);await f.played();
+ await f.sarvam('vad.speech_start');f.advance(40);await f.final(0,'yes');f.advance(35);
+ await f.plivo('clearedAudio');f.advance(100);await f.played();
+ await f.sarvam('session.end',{request_id:'synthetic-stt',audio_duration_s:0});
+ const m=f.finished[0].metrics;
+ assert.equal(m.version,1);assert.equal(m.recognitionReadyMs,120);assert.equal(m.firstAudioMs,120);
+ assert.equal(m.playbackAcks,2);assert.equal(m.responseCount,1);assert.equal(m.responseTotalMs,35);assert.equal(m.responseMaxMs,35);
+ assert.equal(m.clearAckCount,1);assert.equal(m.clearAckTotalMs,75);assert.equal(m.clearAckMaxMs,75);
+ assert.equal(JSON.stringify(m).includes('yes'),false);
+});

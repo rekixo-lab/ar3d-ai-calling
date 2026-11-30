@@ -41,11 +41,14 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   clearing=false,clearAt=0,pendingPlay=null,playing=false,questionStarted=false,blockedSpeech=false,spoken=false,speechAt=0,
   ending=false,endAt=0,finished=false,finishReason=null,inputBytes=0,interruptions=0,billed=null,queueDepth=0,
   lastActivity=started,checkpointDeadline=0,waitingSince=0,optedOut=false;
+ let carrierAt=null,recognitionReadyMs=null,firstAudioMs=null,playbackAcks=0,responseAt=null,responseCount=0,responseTotalMs=0,responseMaxMs=0,clearAckCount=0,clearAckTotalMs=0,clearAckMaxMs=0;
+ const elapsed=t=>Math.min(600000,Math.max(0,Math.round(now()-t)));
  let chain=Promise.resolve();
  const plivo=x=>sendPlivo(JSON.stringify(x)),sarvam=x=>sendSarvam(JSON.stringify(x));
  const authorized=async()=>{if(finished||ending||now()>=deadline||!await authorize())throw Error('behavior_stream_scope_changed')};
  const snapshot=()=>({status:optedOut?'opted_out':view.status,turn:view.turn,carrierStarted:!!stream,connected:!!stream&&!!request,playing,interruptions,inputAudioMs:inputBytes/8,
-  providerBillingVerified:billed!==null,billedAudioSeconds:billed,finished,reason:finishReason});
+  providerBillingVerified:billed!==null,billedAudioSeconds:billed,finished,reason:finishReason,
+  metrics:{version:1,recognitionReadyMs,firstAudioMs,playbackAcks,responseCount,responseTotalMs,responseMaxMs,clearAckCount,clearAckTotalMs,clearAckMaxMs}});
  async function finish(reason){
   if(finished)return;
   finished=true;finishReason=reason;playQueue=[];activeCheckpoint=null;playing=false;
@@ -89,6 +92,8 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   if(view.status==='awaiting_reply'&&prompt===question)questionStarted=true;
   playing=true;waitingSince=0;activeCheckpoint='ar3d-'+view.turn+'-'+(++generation);
   checkpointDeadline=now()+Math.ceil(bytes.length/8)+pause+5000;
+  if(carrierAt!==null&&firstAudioMs===null)firstAudioMs=elapsed(carrierAt);
+  if(responseAt!==null){const ms=elapsed(responseAt);responseCount++;responseTotalMs+=ms;responseMaxMs=Math.max(responseMaxMs,ms);responseAt=null}
   emitRaw(bytes);if(pause)emitRaw(telephonySilence(pause));
   plivo({event:'checkpoint',streamId:stream,name:activeCheckpoint});
  }
@@ -112,7 +117,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
    if(stream||ending||m.start?.callId!==callId||m.start?.accountId!==accountId||!uuid(m.start?.streamId)||
     !Array.isArray(m.start?.tracks)||m.start.tracks.length!==1||m.start.tracks[0]!=='inbound'||
     m.start?.mediaFormat?.encoding!=='audio/x-mulaw'||Number(m.start?.mediaFormat?.sampleRate)!==8000)invalid();
-   await authorized();stream=m.start.streamId;lastActivity=now();return;
+   await authorized();stream=m.start.streamId;lastActivity=now();carrierAt=lastActivity;return;
   }
   if(!stream||m.streamId!==stream)invalid();
   // DTMF opt-out still applies while a graceful STT close is pending.
@@ -126,12 +131,12 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   }
   if(m.event==='playedStream'){
    if(m.name!==activeCheckpoint)return; // old checkpoint after clear
-   activeCheckpoint=null;playing=false;checkpointDeadline=0;
+   activeCheckpoint=null;playing=false;checkpointDeadline=0;playbackAcks++;
    if(!spoken)await playNext();return;
   }
   if(m.event==='clearedAudio'){
    if(!clearing)return;
-   clearing=false;
+   clearing=false;const ms=elapsed(clearAt);clearAckCount++;clearAckTotalMs+=ms;clearAckMaxMs=Math.max(clearAckMaxMs,ms);
    if(pendingPlay&&!spoken)await playView({questionOnly:pendingPlay==='question'});return;
   }
   if(m.event==='dtmf'){
@@ -159,7 +164,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   if(m.event==='session.begin'){
    if(!stream||request||!id(m.request_id))invalid();
    if(m.config&&(m.config.encoding!=='mulaw'||Number(m.config.sample_rate)!==8000||m.config.turn_detection!=='vad'||m.config.model!=='saaras:v4'))invalid();
-   await authorized();request=m.request_id;lastActivity=now();await playView();return;
+   await authorized();request=m.request_id;lastActivity=now();recognitionReadyMs=elapsed(carrierAt);await playView();return;
   }
   if(!request)invalid();
   if(m.event==='error')throw Error('behavior_stream_provider_error');
@@ -181,6 +186,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
    blockedSpeech=false;if(!playing&&!clearing)await playNext();return;
   }
   blockedSpeech=false;
+  if(responseAt===null)responseAt=now();
   if(playing)interrupt();
   const recordingSha256=await sha256hex('ar3d:behavior-stream-turn:v1:'+JSON.stringify([callId,stream,request,m.utterance_idx]));
   const next=await advanceBehaviorCall(pack,view.state,{expectedTurn:view.turn,recordingSha256,transcript:m.text,technicalFailure:false});

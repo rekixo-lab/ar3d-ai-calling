@@ -99,3 +99,32 @@ export async function behaviorTerminalOutcome(env,j,row){
   return {status,fields:status==='opted_out'?{}:r.fields,skipped:r.skipped,effects:r.effects};
  }catch{return {status:'needs_review',fields:{},skipped:[],effects:['request_human_review']}}
 }
+
+// Read-only server timing evidence. Never expose raw audio, transcript, provider
+// credentials, call IDs or arbitrary strings from survey_json to the dashboard.
+const metricMs=v=>Number.isSafeInteger(v)&&v>=0&&v<=600000;
+const metricCount=v=>Number.isSafeInteger(v)&&v>=0&&v<=10000;
+const metricTotal=v=>Number.isSafeInteger(v)&&v>=0&&v<=6000000;
+const streamReasons=new Set(['completed','callback_requested','transfer_requested','declined','opted_out','ended','needs_review','behavior_stream_backpressure','behavior_stream_billing_unverified']);
+export function behaviorVoiceEvidence(j,row){
+ try{
+  const m=parseBehaviorSession(j,row).phoneMeta;
+  if(!['ready','offered','claimed','finished'].includes(m.streamState))return null;
+  const d=m.streamMetrics;
+  let timing=null;
+  if(m.streamState==='finished'&&d?.version===1&&
+   [d.recognitionReadyMs,d.firstAudioMs].every(v=>v===null||metricMs(v))&&
+   [d.playbackAcks,d.responseCount,d.clearAckCount].every(metricCount)&&
+   [d.responseTotalMs,d.clearAckTotalMs].every(metricTotal)&&[d.responseMaxMs,d.clearAckMaxMs].every(metricMs)&&
+   d.responseTotalMs<=d.responseCount*600000&&d.clearAckTotalMs<=d.clearAckCount*600000&&
+   d.responseMaxMs<=d.responseTotalMs&&d.clearAckMaxMs<=d.clearAckTotalMs){
+   timing={recognitionReadyMs:d.recognitionReadyMs,firstAudioMs:d.firstAudioMs,playbackAcks:d.playbackAcks,
+    responseCount:d.responseCount,meanResponseQueueMs:d.responseCount?Math.round(d.responseTotalMs/d.responseCount):null,maxResponseQueueMs:d.responseCount?d.responseMaxMs:null,
+    clearAckCount:d.clearAckCount,meanClearAckMs:d.clearAckCount?Math.round(d.clearAckTotalMs/d.clearAckCount):null};
+  }
+  return {mode:'realtime',state:m.streamState,reason:streamReasons.has(m.streamResult)?m.streamResult:null,
+   interruptions:metricCount(m.streamInterruptions)?m.streamInterruptions:null,
+   providerBillingVerified:m.streamState==='finished'&&m.sttDurationUnknown===0,
+   recognizedAudioMs:m.streamState==='finished'&&m.sttDurationUnknown===0&&metricMs(m.sttAudioMs)?m.sttAudioMs:null,timing};
+ }catch{return null}
+}
