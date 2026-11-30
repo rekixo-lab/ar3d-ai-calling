@@ -39,6 +39,7 @@ export function manualCostRows(config){
   ${value('engine')}='sarvam' AND ${value('costMeterVersion')}=1 AND
   ${['sttRoundedSeconds','sttFailedRequests','sttDurationUnknown','llmRequests','llmInputTokens','llmOutputTokens','llmUsageUnknown'].map(known).join(' AND ')}
   AND ${value('sttFailedRequests')}=0 AND ${value('sttDurationUnknown')}=0 AND ${value('llmUsageUnknown')}=0
+  AND (${value('llmRequests')}=0 OR (${value('llmInputTokens')}>0 AND ${value('llmOutputTokens')}>0))
   AND COALESCE(${value('technicalFailure')},0)=0`;
  const aiCost=`((((${value('sttRoundedSeconds')}*${rates.sttMinuteMicros}+59)/60+
   ${value('llmInputTokens')}*${rates.llmInputTokenMicros}+${value('llmOutputTokens')}*${rates.llmOutputTokenMicros})*${rates.taxNumerator}+${rates.taxDenominator-1})/${rates.taxDenominator})`;
