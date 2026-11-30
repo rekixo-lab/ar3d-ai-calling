@@ -203,3 +203,12 @@ test('grounded answer falls back to the exact approved FAQ audio when dynamic TT
  assert.equal(f.bridge.snapshot().metrics.ttsUsageUnknown,1);
  assert.equal(f.bridge.snapshot().metrics.version,2);
 });
+
+test('grounded live voice requires the TTS-safe Sarvam reserve without changing the legacy static-stream minimum',()=>{
+ const funding=pulseMicros=>({sarvam:{currency:'INR',pulseMicros}});
+ const grounded={config:{voice:{groundedRepliesVersion:1}}};
+ assert.equal(realtimeBudgetOkay(funding(289100)),true);
+ assert.equal(realtimeBudgetOkay(funding(289100),grounded),false);
+ assert.equal(realtimeBudgetOkay(funding(3099999),grounded),false);
+ assert.equal(realtimeBudgetOkay(funding(3100000),grounded),true);
+});
