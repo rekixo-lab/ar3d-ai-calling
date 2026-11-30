@@ -26,9 +26,17 @@ export async function claimSemanticRequest(db,scope,policy,bytes,now){
  const row=await db.prepare("INSERT INTO ai_semantic_request_claims(tenant_id,session_id,turn,day_utc,created_at,approval_ref,request_bytes) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE day_utc=?)<? AND (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE session_id=?)<2 AND EXISTS(SELECT 1 FROM scripted_phone_pilots s WHERE s.id=? AND s.tenant_id=? AND s.turn=? AND s.phase='question' AND s.hangup_at IS NULL AND s.expires_at>?) ON CONFLICT DO NOTHING RETURNING turn").bind(scope.tenantId,scope.sessionId,scope.turn,day,now,policy.ref,bytes,day,policy.limit,scope.sessionId,scope.sessionId,scope.tenantId,scope.turn,now).first();
  return row?.turn===scope.turn;
 }
+const unknownUsage=()=>({index:null,requestCount:1,inputTokens:0,outputTokens:0,usageUnknown:1});
+function tokenUsage(value){
+ const input=value?.prompt_tokens,output=value?.completion_tokens,total=value?.total_tokens;
+ if(!Number.isSafeInteger(input)||input<0||input>100000||!Number.isSafeInteger(output)||output<0||output>100000||
+  !Number.isSafeInteger(total)||total!==input+output||total>100000)return null;
+ return {inputTokens:input,outputTokens:output};
+}
 export async function selectSemanticQuestion({env,config,transcript,scope,authorize,claim=claimSemanticRequest,fetcher=fetch,now=Date.now()}){
  const policy=semanticFundingConfig(env),request=semanticRequest(config,transcript);
  if(!policy||now>=policy.until||!request||typeof authorize!=='function')return null;
+ let attempted=false;
  try{
   if(!await authorize()||!await claim(env.CONTROL_DB,scope,policy,enc.encode(request.body).length,now))return null;
   if(!await authorize())return null;
@@ -37,16 +45,21 @@ export async function selectSemanticQuestion({env,config,transcript,scope,author
   try{
    const result=await Promise.race([
     (async()=>{
+     attempted=true;
      const res=await fetcher(URL,{method:'POST',redirect:'manual',headers:{'api-subscription-key':policy.key,'Content-Type':'application/json','Accept':'application/json'},body:request.body,signal:controller.signal});
-     if(!res.ok){try{await res.body?.cancel()}catch{}return null}
+     if(!res.ok){try{await res.body?.cancel()}catch{}return unknownUsage()}
      const raw=new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(res,8192)),d=JSON.parse(raw);
-     if(d?.model!==MODEL||!Array.isArray(d.choices)||d.choices.length!==1||d.choices[0]?.finish_reason!=='stop'||typeof d.choices[0]?.message?.content!=='string'||d.choices[0].message.content.length>64||d.choices[0].message.tool_calls?.length)return null;
+     const usage=tokenUsage(d?.usage);
+     if(d?.model!==MODEL||!Array.isArray(d.choices)||d.choices.length!==1||d.choices[0]?.finish_reason!=='stop'||
+      typeof d.choices[0]?.message?.content!=='string'||d.choices[0].message.content.length>64||d.choices[0].message.tool_calls?.length)
+      return usage?{index:null,requestCount:1,...usage,usageUnknown:0}:unknownUsage();
      const x=JSON.parse(d.choices[0].message.content);
-     return x&&typeof x==='object'&&Object.keys(x).length===1&&Number.isInteger(x.index)&&request.candidates.some(c=>c.index===x.index)?x.index:null;
+     const index=x&&typeof x==='object'&&Object.keys(x).length===1&&Number.isInteger(x.index)&&request.candidates.some(c=>c.index===x.index)?x.index:null;
+     return usage?{index,requestCount:1,...usage,usageUnknown:0}:unknownUsage();
     })(),
-    new Promise(resolve=>{timeout=setTimeout(()=>{controller.abort();resolve(null)},900)})
+    new Promise(resolve=>{timeout=setTimeout(()=>{controller.abort();resolve(unknownUsage())},900)})
    ]);
    return result;
   }finally{clearTimeout(timeout);controller.abort()}
- }catch{return null}
+ }catch{return attempted?unknownUsage():null}
 }
