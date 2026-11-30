@@ -43,14 +43,15 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   clearing=false,clearAt=0,pendingPlay=null,playing=false,questionStarted=false,blockedSpeech=false,spoken=false,speechAt=0,
   ending=false,endAt=0,finished=false,finishReason=null,inputBytes=0,interruptions=0,billed=null,queueDepth=0,
   lastActivity=started,checkpointDeadline=0,waitingSince=0,optedOut=false;
- let carrierAt=null,recognitionReadyMs=null,firstAudioMs=null,playbackAcks=0,responseAt=null,responseCount=0,responseTotalMs=0,responseMaxMs=0,clearAckCount=0,clearAckTotalMs=0,clearAckMaxMs=0;
+ let carrierAt=null,recognitionReadyMs=null,firstAudioMs=null,playbackAcks=0,responseAt=null,responseCount=0,responseTotalMs=0,responseMaxMs=0,clearAckCount=0,clearAckTotalMs=0,clearAckMaxMs=0,
+  llmRequests=0,llmInputTokens=0,llmOutputTokens=0,llmUsageUnknown=0;
  const elapsed=t=>Math.min(600000,Math.max(0,Math.round(now()-t)));
  let chain=Promise.resolve();
  const plivo=x=>sendPlivo(JSON.stringify(x)),sarvam=x=>sendSarvam(JSON.stringify(x));
  const authorized=async()=>{if(finished||ending||now()>=deadline||!await authorize())throw Error('behavior_stream_scope_changed')};
  const snapshot=()=>({status:optedOut?'opted_out':view.status,turn:view.turn,carrierStarted:!!stream,connected:!!stream&&!!request,playing,interruptions,inputAudioMs:inputBytes/8,
   providerBillingVerified:billed!==null,billedAudioSeconds:billed,finished,reason:finishReason,
-  metrics:{version:1,recognitionReadyMs,firstAudioMs,playbackAcks,responseCount,responseTotalMs,responseMaxMs,clearAckCount,clearAckTotalMs,clearAckMaxMs}});
+  metrics:{version:1,recognitionReadyMs,firstAudioMs,playbackAcks,responseCount,responseTotalMs,responseMaxMs,clearAckCount,clearAckTotalMs,clearAckMaxMs,llmRequests,llmInputTokens,llmOutputTokens,llmUsageUnknown}});
  async function finish(reason){
   if(finished)return;
   finished=true;finishReason=reason;playQueue=[];activeCheckpoint=null;playing=false;
@@ -202,8 +203,17 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   const input={expectedTurn:view.turn,recordingSha256,transcript:m.text,technicalFailure:false};
   let next=await advanceBehaviorCall(pack,view.state,input);
   if(pack.config.voice.semanticVersion===1&&next.state.events.at(-1)?.kind==='retry'&&now()+4000<deadline){
-   let index=null;try{index=await selectSemanticFaq({turn:view.turn,transcript:m.text})}catch{}
+   let selection=null;try{selection=await selectSemanticFaq({turn:view.turn,transcript:m.text})}catch{}
    await authorized();
+   if(selection&&typeof selection==='object'&&!Array.isArray(selection)&&selection.requestCount===1){
+    llmRequests++;
+    if(selection.usageUnknown===1)llmUsageUnknown++;
+    else if(Number.isSafeInteger(selection.inputTokens)&&selection.inputTokens>=0&&selection.inputTokens<=100000&&
+     Number.isSafeInteger(selection.outputTokens)&&selection.outputTokens>=0&&selection.outputTokens<=100000){
+     llmInputTokens+=selection.inputTokens;llmOutputTokens+=selection.outputTokens;
+    }else llmUsageUnknown++;
+   }
+   const index=Number.isInteger(selection)?selection:selection?.index;
    if(Number.isInteger(index))next=await advanceBehaviorCall(pack,view.state,input,{semanticIndex:index});
   }
   // If the caller interrupted the greeting or a prior answer before the
