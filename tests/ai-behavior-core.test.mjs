@@ -97,7 +97,8 @@ test('versioned bounded FAQ retrieval is explicit, does not alter old configs, a
  assert.deepEqual(validateBehaviorConfig(next),next);
  const r=runBehaviorRehearsal(next,{answers:['please showroom where','done']});
  assert.equal(r.status,'completed');assert.equal(r.transcript.some(x=>x.text==='City center.'),true);
- assert.throws(()=>validateBehaviorConfig({...next,faq:[{...next.faq[0],retrievalVersion:3}]}),/invalid_behavior_faq/);
+ assert.deepEqual(validateBehaviorConfig({...next,faq:[{...next.faq[0],retrievalVersion:3}]}).faq,[{...next.faq[0],retrievalVersion:3}]);
+ assert.throws(()=>validateBehaviorConfig({...next,faq:[{...next.faq[0],retrievalVersion:4}]}),/invalid_behavior_faq/);
 });
 
 test('public recognition vocabulary is optional, versioned, bounded, and restricted to consented realtime configs',()=>{
