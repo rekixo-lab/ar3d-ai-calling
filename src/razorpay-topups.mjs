@@ -145,17 +145,18 @@ export async function handleRazorpayTopup(req,env,user,{now=Date.now(),fetcher=f
   if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return err('invalid request');
   d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,2048)));
  }catch{return err('invalid request')}
- if(!exact(d,['tenantId','id','action'])||typeof d.tenantId!=='string'||typeof d.id!=='string'||!UUID.test(d.tenantId)||!UUID.test(d.id)||!['create','refresh','reconcile'].includes(d.action))return err('invalid request');
+ if(!exact(d,['tenantId','id','action'])||typeof d.tenantId!=='string'||typeof d.id!=='string'||!UUID.test(d.tenantId)||!UUID.test(d.id)||!['create','refresh','reconcile','adjustments'].includes(d.action))return err('invalid request');
  try{
   if(!await authorized(db,user,d.tenantId,now))return err('forbidden',403);
   const q=await db.prepare('SELECT * FROM tenant_credit_topups WHERE tenant_id=? AND id=?').bind(d.tenantId,d.id).first();
   if(!q)return err('top-up not found',404);
   let row=await read(db,d.id);
   if(row&&row.tenant_id!==d.tenantId)return err('top-up not found',404);
-  if(d.action==='reconcile'){
+  if(d.action==='reconcile'||d.action==='adjustments'){
    if(user.globalRole!=='super_admin')return err('forbidden',403);
    if(!row||!['captured','credited'].includes(row.state))return err('A verified capture is required for review',409);
    const history=await adjustmentHistory(db,row);
+   if(d.action==='adjustments')return json({adjustmentHistory:history,walletChanged:false,settlementVerified:false});
    return json({...await reviewPayment(row,c,{now,fetcher}),adjustmentHistory:history});
   }
   if(row){
