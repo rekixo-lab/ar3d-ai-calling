@@ -646,7 +646,7 @@ async function saveCampaignOptOut(env,row,now){
  ]);
 }
 
-async function finishCampaignOptOut(env,row,now){
+export async function finishCampaignOptOut(env,row,now){
  await saveCampaignOptOut(env,row,now);
  await env.CONTROL_DB.prepare("UPDATE scripted_phone_pilots SET phase='declined' WHERE id=? AND phase='suppressing'").bind(row.id).run();
  return end();

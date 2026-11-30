@@ -146,7 +146,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
     when:r.when.value?{field:r.when.value,equals:r.equals.value.trim()}:null,
     rules:r.rules.map(v=>({equals:v.match.value.trim(),reply:v.reply.value.trim(),action:v.action.value})),retries:Number(r.retries.value),optional:r.optional.checked
    })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{})}}),closing:closing.value.trim(),
-   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,...(consentVoice.checked?{consentCompany:companyName}:{}),...(delivery.value==='live'&&streamAudio?{streamAudio:'mulaw8k'}:{})}};
+   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,...(consentVoice.checked?{consentCompany:companyName}:{}),...(delivery.value==='live'&&streamAudio?{streamAudio:'mulaw8k',...(consentVoice.checked?{streamConsentVersion:1}:{})}:{})}};
  }
  function syncControls(){
   const locked=busy||readOnly();

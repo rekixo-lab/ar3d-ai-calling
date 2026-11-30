@@ -33,11 +33,12 @@ async function signed(req,config,url){
 function close(socket){try{socket?.close(1000,'Session ended')}catch{}}
 export async function handleBehaviorStreamUpgrade(req,env,config,id,{
  now=Date.now(),fetcher=fetch,finishOptOut,makePair=()=>Object.values(new WebSocketPair()),
- upgrade=client=>new Response(null,{status:101,webSocket:client}),clock=()=>now+Math.max(0,Date.now()-startedTime),
+ upgrade=client=>new Response(null,{status:101,webSocket:client}),clock=null,
  // Injectable clock and scheduler are only for synthetic transport tests.
  schedule=(f)=>setInterval(f,500),unschedule=t=>clearInterval(t)
 }={}){
  const startedTime=Date.now(),db=env.CONTROL_DB;
+ clock=clock??(()=>now+Math.max(0,Date.now()-startedTime));
  let row,j,doc,pack;
  try{
   const url=new URL(req.url),q=url.searchParams,expires=Number(q.get('expires')),token=q.get('token');
@@ -99,9 +100,9 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
   // Signed session STOP remains effective even if consent was revoked or the
   // carrier hung up just before the final recognition event.
   const s=await rawRow(db,row.id);
-  if(!s||!exactBehaviorSession(j,s)||s.provider_call_id!==row.provider_call_id)return;
+  if(!s||!exactBehaviorSession(j,s)||s.provider_call_id!==row.provider_call_id)throw Error('behavior_stream_optout_scope');
   const d=parseBehaviorSession(j,s);
-  if(d.phoneMeta.streamState!=='claimed')return;
+  if(d.phoneMeta.streamState!=='claimed')throw Error('behavior_stream_optout_scope');
   d.phoneMeta.keypadOptOut=true;const raw=JSON.stringify(d);
   const stopped=await db.prepare("UPDATE scripted_phone_pilots SET phase='suppressing',survey_json=? WHERE id=? AND provider_call_id=? AND phase IN('question','ended','needs_review','suppressing') AND survey_json=?")
    .bind(raw,s.id,s.provider_call_id,s.survey_json).run();
@@ -128,8 +129,8 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
    const phase=s.phase==='suppressing'||s.phase==='declined'?s.phase:outcome.reason==='ended'?'ended':
     ['completed','callback_requested','transfer_requested'].includes(outcome.reason)?'completed':outcome.reason==='declined'?'declined':'needs_review';
    const raw=JSON.stringify(d);
-   const changed=await db.prepare("UPDATE scripted_phone_pilots SET phase=?,survey_json=? WHERE id=? AND provider_call_id=? AND phase=? AND survey_json=?")
-    .bind(phase,raw,s.id,s.provider_call_id,s.phase,s.survey_json).run();
+   const changed=await db.prepare("UPDATE scripted_phone_pilots SET phase=?,survey_json=? WHERE id=? AND provider_call_id=? AND survey_json=?")
+    .bind(phase,raw,s.id,s.provider_call_id,s.survey_json).run();
    if(changed.meta.changes===1&&phase==='suppressing')await finishOptOut(env,{...s,phase,survey_json:raw},clock());
   }catch{/* Unknown reservation was durable before opening the socket. */}
  };
