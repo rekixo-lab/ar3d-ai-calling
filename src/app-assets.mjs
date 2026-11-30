@@ -1257,7 +1257,7 @@ function creditTopupPanel(main,tenantId,admin){
  const card=div('card credit-topup-panel',title('Credit purchase requests','h3')),status=node('p',{class:'note',role:'status'}),body=div('stack');
  const endpoint='/v1/human/credits/topups';
  const labels={requested:'Awaiting quote',quoted:'Quote available',submitted:'Awaiting payment verification',credited:'Payment recorded · credits allocated',cancelled:'Cancelled',rejected:'Rejected · contact billing support'};
- let busy=false,offset=0,hasMore=false,pendingRequest=null;
+ let busy=false,offset=0,hasMore=false,pendingRequest=null,onlinePayments=false;
  const refresh=btn('Refresh purchase requests',()=>work(load),true),prev=btn('Previous requests',()=>work(async()=>{offset=Math.max(0,offset-50);await load()}),true),next=btn('More requests',()=>work(async()=>{offset+=50;await load()}),true);
  function lock(){for(const el of card.querySelectorAll('button,input,textarea'))el.disabled=busy;prev.disabled=busy||offset===0;next.disabled=busy||!hasMore}
  function work(fn){
@@ -1293,7 +1293,16 @@ function creditTopupPanel(main,tenantId,admin){
    const amount=node('input',{class:'field',type:'text',inputmode:'decimal','aria-label':'Quote amount INR',maxlength:'12'});
    details.append(div('formrow',lab('Total agreed INR (including any applicable charges)',amount),btn('Issue 7-day quote',()=>work(()=>send('quote',{quotedPaise:readAmount(amount)})))));
   }
-  if(!admin&&r.state==='quoted'){
+  if(r.razorpay){
+   const rp=r.razorpay,states={creating:'Razorpay checkout creation unconfirmed. Refresh status; do not pay twice.',ready:'Razorpay checkout ready',captured:'Payment captured by Razorpay; wallet allocation pending. Do not pay again.',credited:'Razorpay payment verified and credits allocated',closed:'Razorpay confirms the link is no longer payable'};
+   details.append(node('p',{class:'note',text:states[rp.state]||'Razorpay payment status'}));
+   if(rp.checkoutUrl&&!admin&&rp.state==='ready'&&rp.checkoutUrl.startsWith('https://rzp.io/')&&Date.parse(r.quoteExpiresAt)>Date.now())details.append(node('a',{class:'button',href:rp.checkoutUrl,target:'_blank',rel:'noopener noreferrer',text:'Pay with Razorpay'}));
+   if(!['credited','closed'].includes(rp.state))details.append(btn('Refresh Razorpay payment status',()=>work(async()=>{await api('/v1/human/credits/razorpay','POST',{tenantId,id:r.id,action:'refresh'});await load()}),true));
+  }
+  if(!admin&&r.state==='quoted'&&!r.razorpay&&onlinePayments&&Date.parse(r.quoteExpiresAt)>Date.now()){
+   details.append(node('p',{class:'note',text:'Pay the quoted amount through Razorpay secure hosted checkout. Credits are allocated only after captured payment verification.'}),btn('Create Razorpay checkout',()=>work(async()=>{await api('/v1/human/credits/razorpay','POST',{tenantId,id:r.id,action:'create'});await load()})));
+  }
+  if(!admin&&r.state==='quoted'&&!r.razorpay&&!onlinePayments){
    if(Date.parse(r.quoteExpiresAt)<=Date.now())details.append(node('p',{class:'note',text:'Quote expired. Cancel only if no payment was made. Contact billing support if payment was made.'}));
    else{
     const ref=node('input',{class:'field',type:'text','aria-label':'External payment reference',maxlength:'120'});
@@ -1305,12 +1314,13 @@ function creditTopupPanel(main,tenantId,admin){
     btn('Confirm received payment & allocate',()=>{if(confirm('Independently verified receipt '+r.receiptRef+' for '+money(r.quotedPaise)+'? Allocate '+r.requestedSeconds/60+' minutes once?'))return work(()=>send('approve',{quotedPaise:r.quotedPaise,receiptRef:r.receiptRef,confirmReceived:true}))}),
     btn('Reject unverified reference',()=>{const reason=prompt('Reason (minimum 10 characters). Do not reject a received payment without reconciliation.');if(reason!==null&&confirm('Reject this reference? No credit will be granted.'))return work(()=>send('reject',{reason:reason.trim()}))},true));
   }
-  if(['requested','quoted'].includes(r.state))details.append(btn('Cancel unpaid request',()=>{const reason=prompt('Reason for cancellation (minimum 10 characters). Only cancel if no payment was made.');if(reason!==null&&confirm('Confirm no payment was made against this request?'))return work(()=>send('cancel',{reason:reason.trim()}))},true));
+  if(['requested','quoted'].includes(r.state)&&(!r.razorpay||r.razorpay.state==='closed'))details.append(btn('Cancel unpaid request',()=>{const reason=prompt('Reason for cancellation (minimum 10 characters). Only cancel if no payment was made.');if(reason!==null&&confirm('Confirm no payment was made against this request?'))return work(()=>send('cancel',{reason:reason.trim()}))},true));
   return details;
  }
  async function load(){
   const d=await api(endpoint+'?'+new URLSearchParams({tenantId,offset:String(offset)}));
   if(!card.isConnected)return;
+  onlinePayments=d.onlinePayments===true;
   hasMore=d.hasMore;if(pendingRequest&&d.requests.some(r=>r.id===pendingRequest.id))pendingRequest=null;
   const active=d.requests.some(r=>['requested','quoted','submitted'].includes(r.state));
   form.hidden=admin||offset!==0||active;body.replaceChildren(...d.requests.map(item));

@@ -1,0 +1,172 @@
+// Hosted Razorpay checkout. The browser never receives API credentials.
+// Payment Links: https://razorpay.com/docs/api/payments/payment-links/
+import {currentSuperAdminMfa,requireMembership,mutationOriginAllowed} from './human-auth.mjs';
+import {readBoundedBytes} from './scripted-speech.mjs';
+const BASE='/v1/human/credits/razorpay',HOOK='/v1/provider/razorpay/webhook';
+const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const validId=(v,prefix)=>typeof v==='string'&&v.length<=80&&new RegExp('^'+prefix+'[A-Za-z0-9]+$').test(v);
+const linkUrl=v=>typeof v==='string'&&v.length<=200&&/^https:\/\/rzp\.io\/[A-Za-z0-9/_-]+$/.test(v);
+const json=(v,status=200)=>Response.json(v,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
+const err=(error,status=400)=>json({error},status);
+const exact=(v,k)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
+const iso=n=>new Date(n).toISOString();
+const secret=v=>typeof v==='string'&&v.length>=16&&v.length<=512&&/^[!-~]+$/.test(v);
+function config(env){
+ const key=env.AR3D_RAZORPAY_KEY_ID,pass=env.AR3D_RAZORPAY_KEY_SECRET,webhook=env.AR3D_RAZORPAY_WEBHOOK_SECRET,account=env.AR3D_RAZORPAY_ACCOUNT_ID;
+ if(!validId(key,'rzp_live_')||!secret(pass)||!secret(webhook)||pass===webhook||!validId(account,'acc_'))return null;
+ return {key,pass,webhook,account,enabled:env.AR3D_RAZORPAY_LIVE_ENABLED==='true'};
+}
+export const razorpayCheckoutAvailable=env=>config(env)?.enabled===true;
+export function razorpayView(row,env){
+ if(!row?.razorpay_state)return null;
+ return {state:row.razorpay_state,checkoutUrl:row.razorpay_state==='ready'&&razorpayCheckoutAvailable(env)&&linkUrl(row.razorpay_url)?row.razorpay_url:null,paymentId:row.razorpay_payment_id||null};
+}
+const read=(db,id)=>db.prepare('SELECT * FROM razorpay_topup_links WHERE topup_id=?').bind(id).first();
+const report=(row,c)=>({state:row.state,checkoutUrl:row.state==='ready'&&c.enabled&&linkUrl(row.checkout_url)?row.checkout_url:null,paymentId:row.payment_id||null,creditsAllocated:row.state==='credited'});
+async function vendor(c,path,{body,fetcher}){
+ // Only fixed Razorpay API paths, bounded read, no redirects or raw vendor
+ // errors in logs. Never automatically repeat a create POST.
+ const response=await fetcher('https://api.razorpay.com/v1/'+path,{method:body?'POST':'GET',headers:{Authorization:'Basic '+btoa(c.key+':'+c.pass),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual',signal:AbortSignal.timeout(8000)});
+ if(!response.ok)throw Error('razorpay_api_unavailable');
+ return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(response,131072)));
+}
+function validateLink(l,row){
+ if(!l||!validId(l.id,'plink_')||l.reference_id!==row.topup_id||l.currency!=='INR'||l.amount!==row.amount_paise||l.accept_partial!==false||l.expire_by!==row.expires_at||!linkUrl(l.short_url)||!['created','paid','expired','cancelled','partially_paid'].includes(l.status)||(row.link_id&&l.id!==row.link_id))throw Error('razorpay_link_mismatch');
+}
+async function rememberLink(db,row,l){
+ validateLink(l,row);
+ if(row.state==='creating')await db.prepare("UPDATE razorpay_topup_links SET state='ready',link_id=?,checkout_url=? WHERE topup_id=? AND state='creating'").bind(l.id,l.short_url,row.topup_id).run();
+ const next=await read(db,row.topup_id);
+ if(next.link_id!==l.id||next.checkout_url!==l.short_url)throw Error('razorpay_link_conflict');
+ return next;
+}
+async function refreshLink(db,row,c,{now,fetcher,webhookLink=null,webhookPayment=null}){
+ if(row.account_id!==c.account)throw Error('razorpay_account_changed');
+ if(row.state==='credited')return row;
+ let l;
+ if(row.link_id||webhookLink){
+  if(webhookLink&&row.link_id&&webhookLink!==row.link_id)throw Error('razorpay_link_conflict');
+  l=await vendor(c,'payment_links/'+(row.link_id||webhookLink),{fetcher});
+ }else{
+  const found=await vendor(c,'payment_links?reference_id='+encodeURIComponent(row.topup_id),{fetcher});
+  if(!Array.isArray(found.payment_links)||found.payment_links.length>1)throw Error('razorpay_link_recovery_mismatch');
+  if(found.payment_links.length===0)return row; // uncertain POST: never retry or pretend unpaid
+  l=found.payment_links[0];
+ }
+ row=await rememberLink(db,row,l);
+ if(row.state==='credited')return row;
+ if(row.state==='closed'){
+  if(l.status==='paid')throw Error('razorpay_late_payment_review_required');
+  return row;
+ }
+ if(['expired','cancelled'].includes(l.status)&&l.amount_paid===0&&(l.payments===null||Array.isArray(l.payments)&&!l.payments.length)){
+  if(row.state==='ready')await db.prepare("UPDATE razorpay_topup_links SET state='closed',closed_at=? WHERE topup_id=? AND state='ready'").bind(iso(now),row.topup_id).run();
+  return read(db,row.topup_id);
+ }
+ if(l.status!=='paid')return row;
+ if(l.amount_paid!==row.amount_paise||!validId(l.order_id,'order_')||!Array.isArray(l.payments)||l.payments.length!==1)throw Error('razorpay_paid_link_mismatch');
+ const item=l.payments[0],pid=item.payment_id;
+ if(!validId(pid,'pay_')||item.amount!==row.amount_paise||item.status!=='captured'||(webhookPayment&&webhookPayment!==pid))throw Error('razorpay_payment_mismatch');
+ const p=await vendor(c,'payments/'+pid,{fetcher});
+ if(p.id!==pid||p.order_id!==l.order_id||p.status!=='captured'||p.captured!==true||p.currency!=='INR'||p.amount!==row.amount_paise||p.amount_refunded!==0||p.refund_status!==null||!Number.isSafeInteger(p.created_at))throw Error('razorpay_capture_mismatch');
+ const q=await db.prepare('SELECT state,quoted_at,quote_expires_at FROM tenant_credit_topups WHERE id=? AND tenant_id=?').bind(row.topup_id,row.tenant_id).first();
+ if(!q)throw Error('razorpay_quote_missing');
+ // Provider uses whole seconds; allow only the subsecond rounding of the
+ // original quote time, never a payment created outside the quote window.
+ const paidMs=p.created_at*1000,quotedMs=Date.parse(q.quoted_at);
+ if(!Number.isSafeInteger(paidMs)||paidMs<Math.floor(quotedMs/1000)*1000||paidMs>=row.expires_at*1000||paidMs>now)throw Error('razorpay_payment_time_mismatch');
+ const paidAt=iso(Math.max(paidMs,quotedMs));
+ if(row.state==='ready')await db.prepare("UPDATE razorpay_topup_links SET state='captured',payment_id=?,order_id=?,paid_at=?,verified_at=? WHERE topup_id=? AND state='ready'").bind(pid,l.order_id,paidAt,iso(now),row.topup_id).run();
+ row=await read(db,row.topup_id);
+ if(row.payment_id!==pid||row.order_id!==l.order_id||row.paid_at!==paidAt)throw Error('razorpay_capture_conflict');
+ if(row.state==='credited')return row;
+ // Retain provider-verified capture even if a suspended tenant or full
+ // wallet prevents crediting. Retry only after rechecking the provider.
+ if(row.state==='captured'){
+  try{await db.prepare("UPDATE razorpay_topup_links SET state='credited',credited_at=? WHERE topup_id=? AND state='captured'").bind(iso(now),row.topup_id).run()}
+  catch{return read(db,row.topup_id)}
+ }
+ return read(db,row.topup_id);
+}
+async function authorized(db,user,tid,now){
+ if(!user?.id||typeof user.token_hash!=='string'||!/^[a-f0-9]{64}$/.test(user.token_hash))return false;
+ const admin=user.globalRole==='super_admin';
+ if(admin)return currentSuperAdminMfa(db,user,now);
+ if(!await requireMembership(db,user,tid,true))return false;
+ return !!await db.prepare("SELECT 1 AS ok FROM human_users u JOIN human_sessions s ON s.user_id=u.id WHERE u.id=? AND u.status='active' AND s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?").bind(user.id,user.token_hash,now).first();
+}
+export async function handleRazorpayTopup(req,env,user,{now=Date.now(),fetcher=fetch}={}){
+ const url=new URL(req.url);if(url.pathname!==BASE)return null;
+ if(req.method!=='POST')return err('method not allowed',405);
+ if(url.search||!mutationOriginAllowed(req))return err('same origin required',403);
+ const db=env.CONTROL_DB,c=config(env);if(!db||!c)return err('Razorpay live configuration is not connected',503);
+ let d;
+ try{
+  if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return err('invalid request');
+  d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,2048)));
+ }catch{return err('invalid request')}
+ if(!exact(d,['tenantId','id','action'])||typeof d.tenantId!=='string'||typeof d.id!=='string'||!UUID.test(d.tenantId)||!UUID.test(d.id)||!['create','refresh'].includes(d.action))return err('invalid request');
+ try{
+  if(!await authorized(db,user,d.tenantId,now))return err('forbidden',403);
+  const q=await db.prepare('SELECT * FROM tenant_credit_topups WHERE tenant_id=? AND id=?').bind(d.tenantId,d.id).first();
+  if(!q)return err('top-up not found',404);
+  let row=await read(db,d.id);
+  if(row&&row.tenant_id!==d.tenantId)return err('top-up not found',404);
+  if(row){
+   // Creating, ready and captured links are recovered via read-only API.
+   row=await refreshLink(db,row,c,{now,fetcher});
+   return json(report(row,c));
+  }
+  if(d.action!=='create')return err('checkout has not been created',409);
+  if(user.globalRole==='super_admin'||!c.enabled)return err('Client checkout is not enabled',403);
+  if(q.state!=='quoted'||q.quoted_paise<100||Date.parse(q.quote_expires_at)<now+120000)return err('An active INR quote of at least 1 rupee is required',409);
+  const expires=Math.floor(Date.parse(q.quote_expires_at)/1000),stamp=iso(now);
+  // Recheck current membership, session, quote and tenant in the claim.
+  const result=await db.prepare("INSERT INTO razorpay_topup_links(topup_id,tenant_id,account_id,amount_paise,purchased_seconds,expires_at,created_at,created_by) SELECT q.id,q.tenant_id,?,q.quoted_paise,q.requested_seconds,?,?,? FROM tenant_credit_topups q JOIN tenants t ON t.id=q.tenant_id WHERE q.id=? AND q.tenant_id=? AND q.state='quoted' AND q.quoted_paise=? AND q.quote_expires_at=? AND t.status IN('trial','active') AND EXISTS(SELECT 1 FROM tenant_memberships m JOIN human_users u ON u.id=m.user_id JOIN human_sessions s ON s.user_id=u.id WHERE m.tenant_id=q.tenant_id AND m.user_id=? AND m.role='client_admin' AND m.status='active' AND u.status='active' AND s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?) ON CONFLICT DO NOTHING RETURNING topup_id").bind(c.account,expires,stamp,user.id,q.id,q.tenant_id,q.quoted_paise,q.quote_expires_at,user.id,user.token_hash,now).first();
+  row=await read(db,d.id);if(!row)return err('quote changed; refresh',409);
+  if(!result)return json(report(row,c));
+  // Unique reference_id, one writer. No customer contact details or
+  // automated notifications. Provider owns card/UPI input and capture.
+  const l=await vendor(c,'payment_links',{fetcher,body:{amount:row.amount_paise,currency:'INR',accept_partial:false,upi_link:false,expire_by:row.expires_at,reference_id:row.topup_id,description:'AR3D AI Calling - '+row.purchased_seconds/60+' prepaid calling minutes',notify:{sms:false,email:false,whatsapp:false},reminder_enable:false,callback_url:'https://aicalling.ar3dstudio.in/app/razorpay-return',callback_method:'get'}});
+  row=await rememberLink(db,row,l);return json(report(row,c),201);
+ }catch(e){
+  console.error('Razorpay checkout requires reconciliation',String(e?.name||'error'));
+  return err('Razorpay status not confirmed. Refresh payment status; do not pay again.',503);
+ }
+}
+export async function validRazorpaySignature(bytes,signature,secretValue){
+ if(typeof signature!=='string'||!/^[a-fA-F0-9]{64}$/.test(signature))return false;
+ const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(secretValue),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+ const sig=Uint8Array.from(signature.match(/../g),v=>parseInt(v,16));
+ return crypto.subtle.verify('HMAC',key,sig,bytes);
+}
+export async function handleRazorpayWebhook(req,env,{now=Date.now(),fetcher=fetch}={}){
+ const url=new URL(req.url);if(url.pathname!==HOOK)return null;
+ if(req.method!=='POST')return err('method not allowed',405);
+ const c=config(env),db=env.CONTROL_DB;if(!c||!db)return err('Razorpay not connected',503);
+ if(url.search)return err('invalid webhook');
+ let bytes,event;
+ try{
+  bytes=await readBoundedBytes(req,131072);
+  if(!await validRazorpaySignature(bytes,req.headers.get('x-razorpay-signature'),c.webhook))return err('invalid signature',401);
+  event=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+ }catch{return err('invalid webhook')}
+ if(event?.account_id!==c.account||event.entity!=='event')return err('invalid merchant',403);
+ if(!['payment_link.paid','payment_link.expired','payment_link.cancelled'].includes(event.event))return json({ignored:true});
+ const l=event.payload?.payment_link?.entity,p=event.payload?.payment?.entity;
+ if(typeof l?.reference_id!=='string'||!UUID.test(l.reference_id)||!validId(l.id,'plink_'))return json({ignored:true});
+ if(event.event==='payment_link.paid'&&!validId(p?.id,'pay_'))return err('invalid payment event');
+ try{
+  const row=await read(db,l.reference_id);if(!row)return json({ignored:true});
+  if(row.account_id!==c.account||row.link_id&&row.link_id!==l.id)return err('link mismatch',409);
+  if(row.state==='credited'){
+   if(event.event==='payment_link.paid'&&row.payment_id!==p.id)return err('payment mismatch',409);
+   return json({received:true,creditsAllocated:true});
+  }
+  const next=await refreshLink(db,row,c,{now,fetcher,webhookLink:l.id,webhookPayment:event.event==='payment_link.paid'?p.id:null});
+  if(event.event==='payment_link.paid'&&next.state!=='credited'&&next.state!=='captured')return err('payment verification pending',503);
+  // Captured is durably recorded even if wallet allocation requires repair.
+  // A future refresh rechecks Razorpay before attempting credit.
+  return json({received:true,creditsAllocated:next.state==='credited',allocationPending:next.state==='captured'});
+ }catch(e){console.error('Razorpay webhook reconciliation required',String(e?.name||'error'));return err('payment verification pending',503)}
+}

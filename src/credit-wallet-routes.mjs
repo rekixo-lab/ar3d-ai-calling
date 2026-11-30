@@ -17,6 +17,7 @@ import {readPlivoBalance} from './provider-balance.mjs';
 import {readManualBalances,syncManualBalance,validManualBalanceSync,setManualFundingEnabled} from './manual-provider-balances.mjs';
 import {MANUAL_CALLING_COSTS} from './manual-calling-costs.mjs';
 import {handleCreditTopups} from './credit-topup-routes.mjs';
+import {handleRazorpayTopup} from './razorpay-topups.mjs';
 
 const base='/v1/human/credits';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -306,6 +307,7 @@ export async function handleCreditWalletRequest(req,env,user,{fetcher=fetch}={})
  const url=new URL(req.url);
  if(!url.pathname.startsWith(base+'/'))return null;
  if(url.pathname===base+'/topups')return handleCreditTopups(req,env,user);
+ if(url.pathname===base+'/razorpay')return handleRazorpayTopup(req,env,user);
  if(!['GET','POST'].includes(req.method))return fail('method not allowed',405);
  if(!env.CONTROL_DB)return fail('database unavailable',503);
  const db=env.CONTROL_DB,path=url.pathname.slice(base.length+1);
@@ -803,6 +805,7 @@ export async function handleCreditWalletRequest(req,env,user,{fetcher=fetch}={})
    currency:'INR',status:'provisional_only',spendableInr:null,
    notice:'Planned budget saved, but no Plivo money transferred and no live calls enabled.'});
  }catch(e){
+  if(/unverified Razorpay purchase/i.test(String(e?.message||'')))return fail('Razorpay receipts require gateway verification; refresh the payment link status.',409);
   if(/top-up receipt reserved or scope changed/i.test(String(e?.message||'')))return fail('Receipt belongs to a credit purchase request. Open that request and verify payment there.',409);
   if(/minutes already committed/i.test(String(e?.message||'')))return fail('minutes already committed; recovery would reduce reserved or used credits',409);
   if(/invalid|too large|JSON/i.test(String(e?.message||'')))return fail('invalid credit request',400);

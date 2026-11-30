@@ -6,6 +6,7 @@ import {handleHumanRequest} from './human-routes.mjs';
 import {handleCallingCron} from './calling-schedule.mjs';
 import {handlePublicPropertyMedia} from './property-catalog.mjs';
 import {handleWhatsAppWebhook} from './whatsapp-routes.mjs';
+import {handleRazorpayWebhook} from './razorpay-topups.mjs';
 import {enqueueWhatsAppTick,handleWhatsAppQueue} from './whatsapp-queue.mjs';
 import {BEHAVIOR_TICK_QUEUE,handleBehaviorQueue} from './ai-behavior-queue.mjs';
 import {
@@ -175,9 +176,14 @@ export default {
     const landing=await publicLanding(req,env);
     if(landing)return landing;
     const path=new URL(req.url).pathname;
+    // Ignore all untrusted checkout return parameters. The signed webhook and
+    // independent provider reads are the only payment evidence.
+    if(path==='/app/razorpay-return'&&isGet(req))return new Response(null,{status:303,headers:{Location:'/app#wallet','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
     if(path==='/health'&&isGet(req))return json({service:'AR3D AI Calling',status:'foundation'});
     const propertyMedia=await handlePublicPropertyMedia(req,env);
     if(propertyMedia)return propertyMedia;
+    const razorpayWebhook=await handleRazorpayWebhook(req,env);
+    if(razorpayWebhook)return razorpayWebhook;
     const whatsAppWebhook=await handleWhatsAppWebhook(req,env);
     if(whatsAppWebhook)return whatsAppWebhook;
     // A fixed Answer URL is mandatory for a Plivo Voice Application.
