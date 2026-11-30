@@ -172,7 +172,7 @@ test('enabling MFA replaces the pre-enrollment session with a fresh verified ses
   const request=new Request('https://example.test/v1/human/mfa/enable',{method:'POST',
     headers:{cookie:'ar3d_calling_session='+oldSession,origin:'https://example.test','content-type':'application/json'},
     body:JSON.stringify({code})});
-  const result=await handleMfaSettings(request,env,{id:'admin1',globalRole:'super_admin'}, {code});
+  const result=await handleMfaSettings(request,{...env,CONTROL_DB:db},{id:'admin1',globalRole:'super_admin'}, {code});
   assert.equal(result.status,200);
   const body=await result.json();assert.equal(body.enabled,true);assert.equal(body.recoveryCodes.length,8);
   assert.match(result.headers.get('set-cookie'),/ar3d_calling_session=[a-f0-9]{64};.*HttpOnly; Secure; SameSite=Strict/);
