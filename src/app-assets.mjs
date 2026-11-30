@@ -1413,7 +1413,7 @@ function chargebackRecoveryPanel(tenantId,purchaseId){
     if(!pending){
      if(action==='restore'&&!evidence.maximumRestorableSeconds)throw Error('No confirmed previously recovered chargeback reversal is eligible');
      if(!confirm(action==='restore'?'Confirm the actual returned settlement and reviewed cumulative remaining loss. Only earlier recovered credits can be restored; processed refunds remain excluded. Confirm no previous manual restoration was made.':'Confirm actual cumulative bank/merchant settlement loss, net of overlapping refunds and chargebacks. Confirm that any previous manual deductions have been reconciled. Only uncommitted credits may be recovered.'))return;
-     pending={tenantId,purchaseId,action,disputeIds:evidence.disputes.map(x=>x.id),recoveryId:crypto.randomUUID(),netLossPaise,expectedEvidenceDigest:evidence.evidenceDigest,expectedRefundedPaise:evidence.processedRefundPaise,expectedRecoveredSeconds:evidence.recoveredSeconds,settlementReference:reference.value.trim(),confirmed:true};
+     pending={tenantId,purchaseId,action,disputeIds:evidence.disputes.map(x=>x.id),recoveryId:crypto.randomUUID(),netLossPaise,expectedEvidenceDigest:evidence.evidenceDigest,expectedRefundedPaise:evidence.processedRefundPaise,expectedRecoveredSeconds:evidence.recoveredSeconds,expectedRecoveryRevision:evidence.recoveryRevision,settlementReference:reference.value.trim(),confirmed:true};
     }
     const r=await api(endpoint,'POST',pending);pending=null;evidence=null;details.replaceChildren();status.textContent='Recorded reviewed adjustment: recovered '+r.appliedDeltaSeconds+' sec; restored '+r.restoredSeconds+' sec. Net recovered '+r.recoveredSeconds+' sec. No provider mutation was initiated.';
    }

@@ -81,7 +81,7 @@ test('recurring checkout is consent-bound, recovered from verified invoices, all
   const cb=(d,u=admin)=>handleRazorpayChargebackRecovery(post('chargeback-recovery',d),f.env,u,{now:now+14000,fetcher});
   const checked=await cb(loss);assert.equal(checked.status,200,await checked.clone().text());const evidence=await checked.json();
   assert.equal(evidence.processedRefundPaise,5900);assert.equal(evidence.providerDeductedPaise,2950);assert.equal(evidence.recoveredSeconds,3000);
-  const recover={...loss,action:'recover',recoveryId:'98765432-1111-4111-8111-111111111111',netLossPaise:8850,expectedRefundedPaise:evidence.processedRefundPaise,expectedEvidenceDigest:evidence.evidenceDigest,expectedRecoveredSeconds:evidence.recoveredSeconds,settlementReference:'Synthetic bank reconciliation',confirmed:true};
+  const recover={...loss,action:'recover',recoveryId:'98765432-1111-4111-8111-111111111111',netLossPaise:8850,expectedRefundedPaise:evidence.processedRefundPaise,expectedEvidenceDigest:evidence.evidenceDigest,expectedRecoveredSeconds:evidence.recoveredSeconds,expectedRecoveryRevision:evidence.recoveryRevision,settlementReference:'Synthetic bank reconciliation',confirmed:true};
   assert.equal((await cb({...recover,netLossPaise:11800})).status,409);assert.equal(wallet(f),3000);
   const applied=await cb(recover);assert.equal(applied.status,201,await applied.clone().text());assert.equal((await applied.json()).appliedDeltaSeconds,1500);assert.equal(wallet(f),1500);
   assert.equal((await cb(recover)).status,200);assert.equal(wallet(f),1500);
@@ -91,9 +91,10 @@ test('recurring checkout is consent-bound, recovered from verified invoices, all
   disputeStatus='won';
   const reversed=await cb(loss);assert.equal(reversed.status,200,await reversed.clone().text());const rev=await reversed.json();
   assert.equal(rev.maximumRestorableSeconds,1500);assert.equal(rev.minimumNetLossPaise,5900);assert.equal(rev.maximumNetLossPaise,5900);
-  const restore={...recover,action:'restore',recoveryId:'98765432-1111-4111-8111-111111111112',netLossPaise:5900,expectedRefundedPaise:rev.processedRefundPaise,expectedEvidenceDigest:rev.evidenceDigest,expectedRecoveredSeconds:rev.recoveredSeconds,settlementReference:'Synthetic confirmed returned settlement'};
+  const restore={...recover,action:'restore',recoveryId:'98765432-1111-4111-8111-111111111112',netLossPaise:5900,expectedRefundedPaise:rev.processedRefundPaise,expectedEvidenceDigest:rev.evidenceDigest,expectedRecoveredSeconds:rev.recoveredSeconds,expectedRecoveryRevision:rev.recoveryRevision,settlementReference:'Synthetic confirmed returned settlement'};
   assert.equal((await cb({...restore,netLossPaise:0})).status,409);
   assert.equal((await cb({...restore,expectedRecoveredSeconds:3000})).status,409);
+  assert.equal((await cb({...restore,expectedRecoveryRevision:0})).status,409);
   assert.equal((await cb(restore,actor)).status,403);
   const restored=await cb(restore);assert.equal(restored.status,201,await restored.clone().text());assert.equal((await restored.json()).restoredSeconds,1500);assert.equal(wallet(f),3000);
   assert.equal((await cb(restore)).status,200);assert.equal(wallet(f),3000);
@@ -102,7 +103,8 @@ test('recurring checkout is consent-bound, recovered from verified invoices, all
   // A subsequent genuine loss can be recovered at the same net target.
   disputeStatus='lost';
   const again=(await (await cb(loss)).json());
-  const reLoss={...recover,recoveryId:'98765432-1111-4111-8111-111111111114',expectedRecoveredSeconds:again.recoveredSeconds,expectedEvidenceDigest:again.evidenceDigest,settlementReference:'Synthetic later bank loss review'};
+  const reLoss={...recover,recoveryId:'98765432-1111-4111-8111-111111111114',expectedRecoveredSeconds:again.recoveredSeconds,expectedRecoveryRevision:again.recoveryRevision,expectedEvidenceDigest:again.evidenceDigest,settlementReference:'Synthetic later bank loss review'};
+  assert.equal((await cb({...reLoss,expectedRecoveryRevision:evidence.recoveryRevision})).status,409);assert.equal(wallet(f),3000);
   const reApplied=await cb(reLoss);assert.equal(reApplied.status,201,await reApplied.clone().text());assert.equal((await reApplied.json()).appliedDeltaSeconds,1500);assert.equal(wallet(f),1500);
   f.c.db.prepare('INSERT INTO tenant_minute_holds(tenant_id,job_id,reserved_seconds,created_at) VALUES(?,?,?,?)').run(tid,'synthetic-held',1500,at);
   refunds.push({entity:'refund',id:'rfnd_SyntheticB',payment_id:payment.id,currency:'INR',amount:5900,status:'processed'});

@@ -115,10 +115,12 @@ export async function reconcileRefundJob(db,env,c,job,{now,fetcher,vendor}){
  return result.pendingSeconds>0?{outcome:'pending_credits',delay:3600000}:{outcome:'recovered',delay:null};
 }
 
-async function recoveredSeconds(db,purchaseId){
- const r=await db.prepare("SELECT COALESCE((SELECT SUM(applied_delta_seconds) FROM razorpay_refund_recoveries WHERE purchase_id=? AND state='applied'),0)+COALESCE((SELECT SUM(applied_delta_seconds) FROM razorpay_chargeback_recoveries WHERE purchase_id=?),0)+COALESCE((SELECT SUM(delta_seconds) FROM razorpay_chargeback_adjustments WHERE purchase_id=?),0) AS n").bind(purchaseId,purchaseId,purchaseId).first();
- return r.n;
+async function recoveryPosition(db,purchaseId){
+ const r=await db.prepare("SELECT COALESCE((SELECT SUM(applied_delta_seconds) FROM razorpay_refund_recoveries WHERE purchase_id=? AND state='applied'),0)+COALESCE((SELECT SUM(applied_delta_seconds) FROM razorpay_chargeback_recoveries WHERE purchase_id=?),0)+COALESCE((SELECT SUM(delta_seconds) FROM razorpay_chargeback_adjustments WHERE purchase_id=?),0) AS n,(SELECT COUNT(*) FROM razorpay_refund_recoveries WHERE purchase_id=? AND state='applied')+(SELECT COUNT(*) FROM razorpay_chargeback_recoveries WHERE purchase_id=?)+(SELECT COUNT(*) FROM razorpay_chargeback_adjustments WHERE purchase_id=?) AS revision").bind(purchaseId,purchaseId,purchaseId,purchaseId,purchaseId,purchaseId).first();
+ if(!Number.isSafeInteger(r?.n)||r.n<0||!Number.isSafeInteger(r?.revision)||r.revision<0)throw Error('invalid net recovery position');
+ return r;
 }
+async function recoveredSeconds(db,purchaseId){return (await recoveryPosition(db,purchaseId)).n}
 const safeReference=v=>typeof v==='string'&&v.length>=8&&v.length<=160&&v.trim()===v&&!/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(v);
 const mfaSql="EXISTS(SELECT 1 FROM human_users u JOIN human_sessions s ON s.user_id=u.id JOIN human_mfa_settings m ON m.user_id=u.id WHERE u.id=? AND u.global_role='super_admin' AND u.status='active' AND s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND m.enabled_at IS NOT NULL AND s.created_at>=m.enabled_at)";
 // Known dispute IDs cannot be omitted to reduce a reviewed net loss. This
@@ -143,7 +145,7 @@ export async function handleChargebackRecovery(req,env,user,{now,fetcher,c,vendo
   let d;try{if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return fail('invalid request');d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,4096)))}catch{return fail('invalid request')}
   if(typeof d?.tenantId!=='string'||!UUID.test(d.tenantId)||typeof d.purchaseId!=='string'||!UUID.test(d.purchaseId)||!['verify','recover','restore'].includes(d.action)||!Array.isArray(d.disputeIds)||d.disputeIds.length<1||d.disputeIds.length>5||d.disputeIds.some(x=>!id(x,'disp_'))||new Set(d.disputeIds).size!==d.disputeIds.length)return fail('invalid chargeback review');
   const baseKeys=['tenantId','purchaseId','action','disputeIds'];
-  if(d.action==='verify'?!exact(d,baseKeys):!exact(d,[...baseKeys,'recoveryId','netLossPaise','expectedEvidenceDigest','expectedRefundedPaise','expectedRecoveredSeconds','settlementReference','confirmed'])||typeof d.recoveryId!=='string'||!UUID.test(d.recoveryId)||!Number.isSafeInteger(d.netLossPaise)||!Number.isSafeInteger(d.expectedRefundedPaise)||!Number.isSafeInteger(d.expectedRecoveredSeconds)||d.expectedRecoveredSeconds<0||typeof d.expectedEvidenceDigest!=='string'||!/^[a-f0-9]{64}$/.test(d.expectedEvidenceDigest)||!safeReference(d.settlementReference)||d.confirmed!==true)return fail('reviewed net settlement confirmation required');
+  if(d.action==='verify'?!exact(d,baseKeys):!exact(d,[...baseKeys,'recoveryId','netLossPaise','expectedEvidenceDigest','expectedRefundedPaise','expectedRecoveredSeconds','expectedRecoveryRevision','settlementReference','confirmed'])||typeof d.recoveryId!=='string'||!UUID.test(d.recoveryId)||!Number.isSafeInteger(d.netLossPaise)||!Number.isSafeInteger(d.expectedRefundedPaise)||!Number.isSafeInteger(d.expectedRecoveredSeconds)||d.expectedRecoveredSeconds<0||!Number.isSafeInteger(d.expectedRecoveryRevision)||d.expectedRecoveryRevision<0||typeof d.expectedEvidenceDigest!=='string'||!/^[a-f0-9]{64}$/.test(d.expectedEvidenceDigest)||!safeReference(d.settlementReference)||d.confirmed!==true)return fail('reviewed net settlement confirmation required');
   const p=await source(db,d.tenantId,d.purchaseId);
   if(!p||p.account_id!==c.account)return fail('verified gateway purchase not found',404);
   const known=await knownDisputes(db,p);
@@ -158,14 +160,14 @@ export async function handleChargebackRecovery(req,env,user,{now,fetcher,c,vendo
   const deducted=evidence.reduce((a,x)=>a+x.deductedPaise,0),maximum=Math.min(p.paid_paise,v.total+deducted),minimum=Math.max(v.total,Math.min(p.paid_paise,Math.max(...evidence.map(x=>x.deductedPaise))));
   const historical=await priorLostDisputes(db,p);
   const won=evidence.filter(x=>x.status==='won'&&historical.some(h=>h.id===x.id&&h.amount===x.amountPaise&&h.deducted>0)).map(x=>x.id);
-  const recovered=await recoveredSeconds(db,p.id),pos=await minutePosition(db,p.tenant_id);
+  const recovery=await recoveryPosition(db,p.id),recovered=recovery.n,pos=await minutePosition(db,p.tenant_id);
   const proportional=amount=>Number(BigInt(p.purchased_seconds)*BigInt(amount)/BigInt(p.paid_paise));
-  const details={purchaseId:p.id,paymentId:p.payment_id,paidPaise:p.paid_paise,processedRefundPaise:v.total,providerDeductedPaise:deducted,minimumNetLossPaise:minimum,maximumNetLossPaise:maximum,evidenceDigest:digest,disputes:evidence,knownDisputeIds:known,reversedDisputeIds:won,recoveredSeconds:recovered,maximumRestorableSeconds:won.length?Math.max(0,recovered-proportional(minimum)):0,uncommittedSeconds:pos.uncommittedSeconds,bankSettlementAutomaticallyVerified:false,walletChanged:false};
+  const details={purchaseId:p.id,paymentId:p.payment_id,paidPaise:p.paid_paise,processedRefundPaise:v.total,providerDeductedPaise:deducted,minimumNetLossPaise:minimum,maximumNetLossPaise:maximum,evidenceDigest:digest,disputes:evidence,knownDisputeIds:known,reversedDisputeIds:won,recoveredSeconds:recovered,recoveryRevision:recovery.revision,maximumRestorableSeconds:won.length?Math.max(0,recovered-proportional(minimum)):0,uncommittedSeconds:pos.uncommittedSeconds,bankSettlementAutomaticallyVerified:false,walletChanged:false};
   if(d.action==='verify')return json(details);
   if(d.expectedRefundedPaise!==v.total||d.expectedEvidenceDigest!==digest||d.netLossPaise<minimum||d.netLossPaise>maximum)return fail('provider evidence or reviewed cumulative net loss changed',409);
   const prior=await db.prepare('SELECT * FROM razorpay_chargeback_adjustments WHERE id=?').bind(d.recoveryId).first();
   if(prior){
-   if(prior.purchase_id!==p.id||prior.tenant_id!==p.tenant_id||prior.actor!==user.id||prior.net_loss_paise!==d.netLossPaise||prior.evidence_digest!==digest||prior.settlement_ref!==d.settlementReference||prior.refunded_paise!==v.total||prior.previous_recovered_seconds!==d.expectedRecoveredSeconds||(prior.delta_seconds<0)!==(d.action==='restore'))return fail('adjustment request changed',409);
+   if(prior.purchase_id!==p.id||prior.tenant_id!==p.tenant_id||prior.actor!==user.id||prior.net_loss_paise!==d.netLossPaise||prior.evidence_digest!==digest||prior.settlement_ref!==d.settlementReference||prior.refunded_paise!==v.total||prior.previous_recovered_seconds!==d.expectedRecoveredSeconds||prior.previous_revision!==d.expectedRecoveryRevision||(prior.delta_seconds<0)!==(d.action==='restore'))return fail('adjustment request changed',409);
    return json({...details,recoveryId:prior.id,appliedDeltaSeconds:Math.max(0,prior.delta_seconds),restoredSeconds:Math.max(0,-prior.delta_seconds),replayed:true});
   }
   // Historical request IDs remain reserved and readable, not reusable.
@@ -174,15 +176,15 @@ export async function handleChargebackRecovery(req,env,user,{now,fetcher,c,vendo
    if(d.action!=='recover'||legacy.purchase_id!==p.id||legacy.tenant_id!==p.tenant_id||legacy.actor!==user.id||legacy.net_loss_paise!==d.netLossPaise||legacy.evidence_digest!==digest||legacy.settlement_ref!==d.settlementReference||legacy.refunded_paise!==v.total||legacy.target_seconds-legacy.applied_delta_seconds!==d.expectedRecoveredSeconds)return fail('historical recovery request changed',409);
    return json({...details,recoveryId:legacy.id,appliedDeltaSeconds:legacy.applied_delta_seconds,restoredSeconds:0,replayed:true});
   }
-  if(recovered!==d.expectedRecoveredSeconds)return fail('wallet recovery position changed; verify again',409);
+  if(recovered!==d.expectedRecoveredSeconds||recovery.revision!==d.expectedRecoveryRevision)return fail('wallet recovery position changed; verify again',409);
   const target=proportional(d.netLossPaise),delta=target-recovered;
   if(d.action==='recover'&&(delta<=0||deducted===0))return fail('No additional verified chargeback recovery; use restoration only for a confirmed reversal',409);
   if(d.action==='restore'&&(delta>=0||!won.length))return fail('No eligible previously recovered chargeback is confirmed won; no restoration applied',409);
   if(delta>pos.uncommittedSeconds)return fail('Insufficient uncommitted minutes; no wallet recovery applied',409);
   // Exact reviewed recovery position, current refund floor, complete known
   // dispute set and ledger mutation are checked in one database statement.
-  const saved=await db.prepare("INSERT INTO razorpay_chargeback_adjustments(id,purchase_id,tenant_id,account_id,payment_id,refunded_paise,deducted_paise,net_loss_paise,previous_recovered_seconds,target_seconds,delta_seconds,evidence_json,evidence_digest,settlement_ref,actor,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE "+mfaSql+" AND NOT EXISTS(SELECT 1 FROM razorpay_chargeback_recoveries WHERE purchase_id=? AND settlement_ref=?) ON CONFLICT DO NOTHING RETURNING id").bind(d.recoveryId,p.id,p.tenant_id,c.account,p.payment_id,v.total,deducted,d.netLossPaise,recovered,target,delta,encoded,digest,d.settlementReference,user.id,iso(now),user.id,user.token_hash,now,p.id,d.settlementReference).first();
+  const saved=await db.prepare("INSERT INTO razorpay_chargeback_adjustments(id,purchase_id,tenant_id,account_id,payment_id,refunded_paise,deducted_paise,net_loss_paise,previous_revision,previous_recovered_seconds,target_seconds,delta_seconds,evidence_json,evidence_digest,settlement_ref,actor,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE "+mfaSql+" AND NOT EXISTS(SELECT 1 FROM razorpay_chargeback_recoveries WHERE purchase_id=? AND settlement_ref=?) ON CONFLICT DO NOTHING RETURNING id").bind(d.recoveryId,p.id,p.tenant_id,c.account,p.payment_id,v.total,deducted,d.netLossPaise,recovery.revision,recovered,target,delta,encoded,digest,d.settlementReference,user.id,iso(now),user.id,user.token_hash,now,p.id,d.settlementReference).first();
   if(!saved)return fail('settlement reference already recorded or authorization changed; refresh',409);
-  return json({...details,recoveryId:saved.id,reviewedNetLossPaise:d.netLossPaise,appliedDeltaSeconds:Math.max(0,delta),restoredSeconds:Math.max(0,-delta),recoveredSeconds:target,walletChanged:true},201);
+  return json({...details,recoveryId:saved.id,reviewedNetLossPaise:d.netLossPaise,appliedDeltaSeconds:Math.max(0,delta),restoredSeconds:Math.max(0,-delta),recoveredSeconds:target,recoveryRevision:recovery.revision+1,walletChanged:true},201);
  }catch{console.error('Reviewed chargeback adjustment pending');return fail('Chargeback settlement not confirmed; refresh and review before retrying',503)}
 }

@@ -71,7 +71,7 @@ export const REQUIRED_COLUMNS = Object.freeze({
     provider_cost_reconciliations: Object.freeze(['tenant_id','job_id','provider','currency','actual_micros','journal_id','evidence_ref','actor','created_at']),
     provider_cost_reservations: Object.freeze(['tenant_id','job_id','reserved_seconds','plivo_currency','plivo_micros','sarvam_currency','sarvam_micros','created_at']),
     provider_safety_events: Object.freeze(['sequence','provider','kind','code','evidence_ref','actor','created_at']),
-    razorpay_chargeback_adjustments: Object.freeze(['id','purchase_id','tenant_id','account_id','payment_id','refunded_paise','deducted_paise','net_loss_paise','previous_recovered_seconds','target_seconds','delta_seconds','evidence_json','evidence_digest','settlement_ref','actor','created_at']),
+    razorpay_chargeback_adjustments: Object.freeze(['id','purchase_id','tenant_id','account_id','payment_id','refunded_paise','deducted_paise','net_loss_paise','previous_revision','previous_recovered_seconds','target_seconds','delta_seconds','evidence_json','evidence_digest','settlement_ref','actor','created_at']),
     razorpay_chargeback_recoveries: Object.freeze(['id','purchase_id','tenant_id','account_id','payment_id','refunded_paise','deducted_paise','net_loss_paise','target_seconds','applied_delta_seconds','evidence_json','evidence_digest','settlement_ref','actor','created_at']),
     razorpay_reconcile_jobs: Object.freeze(['kind','object_id','tenant_id','account_id','due_ms','generation','attempts','lease_id','lease_until','last_outcome','checked_ms']),
     razorpay_subscription_adjustment_events: Object.freeze(['account_id','event_digest','charge_id','tenant_id','payment_id','object_id','kind','amount_paise','provider_created_at','received_at']),
@@ -349,7 +349,7 @@ export function checkCreditPackageTriggers(records){
 }
 export const REQUIRED_CHARGEBACK_ADJUSTMENT_TRIGGERS=Object.freeze({
  trg_razorpay_legacy_chargeback_freeze:['before insert on razorpay_chargeback_recoveries','raise(abort'],
- trg_razorpay_chargeback_adjustment_insert:['before insert on razorpay_chargeback_adjustments','new.previous_recovered_seconds<>coalesce','new.refunded_paise<>coalesce','sum(a.delta_seconds)','p.tenant_id=new.tenant_id','new.target_seconds=(p.purchased_seconds*new.net_loss_paise)/p.paid_paise',"json_extract(x.value,'$.status')='won'",'raise(abort'],
+ trg_razorpay_chargeback_adjustment_insert:['before insert on razorpay_chargeback_adjustments','new.previous_revision<>','new.previous_recovered_seconds<>coalesce','new.refunded_paise<>coalesce','sum(a.delta_seconds)','p.tenant_id=new.tenant_id','new.target_seconds=(p.purchased_seconds*new.net_loss_paise)/p.paid_paise',"json_extract(x.value,'$.status')='won'",'raise(abort'],
  trg_razorpay_chargeback_adjustment_update:['before update on razorpay_chargeback_adjustments','raise(abort'],
  trg_razorpay_chargeback_adjustment_delete:['before delete on razorpay_chargeback_adjustments','raise(abort'],
  trg_razorpay_chargeback_adjustment_ledger:['after insert on razorpay_chargeback_adjustments','insert into tenant_minute_ledger','-new.delta_seconds',"then 'allocation' else 'recovery'"]

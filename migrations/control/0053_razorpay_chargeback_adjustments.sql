@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS razorpay_chargeback_adjustments (
  refunded_paise INTEGER NOT NULL CHECK(typeof(refunded_paise)='integer' AND refunded_paise>=0),
  deducted_paise INTEGER NOT NULL CHECK(typeof(deducted_paise)='integer' AND deducted_paise BETWEEN 0 AND 5000000000),
  net_loss_paise INTEGER NOT NULL CHECK(typeof(net_loss_paise)='integer' AND net_loss_paise>=refunded_paise AND net_loss_paise<=refunded_paise+deducted_paise),
+ previous_revision INTEGER NOT NULL CHECK(typeof(previous_revision)='integer' AND previous_revision>=0),
  previous_recovered_seconds INTEGER NOT NULL CHECK(typeof(previous_recovered_seconds)='integer' AND previous_recovered_seconds BETWEEN 0 AND 999999960),
  target_seconds INTEGER NOT NULL CHECK(typeof(target_seconds)='integer' AND target_seconds BETWEEN 0 AND 999999960),
  delta_seconds INTEGER NOT NULL CHECK(typeof(delta_seconds)='integer' AND delta_seconds<>0 AND delta_seconds=target_seconds-previous_recovered_seconds),
@@ -30,10 +31,12 @@ CREATE TRIGGER IF NOT EXISTS trg_razorpay_chargeback_adjustment_insert BEFORE IN
  EXISTS(SELECT 1 FROM razorpay_topup_links t WHERE t.topup_id=p.id AND t.tenant_id=p.tenant_id AND t.account_id=NEW.account_id AND t.state='credited' AND t.payment_id=NEW.payment_id)
  OR EXISTS(SELECT 1 FROM razorpay_subscription_charges c JOIN razorpay_subscriptions s ON s.id=c.subscription_id AND s.tenant_id=c.tenant_id WHERE c.id=p.id AND c.tenant_id=p.tenant_id AND s.account_id=NEW.account_id AND c.state='credited' AND c.payment_id=NEW.payment_id)))
  OR NEW.refunded_paise<>COALESCE((SELECT MAX(r.refunded_paise) FROM razorpay_refund_recoveries r WHERE r.purchase_id=NEW.purchase_id),0)
+ OR NEW.previous_revision<>(SELECT COUNT(*) FROM razorpay_refund_recoveries r WHERE r.purchase_id=NEW.purchase_id AND r.state='applied')+(SELECT COUNT(*) FROM razorpay_chargeback_recoveries c WHERE c.purchase_id=NEW.purchase_id)+(SELECT COUNT(*) FROM razorpay_chargeback_adjustments a WHERE a.purchase_id=NEW.purchase_id)
  OR NEW.previous_recovered_seconds<>COALESCE((SELECT SUM(r.applied_delta_seconds) FROM razorpay_refund_recoveries r WHERE r.purchase_id=NEW.purchase_id AND r.state='applied'),0)+COALESCE((SELECT SUM(c.applied_delta_seconds) FROM razorpay_chargeback_recoveries c WHERE c.purchase_id=NEW.purchase_id),0)+COALESCE((SELECT SUM(a.delta_seconds) FROM razorpay_chargeback_adjustments a WHERE a.purchase_id=NEW.purchase_id),0)
  OR NOT EXISTS(SELECT 1 FROM human_users u WHERE u.id=NEW.actor AND u.status='active' AND u.global_role='super_admin')
  OR EXISTS(SELECT 1 FROM json_each(NEW.evidence_json) e WHERE
  json_type(e.value,'$.id') IS NOT 'text' OR substr(json_extract(e.value,'$.id'),1,5)<>'disp_' OR
+ json_type(e.value,'$.phase') IS NOT 'text' OR json_extract(e.value,'$.phase') NOT IN('fraud','retrieval','chargeback','pre_arbitration','arbitration') OR
  json_type(e.value,'$.status') IS NOT 'text' OR json_extract(e.value,'$.status') NOT IN('lost','won','closed') OR
  json_type(e.value,'$.amountPaise') IS NOT 'integer' OR json_extract(e.value,'$.amountPaise')<1 OR
  json_extract(e.value,'$.amountPaise')>(SELECT paid_paise FROM tenant_credit_purchases WHERE id=NEW.purchase_id) OR
