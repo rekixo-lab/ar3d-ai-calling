@@ -16,7 +16,7 @@ test('recurring checkout is consent-bound, recovered from verified invoices, all
   f.c.db.prepare('INSERT INTO human_sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)').run(actor.token_hash,actor.id,at,now+86400000);
   Object.assign(f.env,{AR3D_RAZORPAY_KEY_ID:'rzp_live_Synthetic123',AR3D_RAZORPAY_KEY_SECRET:'synthetic-key-secret-only',AR3D_RAZORPAY_WEBHOOK_SECRET:secret,AR3D_RAZORPAY_ACCOUNT_ID:account,AR3D_RAZORPAY_LIVE_ENABLED:'true'});
   f.c.db.prepare('INSERT INTO razorpay_monthly_plans(id,account_id,provider_plan_id,name,amount_paise,purchased_seconds,total_count,verified_at,created_by) VALUES(?,?,?,?,?,?,?,?,?)').run(plan,account,'plan_Synthetic','Monthly',11800,6000,3,at,admin.id);
-  let sub=null,creates=0,cancels=0,invoice=null,payment=null,refunds=[];
+  let sub=null,creates=0,cancels=0,invoice=null,payment=null,refunds=[],disputeStatus='lost';
   const fetcher=async(url,o)=>{
    assert.equal(o.redirect,'manual');
    if(url.endsWith('/plans/plan_Synthetic'))return Response.json({id:'plan_Synthetic',entity:'plan',period:'monthly',interval:1,item:{amount:11800,currency:'INR'}});
@@ -31,7 +31,7 @@ test('recurring checkout is consent-bound, recovered from verified invoices, all
    if(url.endsWith('/invoices/inv_Synthetic'))return Response.json(invoice);
    if(url.endsWith('/payments/pay_Subscription/refunds?count=20&skip=0'))return Response.json({entity:'collection',count:refunds.length,items:refunds});
    if(url.endsWith('/payments/pay_Subscription'))return Response.json(payment);
-   if(url.endsWith('/disputes/disp_SyntheticLoss'))return Response.json({id:'disp_SyntheticLoss',entity:'dispute',payment_id:payment.id,currency:'INR',amount:2950,amount_deducted:2950,status:'lost',phase:'chargeback'});
+   if(url.endsWith('/disputes/disp_SyntheticLoss'))return Response.json({id:'disp_SyntheticLoss',entity:'dispute',payment_id:payment.id,currency:'INR',amount:2950,amount_deducted:disputeStatus==='lost'?2950:0,status:disputeStatus,phase:'chargeback'});
    throw Error('unexpected provider request');
   };
   const call=(d=data,u=actor,stamp=now+2000)=>handleRazorpaySubscriptions(request(d),f.env,u,{now:stamp,fetcher});
@@ -81,10 +81,29 @@ test('recurring checkout is consent-bound, recovered from verified invoices, all
   const cb=(d,u=admin)=>handleRazorpayChargebackRecovery(post('chargeback-recovery',d),f.env,u,{now:now+14000,fetcher});
   const checked=await cb(loss);assert.equal(checked.status,200,await checked.clone().text());const evidence=await checked.json();
   assert.equal(evidence.processedRefundPaise,5900);assert.equal(evidence.providerDeductedPaise,2950);assert.equal(evidence.recoveredSeconds,3000);
-  const recover={...loss,action:'recover',recoveryId:'98765432-1111-4111-8111-111111111111',netLossPaise:8850,expectedRefundedPaise:evidence.processedRefundPaise,expectedEvidenceDigest:evidence.evidenceDigest,settlementReference:'Synthetic bank reconciliation',confirmed:true};
+  const recover={...loss,action:'recover',recoveryId:'98765432-1111-4111-8111-111111111111',netLossPaise:8850,expectedRefundedPaise:evidence.processedRefundPaise,expectedEvidenceDigest:evidence.evidenceDigest,expectedRecoveredSeconds:evidence.recoveredSeconds,settlementReference:'Synthetic bank reconciliation',confirmed:true};
   assert.equal((await cb({...recover,netLossPaise:11800})).status,409);assert.equal(wallet(f),3000);
   const applied=await cb(recover);assert.equal(applied.status,201,await applied.clone().text());assert.equal((await applied.json()).appliedDeltaSeconds,1500);assert.equal(wallet(f),1500);
   assert.equal((await cb(recover)).status,200);assert.equal(wallet(f),1500);
+  // Provider state alone is never enough to restore. Keep the processed
+  // refund floor and use a unique reviewed settlement reference and CAS.
+  disputeStatus='under_review';assert.equal((await cb(loss)).status,409);assert.equal(wallet(f),1500);
+  disputeStatus='won';
+  const reversed=await cb(loss);assert.equal(reversed.status,200,await reversed.clone().text());const rev=await reversed.json();
+  assert.equal(rev.maximumRestorableSeconds,1500);assert.equal(rev.minimumNetLossPaise,5900);assert.equal(rev.maximumNetLossPaise,5900);
+  const restore={...recover,action:'restore',recoveryId:'98765432-1111-4111-8111-111111111112',netLossPaise:5900,expectedRefundedPaise:rev.processedRefundPaise,expectedEvidenceDigest:rev.evidenceDigest,expectedRecoveredSeconds:rev.recoveredSeconds,settlementReference:'Synthetic confirmed returned settlement'};
+  assert.equal((await cb({...restore,netLossPaise:0})).status,409);
+  assert.equal((await cb({...restore,expectedRecoveredSeconds:3000})).status,409);
+  assert.equal((await cb(restore,actor)).status,403);
+  const restored=await cb(restore);assert.equal(restored.status,201,await restored.clone().text());assert.equal((await restored.json()).restoredSeconds,1500);assert.equal(wallet(f),3000);
+  assert.equal((await cb(restore)).status,200);assert.equal(wallet(f),3000);
+  assert.equal((await cb({...restore,recoveryId:'98765432-1111-4111-8111-111111111113'})).status,409);assert.equal(wallet(f),3000);
+  assert.equal((await hook(refundEvent(refunds[0]),now+14500)).status,200);assert.equal(wallet(f),3000);
+  // A subsequent genuine loss can be recovered at the same net target.
+  disputeStatus='lost';
+  const again=(await (await cb(loss)).json());
+  const reLoss={...recover,recoveryId:'98765432-1111-4111-8111-111111111114',expectedRecoveredSeconds:again.recoveredSeconds,expectedEvidenceDigest:again.evidenceDigest,settlementReference:'Synthetic later bank loss review'};
+  const reApplied=await cb(reLoss);assert.equal(reApplied.status,201,await reApplied.clone().text());assert.equal((await reApplied.json()).appliedDeltaSeconds,1500);assert.equal(wallet(f),1500);
   f.c.db.prepare('INSERT INTO tenant_minute_holds(tenant_id,job_id,reserved_seconds,created_at) VALUES(?,?,?,?)').run(tid,'synthetic-held',1500,at);
   refunds.push({entity:'refund',id:'rfnd_SyntheticB',payment_id:payment.id,currency:'INR',amount:5900,status:'processed'});
   payment.amount_refunded=11800;payment.refund_status='full';payment.status='refunded';
@@ -93,8 +112,10 @@ test('recurring checkout is consent-bound, recovered from verified invoices, all
   const retry=await runRazorpayRecoveryTick(f.env,{now:now+16000,fetcher});assert.equal(retry.processed,1);assert.equal(retry.kind,'refund');assert.equal(wallet(f),0);assert.equal(purchaseCount(f),1);
   assert.equal((await hook(refundEvent(refunds[1]),now+17000)).status,200);assert.equal(wallet(f),0);
   const status=await handleRazorpayRecoveryStatus(new Request(base+'/v1/human/credits/billing-recovery?tenantId='+tid),f.env,admin,{now:now+17000});assert.equal(status.status,200);assert.ok((await status.json()).jobs.some(x=>x.kind==='refund'));
-  assert.throws(()=>f.c.db.exec("UPDATE razorpay_chargeback_recoveries SET applied_delta_seconds=0"),/immutable chargeback recovery/);
+  assert.throws(()=>f.c.db.exec("UPDATE razorpay_chargeback_adjustments SET delta_seconds=0"),/immutable chargeback adjustment/);
+  assert.throws(()=>f.c.db.exec("DELETE FROM razorpay_chargeback_adjustments"),/immutable chargeback adjustment/);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM razorpay_chargeback_adjustments').get().n,3);
   assert.throws(()=>f.c.db.exec("DELETE FROM razorpay_subscription_adjustment_events"),/immutable recurring adjustment/);
-  assert.equal(f.c.db.prepare("SELECT COUNT(*) AS n FROM tenant_minute_ledger WHERE kind='recovery'").get().n,3);
+  assert.equal(f.c.db.prepare("SELECT COUNT(*) AS n FROM tenant_minute_ledger WHERE kind='recovery'").get().n,4);
  }finally{f.close()}
 });

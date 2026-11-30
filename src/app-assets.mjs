@@ -1393,24 +1393,33 @@ function creditGstDraftPanel(tenantId,id){
  return box;
 }
 function chargebackRecoveryPanel(tenantId,purchaseId){
- const box=div('stack'),ids=node('input',{class:'field',type:'text',maxlength:'410','aria-label':'Lost dispute IDs separated by commas'}),loss=node('input',{class:'field',type:'text',maxlength:'12','aria-label':'Accountant-reviewed combined net loss INR'}),reference=node('input',{class:'field',type:'text',maxlength:'160','aria-label':'Bank settlement reconciliation reference'}),status=node('p',{class:'note',role:'status'});
+ const box=div('stack'),ids=node('input',{class:'field',type:'text',maxlength:'410','aria-label':'All known Razorpay dispute IDs separated by commas'}),loss=node('input',{class:'field',type:'text',maxlength:'12','aria-label':'Accountant-reviewed combined net loss INR'}),reference=node('input',{class:'field',type:'text',maxlength:'160','aria-label':'Unique bank settlement reconciliation review reference'}),status=node('p',{class:'note',role:'status'}),details=div('stack');
  const endpoint='/v1/human/credits/chargeback-recovery',fmt=p=>'₹'+(p/100).toFixed(2);let evidence=null,busy=false,pending=null;
  const disputeIds=()=>ids.value.split(',').map(x=>x.trim()).filter(Boolean);
- async function work(apply){
-  if(busy)return;busy=true;try{
-   if(!apply){
-    evidence=await api(endpoint,'POST',{tenantId,purchaseId,action:'verify',disputeIds:disputeIds()});pending=null;
-    status.textContent='Processed refunds '+fmt(evidence.processedRefundPaise)+' · reported dispute deductions '+fmt(evidence.providerDeductedPaise)+' · reviewed combined net loss must be '+fmt(evidence.minimumNetLossPaise)+' to '+fmt(evidence.maximumNetLossPaise)+'. Already recovered '+evidence.recoveredSeconds+' sec.';
+ async function work(action){
+  if(busy)return;busy=true;for(const button of box.querySelectorAll('button'))button.disabled=true;
+  try{
+   if(action==='verify'){
+    if(pending&&!confirm('Discard the pending request? First check the current wallet position and settlement records; an uncertain request may already have been applied.'))return;
+    evidence=null;pending=null;details.replaceChildren();
+    evidence=await api(endpoint,'POST',{tenantId,purchaseId,action,disputeIds:disputeIds()});
+    details.replaceChildren(node('p',{text:'Processed refunds '+fmt(evidence.processedRefundPaise)+' · current reported chargeback deductions '+fmt(evidence.providerDeductedPaise)}),node('p',{text:'Reviewed cumulative net loss must be '+fmt(evidence.minimumNetLossPaise)+' to '+fmt(evidence.maximumNetLossPaise)+'. Net recovered '+evidence.recoveredSeconds+' sec.'}),node('p',{text:'Maximum potentially restorable '+evidence.maximumRestorableSeconds+' sec · previously lost disputes now won: '+(evidence.reversedDisputeIds.join(', ')||'none')}),...evidence.disputes.map(x=>node('p',{class:'muted',text:x.id+' · '+x.status+' · '+fmt(x.deductedPaise)})));
+    status.textContent='Review actual bank settlement, all prior adjustments and any refund overlap before applying.';
    }else{
-    if(!evidence)throw Error('Verify matching lost disputes first');
+    if(!evidence)throw Error('Verify all known matching final disputes first');
+    if(pending&&pending.action!==action)throw Error('An earlier request is unresolved; retry it or verify current position first');
     const raw=loss.value.trim();if(!/^\d{1,8}(?:\.\d{1,2})?$/.test(raw))throw Error('Enter reviewed cumulative net loss in INR');
     const [a,b='']=raw.split('.'),netLossPaise=Number(a)*100+Number(b.padEnd(2,'0'));
-    if(!pending){if(!confirm('Confirm actual cumulative bank/merchant settlement loss, net of overlapping refunds and chargebacks. Confirm that any previous manual deductions have been reconciled. Only uncommitted credits may be recovered.'))return;pending={tenantId,purchaseId,action:'recover',disputeIds:evidence.disputes.map(x=>x.id),recoveryId:crypto.randomUUID(),netLossPaise,expectedEvidenceDigest:evidence.evidenceDigest,expectedRefundedPaise:evidence.processedRefundPaise,settlementReference:reference.value.trim(),confirmed:true}}
-    const r=await api(endpoint,'POST',pending);pending=null;evidence=null;status.textContent='Recorded reviewed recovery: '+r.appliedDeltaSeconds+' sec. No provider refund or dispute acceptance was initiated.';
+    if(!pending){
+     if(action==='restore'&&!evidence.maximumRestorableSeconds)throw Error('No confirmed previously recovered chargeback reversal is eligible');
+     if(!confirm(action==='restore'?'Confirm the actual returned settlement and reviewed cumulative remaining loss. Only earlier recovered credits can be restored; processed refunds remain excluded. Confirm no previous manual restoration was made.':'Confirm actual cumulative bank/merchant settlement loss, net of overlapping refunds and chargebacks. Confirm that any previous manual deductions have been reconciled. Only uncommitted credits may be recovered.'))return;
+     pending={tenantId,purchaseId,action,disputeIds:evidence.disputes.map(x=>x.id),recoveryId:crypto.randomUUID(),netLossPaise,expectedEvidenceDigest:evidence.evidenceDigest,expectedRefundedPaise:evidence.processedRefundPaise,expectedRecoveredSeconds:evidence.recoveredSeconds,settlementReference:reference.value.trim(),confirmed:true};
+    }
+    const r=await api(endpoint,'POST',pending);pending=null;evidence=null;details.replaceChildren();status.textContent='Recorded reviewed adjustment: recovered '+r.appliedDeltaSeconds+' sec; restored '+r.restoredSeconds+' sec. Net recovered '+r.recoveredSeconds+' sec. No provider mutation was initiated.';
    }
-  }catch(e){status.textContent=e.message+'. Refresh before retrying.'}finally{busy=false}
+  }catch(e){status.textContent=e.message+'. Verify current position before another adjustment.'}finally{busy=false;for(const button of box.querySelectorAll('button'))button.disabled=false}
  }
- box.append(node('p',{class:'note',text:'Final lost chargebacks only. A provider-reported deduction is not proof of net bank loss. Verify the actual settlement and refund overlap before confirming. Do not use for a pending dispute or subsequent reversal.'}),lab('Lost dispute IDs',ids),btn('Verify lost disputes and refund overlap',()=>work(false),true),lab('Reviewed cumulative net loss (INR)',loss),lab('Bank / settlement review reference',reference),btn('Apply reviewed net credit recovery',()=>work(true),true),status);
+ box.append(node('p',{class:'note',text:'Verify every known final dispute for this purchase. A provider won status is not proof of returned bank funds. An authorized reviewer must reconcile the actual settlement and refund overlap. Pending or ambiguous disputes cannot change the wallet. Original purchases and adjustments remain immutable.'}),lab('All known dispute IDs',ids),btn('Verify current dispute and refund evidence',()=>work('verify'),true),details,lab('Reviewed cumulative net loss (INR)',loss),lab('Unique settlement review reference',reference),btn('Apply reviewed net credit recovery',()=>work('recover'),true),btn('Restore verified reversed chargeback credits',()=>work('restore'),true),status);
  return box;
 }
 function billingRecoveryStatusPanel(main,tenantId){
