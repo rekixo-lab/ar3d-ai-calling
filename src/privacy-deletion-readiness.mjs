@@ -55,7 +55,7 @@ export async function handleDeletionReadiness(req,env,user){
   if(!tenant)return fail('tenant not found',404);
   const db=resolveCrmDb(env,tenant),leadId=match[1];
   const lead=await db.prepare(
-   'SELECT id,updated_at,consent_status,dnd_status FROM leads WHERE tenant_id=? AND id=?')
+   'SELECT id,updated_at,mobile_e164,consent_status,dnd_status FROM leads WHERE tenant_id=? AND id=?')
    .bind(tid,leadId).first();
   if(!lead)return fail('lead not found',404);
   const counts=await Promise.all(sources.map(async([,table])=>{
@@ -70,9 +70,15 @@ export async function handleDeletionReadiness(req,env,user){
    db.prepare('SELECT COUNT(*) AS n FROM scripted_call_results r JOIN calling_jobs j ON j.tenant_id=r.tenant_id AND j.id=r.job_id WHERE j.tenant_id=? AND j.lead_id=?').bind(tid,leadId).first(),
    db.prepare('SELECT COUNT(*) AS n FROM verified_provider_call_costs r JOIN calling_jobs j ON j.tenant_id=r.tenant_id AND j.id=r.job_id WHERE j.tenant_id=? AND j.lead_id=?').bind(tid,leadId).first(),
    db.prepare('SELECT COUNT(*) AS n FROM crm_audit_events WHERE tenant_id=? AND target_id=?').bind(tid,leadId).first(),
-   control.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE tenant_id=? AND lead_id=?').bind(tid,leadId).first()
+   control.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE tenant_id=? AND lead_id=?').bind(tid,leadId).first(),
+   db.prepare(`SELECT COUNT(*) AS n FROM whatsapp_event_receipts e WHERE e.tenant_id=? AND e.event_key LIKE 'status:%'
+    AND (json_extract(e.payload_json,'$.recipient') IN (?,substr(?,2))
+      OR json_extract(e.payload_json,'$.id') IN (SELECT provider_message_id FROM whatsapp_messages WHERE tenant_id=? AND lead_id=?))`)
+    .bind(tid,lead.mobile_e164,lead.mobile_e164,tid,leadId).first(),
+   db.prepare("SELECT COUNT(*) AS n FROM whatsapp_event_receipts WHERE tenant_id=? AND event_key LIKE 'batch:%' AND processed_at IS NULL").bind(tid).first()
   ]);
-  for(const [i,name] of ['scriptedCallResults','verifiedProviderCosts','directLeadAuditEvents','phoneSessions'].entries())dependentRecords[name]=Number(related[i]?.n||0);
+  for(const [i,name] of ['scriptedCallResults','verifiedProviderCosts','directLeadAuditEvents','phoneSessions','whatsAppStatusReceipts'].entries())dependentRecords[name]=Number(related[i]?.n||0);
+  const tenantWideBlockers={unresolvedWhatsAppBatchReceipts:Number(related[5]?.n||0)};
   if(tenant.storage_mode==='shared'){
    const [admissions,receipts,closures,dispatches,notices]=await Promise.all([
     db.prepare('SELECT COUNT(*) AS n FROM industry_funded_admissions WHERE tenant_id=? AND lead_id=?').bind(tid,leadId).first(),
@@ -93,7 +99,7 @@ export async function handleDeletionReadiness(req,env,user){
    piiDeleted:false,providerRecordingsDeleted:false,
    contactSuppressionPreserved:dependentRecords.optOutEvents>0||
     lead.consent_status==='denied'||lead.dnd_status==='blocked',
-   dependentRecords,
+   dependentRecords,tenantWideBlockers,
    checksRequired:[
     'approved_retention_and_legal_hold_policy',
     'verified_production_backup_and_isolated_restore',
