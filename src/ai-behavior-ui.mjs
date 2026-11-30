@@ -121,9 +121,9 @@ function customBehaviorPanel(tenantId,content){
   r.renderRules();questionRows.push(r);
  }
  function appendFaq(f){
-  const box=div('card'),question=area('FAQ question',250,2),answer=area('Approved FAQ answer',450,2);question.value=f.question;answer.value=f.answer;
-  const row={box,question,answer};
-  box.append(lab('FAQ question',question),lab('Approved FAQ answer',answer),btn('Remove FAQ',()=>{faqRows.splice(faqRows.indexOf(row),1);renderFaqs();dirtyEdit()},true));
+  const box=div('card'),question=area('FAQ question',250,2),answer=area('Approved FAQ answer',450,2),aliases=area('Alternative customer questions',1931,4);question.value=f.question;answer.value=f.answer;aliases.value=(f.aliases||[]).join('\n');
+  const row={box,question,answer,aliases};
+  box.append(lab('FAQ question',question),lab('Alternative customer questions',aliases),node('p',{class:'muted',text:'Add up to 12 equivalent Hindi, English or Hinglish phrases, one per line. Every phrase plays this same approved answer; duplicate or conflicting aliases are rejected.'}),lab('Approved FAQ answer',answer),btn('Remove FAQ',()=>{faqRows.splice(faqRows.indexOf(row),1);renderFaqs();dirtyEdit()},true));
   faqRows.push(row);
  }
  function renderQuestions(){questions.replaceChildren(...questionRows.map((r,i)=>{r.heading.textContent='Question '+(i+1);return r.box}));refreshConditions()}
@@ -143,7 +143,7 @@ function customBehaviorPanel(tenantId,content){
     field:r.field.value.trim(),text:r.prompt.value.trim(),type:r.type.value,choices:r.type.value==='choice'?r.choices.value.split(',').map(v=>v.trim()).filter(Boolean):[],
     when:r.when.value?{field:r.when.value,equals:r.equals.value.trim()}:null,
     rules:r.rules.map(v=>({equals:v.match.value.trim(),reply:v.reply.value.trim(),action:v.action.value})),retries:Number(r.retries.value),optional:r.optional.checked
-   })),faq:faqRows.map(r=>({question:r.question.value.trim(),answer:r.answer.value.trim()})),closing:closing.value.trim(),
+   })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{})}}),closing:closing.value.trim(),
    voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked}};
  }
  function syncControls(){
@@ -159,7 +159,7 @@ function customBehaviorPanel(tenantId,content){
   openVoice.disabled=busy||dirty||!savedVersion;voiceBox.hidden=dirty||!savedVersion;
   modeHelp.textContent=mode.value==='announcement'?'Information is required. Remove all questions and FAQs.':
    mode.value==='conditional'?'Add at least one condition or answer-specific reply/action.':
-   mode.value==='conversational'?'Add questions and/or approved FAQs. Rehearsal matches FAQs exactly; no unrestricted model or phone call is used.':
+   mode.value==='conversational'?'Add questions and/or approved FAQs with alternative spoken phrases. Rehearsal and recorded calling match approved phrases; no unrestricted AI answer is generated.':
    mode.value==='hybrid'?'Add information followed by at least one question.':'Add at least one question.';
  }
  function show(c){
@@ -204,11 +204,11 @@ function customBehaviorPanel(tenantId,content){
   lab('Calling purpose',purpose),div('formrow',lab('Behavior mode',mode),lab('Custom AI language',language)),modeHelp,
   lab('Custom AI greeting',greeting),lab('Information to speak',information),
   title('Questions — up to 20','h4'),node('p',{class:'muted',text:'Give each answer a unique field name. Conditions may refer only to an earlier question. Never request PINs, OTPs, passwords or private account details.'}),
-  questions,addQuestion,title('Approved questions and answers','h4'),faqs,addFaq,lab('Custom AI closing',closing),
+  questions,addQuestion,title('Client knowledge base — approved questions and answers','h4'),faqs,addFaq,lab('Custom AI closing',closing),
   title('Voice preferences','h4'),node('p',{class:'note',text:'These preferences are versioned. Open saved voice and review to upload or generate static MP3 clips with the selected speaker. Reviewed static calls use recorded answers; live interruption support is still separate.'}),
   div('formrow',lab('Voice delivery preference',delivery),lab('Voice speaking style',style)),lab('Requested voice identifier',speaker),
   div('formrow',lab('Voice speaking speed',pace),lab('Natural pause milliseconds',pause)),node('label',{class:'row'},[barge,'Allow customer interruptions']));
- preview.append(title('Rehearse an exact saved version','h4'),node('p',{class:'muted',text:'Use fictional answers only, one per line. Use yes/no for yes/no questions, a YYYY-MM-DD date for dates, skip for optional questions, and done after conversational FAQs.'}),lab('Fictional custom conversation answers',replies),rehearse,result);
+ preview.append(title('Rehearse an exact saved version','h4'),node('p',{class:'muted',text:'Use fictional answers only, one per line. Use natural Hindi, English or Hinglish yes/no replies, exact numeric amounts, dates with a year, approved alternative FAQ phrases, skip for optional questions, and done after conversational FAQs.'}),lab('Fictional custom conversation answers',replies),rehearse,result);
  editor.append(div('formrow',lab('Custom behavior version',history),copy),historyNote,form,save,preview,openVoice,voiceBox);
  card.append(div('formrow',lab('Saved custom agents',list),create,refresh),status,editor);
  syncControls();work(loadAgents);

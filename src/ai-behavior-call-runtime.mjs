@@ -4,6 +4,7 @@
 import {validateBehaviorConfig} from './ai-behavior-core.mjs';
 import {behaviorVoicePlan} from './ai-behavior-voice-plan.mjs';
 import {sha256hex} from './core.mjs';
+import {behaviorStopRequested,behaviorEndRequested,behaviorRepeatRequested,behaviorSkipRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge} from './ai-behavior-language.mjs';
 const digest=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x);
 const exact=(x,k)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(y=>Object.hasOwn(x,y));
@@ -140,16 +141,18 @@ export async function advanceBehaviorCall(pack,state,input){
  const c=p.config,q=c.questions[view.index],bounded=typeof input.transcript==='string'&&input.transcript.length<=2000&&!bad.test(input.transcript)?input.transcript.trim():'',speech=bounded.length<=160?bounded:'';
  const n=norm(speech);
  let kind='retry',value=null;
- if(bounded&&stop.test(bounded))kind='optout';
+ if(bounded&&(stop.test(bounded)||behaviorStopRequested(bounded)))kind='optout';
  else if(input.technicalFailure)kind='failure';
- else if(end.test(n))kind='end';
+ else if(end.test(n)||behaviorEndRequested(speech))kind='end';
  else {
-  const faq=c.mode==='conversational'?c.faq.findIndex(f=>norm(f.question)===n):-1;
+  const faq=c.mode==='conversational'?matchBehaviorKnowledge(c.faq,speech):-1;
   if(faq>=0){kind='faq';value=faq}
-  else if(q?.optional&&skip.test(n))kind='skip';
-  else if(q&&!repeat.test(n)&&!skip.test(n)){
-   const v=normalized(q,speech);
-   if(v!==null){kind='answer';value=v}
+  else if(q?.optional&&(skip.test(n)||behaviorSkipRequested(speech)))kind='skip';
+  else if(q&&!repeat.test(n)&&!skip.test(n)&&!behaviorRepeatRequested(speech)&&!behaviorSkipRequested(speech)){
+   const v=normalizeBehaviorAnswer(q,speech);
+   // Validate canonical recorded values using the historical event contract.
+   // Old pinned sessions and already stored progress remain readable.
+   if(v!==null&&normalized(q,v)===v){kind='answer';value=v}
   }
  }
  const next={...state,events:[...state.events,{recordingSha256:input.recordingSha256,kind,value}]};

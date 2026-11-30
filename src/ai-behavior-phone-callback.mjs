@@ -76,7 +76,7 @@ async function providerFault(env,provider,status,row,now){
  if([401,402,403].includes(status))await recordProviderFault(env.CONTROL_DB,provider,status,'behavior:'+row.id+':'+row.turn,now);
  if(status===429&&provider==='sarvam')await signalProviderThrottle(env,'sarvam',now);
 }
-async function recognize(env,config,row,record,fetcher,ensure,now){
+async function recognize(env,config,row,record,fetcher,ensure,now,language=row.language){
  const meta=await fetcher('https://api.plivo.com/v1/Account/'+config.authId+'/Recording/'+record+'/',{method:'GET',headers:{Authorization:config.authorization},redirect:'manual',signal:AbortSignal.timeout(5000)});
  if(!meta.ok){await providerFault(env,'plivo',meta.status,row,now);throw Error('behavior_recording_metadata_failed')}
  const m=JSON.parse(new TextDecoder().decode(await readBoundedBytes(meta,65536))),duration=Number(m.recording_duration_ms);
@@ -90,7 +90,7 @@ async function recognize(env,config,row,record,fetcher,ensure,now){
  const bytes=await readBoundedBytes(media,ANSWER_MAX_BYTES);
  await ensure();
  try{
-  const answer=await transcribeSarvamRecordedAnswer(env.SARVAM_API_KEY,bytes,row.language,type,fetcher);
+  const answer=await transcribeSarvamRecordedAnswer(env.SARVAM_API_KEY,bytes,language,type,fetcher);
   return {text:answer.text,durationMs:Math.ceil(duration)};
  }catch(e){
   const code=speechFailureCode(e);if(/^sarvam_http_\d{3}$/.test(code))await providerFault(env,'sarvam',Number(code.slice(-3)),row,now);
@@ -160,7 +160,7 @@ export async function handleBehaviorVoiceCallback(env,config,original,step,arg,p
    if(await providerFaultBlocked(db))throw Error('behavior_provider_blocked');
   };
   let answer=null;
-  if(hasRecord)try{await ensure();answer=await recognize(env,config,claim,record,fetcher,ensure,clock())}catch{}
+  if(hasRecord)try{await ensure();answer=await recognize(env,config,claim,record,fetcher,ensure,clock(),c.pack.config.language)}catch{}
   const metered={...pending.phoneMeta};
   if(answer){metered.sttFailedRequests--;metered.sttRoundedSeconds+=Math.ceil(answer.durationMs/1000);metered.sttAudioMs+=answer.durationMs}
   let active=true;try{await ensure()}catch{active=false}

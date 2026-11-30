@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizeBehaviorAnswer,matchBehaviorKnowledge,behaviorStopRequested,safeBehaviorKnowledgeAlias} from '../src/ai-behavior-language.mjs';
+import {transcribeSarvamRecordedAnswer} from '../src/scripted-speech.mjs';
+const q=type=>({type,choices:[]});
+test('natural Indian spoken quantities are canonical only when unambiguous',()=>{
+ for(const [speech,expected] of [
+  ['पंद्रह लाख रुपये','1500000'],['१५ लाख','1500000'],['two lakh fifty thousand','250000'],['डेढ़ लाख','150000'],
+  ['ढाई लाख रुपए','250000'],['₹ 15,00,000','1500000'],['twenty-five thousand','25000'],['दो सौ पचास','250'],
+  ['2.5 million','2500000'],['पचास हजार','50000'],['निन्यानवे','99'],['पच्चीस','25'],['चालीस','40']
+ ])assert.equal(normalizeBehaviorAnswer(q('number'),speech),expected,speech);
+ for(const speech of ['15 to 20 lakh','दो या तीन लाख','around fifteen lakh','2 lakh 5 lakh','one crore and','1.5 lakh 25 thousand','2 thousand 3 million','saath','one hundred hundred','15 lakh maybe','1,00,00','two plus two'])
+  assert.equal(normalizeBehaviorAnswer(q('number'),speech),null,speech);
+});
+test('yes/no and absolute spoken dates accept clear variants and do not guess contradictory answers',()=>{
+ for(const speech of ['हाँ जी।','हाँ जी, बिल्कुल','जी बिल्कुल','haan ji','yes sure'])assert.equal(normalizeBehaviorAnswer(q('yes_no'),speech),'yes',speech);
+ for(const speech of ['नहीं जी।','nahi ji','no thank you'])assert.equal(normalizeBehaviorAnswer(q('yes_no'),speech),'no',speech);
+ for(const speech of ['yes but no','हाँ नहीं','maybe','perhaps'])assert.equal(normalizeBehaviorAnswer(q('yes_no'),speech),null,speech);
+ for(const speech of ['15 दिसंबर 2026','१५ Dec २०२६','15th December 2026','2026-12-15','पंद्रह दिसंबर 2026'])assert.equal(normalizeBehaviorAnswer(q('date'),speech),'2026-12-15',speech);
+ for(const speech of ['30 फरवरी 2027','tomorrow','next Friday','12/11/2027','15 December','31 April 2027'])assert.equal(normalizeBehaviorAnswer(q('date'),speech),null,speech);
+});
+test('approved aliases select one fixed FAQ; collisions, private or control phrases never select an answer',()=>{
+ const faq=[{question:'What are your hours?',answer:'Ten to six.',aliases:['कितने बजे खुलते हैं?','showroom kab khulta hai?']},{question:'Where is the showroom?',answer:'City center.'}];
+ assert.equal(matchBehaviorKnowledge(faq,'Showroom kab khulta hai?'),0);
+ assert.equal(matchBehaviorKnowledge(faq,'कितने बजे खुलते हैं।'),0);
+ assert.equal(matchBehaviorKnowledge(faq,'Do you give a discount?'),-1);
+ assert.equal(matchBehaviorKnowledge([...faq,{question:'showroom kab khulta hai',answer:'Other.'}],'showroom kab khulta hai'),-1);
+ for(const phrase of ['call mat karna','मुझे कॉल नहीं चाहिए','do not contact me','stop calling','हाँ जी','skip','my password is abc'])assert.equal(safeBehaviorKnowledgeAlias(phrase),false,phrase);
+ for(const phrase of ['मुझे कॉल नहीं आया','what time is the call','क्या कॉल आएगा'])assert.equal(behaviorStopRequested(phrase),false,phrase);
+ for(const phrase of ['अब दोबारा कॉल मत करना','mujhe phone nahi chahiye','मत कॉल करना','Please do not contact me'])assert.equal(behaviorStopRequested(phrase),true,phrase);
+});
+test('only mixed-language custom calls use Saaras v4 auto language and codemix; existing Hindi/English requests stay unchanged',async()=>{
+ for(const [lang,code,mode] of [['hi','hi-IN','transcribe'],['en','en-IN','transcribe'],['hi-en','unknown','codemix']]){
+  let requests=0;
+  const result=await transcribeSarvamRecordedAnswer('synthetic-key',new Uint8Array([1,2,3]),lang,'audio/mpeg',async(url,options)=>{
+   requests++;assert.equal(url,'https://api.sarvam.ai/speech-to-text');assert.equal(options.body.get('model'),'saaras:v4');
+   assert.equal(options.body.get('language_code'),code);assert.equal(options.body.get('mode'),mode);
+   return Response.json({transcript:'Synthetic response'});
+  });
+  assert.equal(requests,1);assert.equal(result.text,'Synthetic response');
+ }
+});

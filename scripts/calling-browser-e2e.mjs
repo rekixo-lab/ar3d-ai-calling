@@ -562,6 +562,24 @@ try{
  // Custom calling workspace is separate from draft/audio review and never dials on open.
  await custom.getByText('Interested in a test drive?',{exact:true}).last().waitFor();
  assert.equal(await custom.getByRole('button',{name:/Generate Sarvam MP3/}).count(),0);
+ // Versioned tenant knowledge: one answer can recognize approved spoken variants.
+ await custom.getByRole('button',{name:'Create custom behavior',exact:true}).click();
+ await custom.getByLabel('Custom AI name',{exact:true}).fill('Fictional knowledge assistant');
+ await custom.getByLabel('Custom business category',{exact:true}).fill('Automobile');
+ await custom.getByLabel('Calling purpose',{exact:true}).fill('Opening hours enquiry');
+ await custom.getByLabel('Behavior mode',{exact:true}).selectOption('conversational');
+ await custom.getByRole('button',{name:'Add approved FAQ',exact:true}).click();
+ await custom.getByLabel('FAQ question',{exact:true}).fill('What are your opening hours?');
+ await custom.getByLabel('Alternative customer questions',{exact:true}).fill('कितने बजे खुलते हैं?\nshowroom kab khulta hai?');
+ await custom.getByLabel('Approved FAQ answer',{exact:true}).fill('Ten to six.');
+ await custom.getByRole('button',{name:'Save custom behavior version',exact:true}).click();
+ await custom.getByText('Custom behavior version 1 saved. No live calls enabled.',{exact:true}).waitFor();
+ assert.equal(await custom.getByLabel('Alternative customer questions',{exact:true}).inputValue(),'कितने बजे खुलते हैं?\nshowroom kab khulta hai?');
+ await custom.getByLabel('Fictional custom conversation answers',{exact:true}).fill('showroom kab khulta hai?\nहाँ जी।\ndone');
+ await custom.getByRole('button',{name:'Rehearse saved custom version',exact:true}).click();
+ await custom.getByText('AI: Ten to six.',{exact:true}).waitFor();
+ await custom.getByText('Rehearsal · completed · 0 provider requests',{exact:true}).waitFor();
+
 
 
 

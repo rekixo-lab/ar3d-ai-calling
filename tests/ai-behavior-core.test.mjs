@@ -69,3 +69,14 @@ test('configuration rejects forward references, duplicate fields, invalid voice 
  assert.equal(validateBehaviorConfig(c2).questions.length,20);
  assert.throws(()=>validateBehaviorConfig({...c2,questions:[...c2.questions,q('extra','Too many')]}),/invalid_behavior_/);
 });
+
+test('client knowledge aliases are versioned, unambiguous, bounded and work in fictional rehearsal',()=>{
+ const raw=config({mode:'conversational',questions:[q('budget','Budget?','number')],faq:[{question:'What are your hours?',answer:'Ten to six.',aliases:['कितने बजे खुलते हैं?','showroom kab khulta hai?']}]});
+ const r=runBehaviorRehearsal(raw,{answers:['showroom kab khulta hai?','दो लाख','done']});
+ assert.equal(r.status,'completed');assert.equal(r.fields.budget,'200000');assert.ok(r.transcript.some(t=>t.text==='Ten to six.'));
+ assert.deepEqual(validateBehaviorConfig(raw).faq,raw.faq);
+ for(const alias of ['What are your hours','कॉल मत करना','yes','my password is abc','']){
+  assert.throws(()=>validateBehaviorConfig({...raw,faq:[{...raw.faq[0],aliases:[alias]}]}),/invalid_behavior_faq_alias/);
+ }
+ assert.throws(()=>validateBehaviorConfig({...raw,faq:[...raw.faq,{question:'Where?',answer:'City center.',aliases:['SHOWROOM KAB KHULTA HAI']}]}),/invalid_behavior_faq_alias_collision/);
+});
