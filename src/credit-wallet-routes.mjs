@@ -18,6 +18,7 @@ import {readManualBalances,syncManualBalance,validManualBalanceSync,setManualFun
 import {MANUAL_CALLING_COSTS} from './manual-calling-costs.mjs';
 import {handleCreditTopups} from './credit-topup-routes.mjs';
 import {handleRazorpayTopup} from './razorpay-topups.mjs';
+import {handleCreditPackages} from './credit-packages.mjs';
 
 const base='/v1/human/credits';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -308,6 +309,7 @@ export async function handleCreditWalletRequest(req,env,user,{fetcher=fetch}={})
  if(!url.pathname.startsWith(base+'/'))return null;
  if(url.pathname===base+'/topups')return handleCreditTopups(req,env,user);
  if(url.pathname===base+'/razorpay')return handleRazorpayTopup(req,env,user);
+ if(url.pathname===base+'/packages')return handleCreditPackages(req,env,user);
  if(!['GET','POST'].includes(req.method))return fail('method not allowed',405);
  if(!env.CONTROL_DB)return fail('database unavailable',503);
  const db=env.CONTROL_DB,path=url.pathname.slice(base.length+1);

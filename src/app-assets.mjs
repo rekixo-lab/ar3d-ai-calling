@@ -1167,6 +1167,7 @@ async function adminMinuteWallet(main,client=null){
  if(!client)card.append(div('formrow',lab('Search clients',search),btn('Find company',()=>find().catch(asError),true)),
   lab('Client company',company));card.append(detail);main.append(card);
  if(client){await find();return}
+ creditPackagesPanel(main);
  adminTransactionExplorer(main);
  recordedCollectionsPanel(main);
  // Provider-side money and planning tools are used rarely; keep them folded.
@@ -1253,11 +1254,39 @@ function manualMinuteLedger(main,tenantId,admin,onBalance=()=>{},registerRefresh
  if(admin)foregroundRefresh(panel,15000,refreshVisible,()=>!panel.closest('[hidden]'));
  return load().catch(asError);
 }
+function creditPackagesPanel(main){
+ const card=div('card credit-packages-admin',title('Published calling credit packages','h3')),body=div('stack'),status=node('p',{class:'muted',role:'status'});
+ const titleInput=node('input',{class:'field',type:'text',maxlength:'80','aria-label':'Package name'}),minutes=node('input',{class:'field',type:'number',min:'1',max:'100000',step:'1','aria-label':'Package calling minutes'}),price=node('input',{class:'field',type:'text',inputmode:'decimal',maxlength:'12','aria-label':'Package total INR'});
+ const endpoint='/v1/human/credits/packages';let busy=false,offset=0,hasMore=false,pending=null;
+ const fmt=p=>'₹'+(p/100).toFixed(2);
+ function lock(){for(const el of card.querySelectorAll('button,input'))el.disabled=busy;prev.disabled=busy||offset===0;next.disabled=busy||!hasMore}
+ function work(fn){if(busy||!card.isConnected)return;busy=true;lock();return Promise.resolve().then(fn).catch(e=>{if(card.isConnected)status.textContent=e.message+'. Refresh before retrying.'}).finally(()=>{busy=false;if(card.isConnected)lock()})}
+ const prev=btn('Previous packages',()=>work(async()=>{offset=Math.max(0,offset-50);await load()}),true),next=btn('More packages',()=>work(async()=>{offset+=50;await load()}),true),refresh=btn('Refresh packages',()=>work(load),true);
+ const publish=btn('Publish credit package',()=>work(async()=>{
+  if(!pending){
+   const n=Number(minutes.value),raw=price.value.trim(),name=titleInput.value.trim();
+   if(!Number.isSafeInteger(n)||n<1||n>100000||name.length<2||name.length>80||!/^\d{1,8}(?:\.\d{1,2})?$/.test(raw))throw Error('Enter package name, whole minutes and total INR');
+   const [w,f='']=raw.split('.'),p=Number(w)*100+Number(f.padEnd(2,'0'));
+   if(!Number.isSafeInteger(p)||p<100||p>1000000000)throw Error('Package total out of range');
+   if(!confirm('Publish '+name+': '+n+' calling minutes for '+fmt(p)+'? Clients can choose this exact total. No payment will be collected now.'))return;
+   pending={id:crypto.randomUUID(),action:'publish',name,amountPaise:p,purchasedSeconds:n*60};
+  }
+  await api(endpoint,'POST',pending);pending=null;titleInput.value=minutes.value=price.value='';offset=0;await load();
+ }));
+ async function load(){
+  const d=await api(endpoint+'?offset='+offset);if(!card.isConnected)return;
+  hasMore=d.hasMore;
+  if(pending&&d.packages.some(p=>p.id===pending.id))pending=null;
+  body.replaceChildren(...d.packages.map(p=>div('card',title(p.name,'h4'),node('p',{text:p.purchasedSeconds/60+' calling minutes · '+fmt(p.amountPaise)+' · '+p.state}),node('p',{class:'muted',text:'Published '+formatIst(p.publishedAt)}),...(p.state==='active'?[btn('Retire package',()=>{if(confirm('Remove this package from future purchases? Already issued quotes remain unchanged.'))return work(async()=>{await api(endpoint,'POST',{id:p.id,action:'retire'});offset=0;await load()})},true)]:[]))));
+  status.textContent=d.packages.length?d.packages.length+' package(s) on this page.':'No packages published. Set your own selling prices.';
+ }
+ card.append(node('p',{class:'note',text:'Clients receive automatic seven-day quotes for published packages. Prices are fixed and immutable. Retire and publish a replacement to change prices. No subscription or tax invoice is issued here.'}),div('formrow',lab('Package name',titleInput),lab('Calling minutes',minutes),lab('Total customer price INR',price)),publish,status,body,div('formrow',refresh,prev,next));main.append(card);work(load);
+}
 function creditTopupPanel(main,tenantId,admin){
  const card=div('card credit-topup-panel',title('Credit purchase requests','h3')),status=node('p',{class:'note',role:'status'}),body=div('stack');
  const endpoint='/v1/human/credits/topups';
  const labels={requested:'Awaiting quote',quoted:'Quote available',submitted:'Awaiting payment verification',credited:'Payment recorded · credits allocated',cancelled:'Cancelled',rejected:'Rejected · contact billing support'};
- let busy=false,offset=0,hasMore=false,pendingRequest=null,onlinePayments=false;
+ let busy=false,offset=0,hasMore=false,pendingRequest=null,pendingPackage=null,onlinePayments=false;
  const refresh=btn('Refresh purchase requests',()=>work(load),true),prev=btn('Previous requests',()=>work(async()=>{offset=Math.max(0,offset-50);await load()}),true),next=btn('More requests',()=>work(async()=>{offset+=50;await load()}),true);
  function lock(){for(const el of card.querySelectorAll('button,input,textarea'))el.disabled=busy;prev.disabled=busy||offset===0;next.disabled=busy||!hasMore}
  function work(fn){
@@ -1274,7 +1303,7 @@ function creditTopupPanel(main,tenantId,admin){
   }
   await api(endpoint,'POST',pendingRequest);pendingRequest=null;offset=0;await load();
  }),true);
- const form=div('formrow',lab('Requested calling minutes',requestMinutes),create);
+ const form=div('formrow',lab('Requested calling minutes',requestMinutes),create),packagesBox=div('stack');
  const money=p=>p===null?'Not quoted':'₹'+(p/100).toFixed(2);
  function readAmount(el){
   const v=el.value.trim();if(!/^\d{1,8}(?:\.\d{1,2})?$/.test(v))throw Error('Enter the exact INR amount');
@@ -1322,11 +1351,21 @@ function creditTopupPanel(main,tenantId,admin){
   if(!card.isConnected)return;
   onlinePayments=d.onlinePayments===true;
   hasMore=d.hasMore;if(pendingRequest&&d.requests.some(r=>r.id===pendingRequest.id))pendingRequest=null;
+  if(pendingPackage&&d.requests.some(r=>r.id===pendingPackage.id))pendingPackage=null;
   const active=d.requests.some(r=>['requested','quoted','submitted'].includes(r.state));
-  form.hidden=admin||offset!==0||active;body.replaceChildren(...d.requests.map(item));
+  form.hidden=admin||offset!==0||active;packagesBox.hidden=admin||offset!==0||active||!d.packages?.length;
+  packagesBox.replaceChildren(...(!packagesBox.hidden?[title('Instant quote packages','h4'),node('p',{class:'muted',text:'Choose an agreed prepaid package. Payment is a separate confirmation; no automatic charge.'}),...d.packages.map(p=>div('card',title(p.name,'h4'),node('p',{text:p.purchasedSeconds/60+' minutes · '+money(p.amountPaise)}),btn('Choose package',()=>work(async()=>{
+   if(pendingPackage&&pendingPackage.packageId!==p.id)throw Error('Refresh the previous request before selecting another package');
+   if(!pendingPackage){
+    if(!confirm('Choose '+p.name+' for '+money(p.amountPaise)+' and '+p.purchasedSeconds/60+' calling minutes? No payment yet.'))return;
+    pendingPackage={tenantId,id:crypto.randomUUID(),action:'select',packageId:p.id,amountPaise:p.amountPaise,purchasedSeconds:p.purchasedSeconds};
+   }
+   await api('/v1/human/credits/packages','POST',pendingPackage);pendingPackage=null;offset=0;await load();
+  }),true)))]:[]));
+  body.replaceChildren(...d.requests.map(item));
   status.textContent=d.requests.length?d.requests.length+' purchase request(s) on this page.':'No purchase requests yet.';
  }
- card.append(node('p',{class:'muted',text:admin?'Issue an agreed quote, verify externally received payment, and allocate the exact calling minutes. Existing provider funding and calling permissions are unchanged.':'Request a quote and track payment verification from your own wallet. Credits are added only after AR3D confirms the actual payment.'}),status,form,body,div('formrow',refresh,prev,next));main.append(card);work(load);
+ card.append(node('p',{class:'muted',text:admin?'Issue an agreed quote, verify externally received payment, and allocate the exact calling minutes. Existing provider funding and calling permissions are unchanged.':'Request a quote and track payment verification from your own wallet. Credits are added only after AR3D confirms the actual payment.'}),status,packagesBox,form,body,div('formrow',refresh,prev,next));main.append(card);work(load);
 }
 function callCostIntelligence(main,tenantId){
  const panel=div('card',title('Call Cost Intelligence')),result=div('stack');let offset=0,seq=0,records=[];

@@ -2,6 +2,7 @@
 import {currentSuperAdminMfa,requireMembership,mutationOriginAllowed} from './human-auth.mjs';
 import {readBoundedBytes} from './scripted-speech.mjs';
 import {razorpayCheckoutAvailable,razorpayView} from './razorpay-topups.mjs';
+import {listCreditPackages} from './credit-packages.mjs';
 const BASE='/v1/human/credits/topups';
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(x);
 const token=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -41,7 +42,7 @@ export async function handleCreditTopups(req,env,user,{now=Date.now()}={}){
   if(!allowed)return err('forbidden',403);
   if(req.method==='GET'){
    const rows=(await db.prepare("SELECT q.*,p.state AS razorpay_state,p.checkout_url AS razorpay_url,p.payment_id AS razorpay_payment_id FROM tenant_credit_topups q LEFT JOIN razorpay_topup_links p ON p.topup_id=q.id AND p.tenant_id=q.tenant_id WHERE q.tenant_id=? ORDER BY CASE WHEN q.state IN('requested','quoted','submitted') THEN 0 ELSE 1 END,q.requested_at DESC,q.id LIMIT 51 OFFSET ?").bind(tid,Number(d.offset)).all()).results;
-   return json({requests:rows.slice(0,50).map(r=>({...view(r),razorpay:razorpayView(r,env),closeReason:r.razorpay_state==='credited'?'Razorpay captured payment verified by API':r.close_reason})),hasMore:rows.length>50,onlinePayments:razorpayCheckoutAvailable(env)});
+   return json({requests:rows.slice(0,50).map(r=>({...view(r),razorpay:razorpayView(r,env),closeReason:r.razorpay_state==='credited'?'Razorpay captured payment verified by API':r.close_reason})),hasMore:rows.length>50,onlinePayments:razorpayCheckoutAvailable(env),packages:admin?[]:await listCreditPackages(db)});
   }
   if(!uuid(d.id))return err('invalid top-up request ID');
   const get=()=>db.prepare('SELECT * FROM tenant_credit_topups WHERE tenant_id=? AND id=?').bind(tid,d.id).first();
