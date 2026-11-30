@@ -196,7 +196,7 @@ function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-callin
         else if(sql.includes('provider_cost_reservations')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_cost_reservations.map(name=>({name}));
         else if(sql.includes('provider_safety_events')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_safety_events.map(name=>({name}));
         else if(sql.includes('credit_packages')||sql.includes('credit_package_orders')) rows=REQUIRED_COLUMNS.CONTROL_DB[table].map(name=>({name}));
-        else if(['razorpay_subscriptions','razorpay_subscription_charges'].includes(table)) rows=REQUIRED_COLUMNS.CONTROL_DB[table].map(name=>({name}));
+        else if(['razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries'].includes(table)) rows=REQUIRED_COLUMNS.CONTROL_DB[table].map(name=>({name}));
         else if(sql.includes('razorpay_monthly_plans')) rows=REQUIRED_COLUMNS.CONTROL_DB.razorpay_monthly_plans.map(name=>({name}));
         else if(sql.includes('razorpay_adjustment_events')) rows=REQUIRED_COLUMNS.CONTROL_DB.razorpay_adjustment_events.map(name=>({name}));
         else if(sql.includes('razorpay_topup_links')) rows=REQUIRED_COLUMNS.CONTROL_DB.razorpay_topup_links.map(name=>({name}));
@@ -813,7 +813,7 @@ test('monthly plan migration requires preceding schema and immutable verified pl
 });
 
 test('recurring subscription schema preflight requires immutable charge and purchase guards',async()=>{
- const old=REQUIRED_TABLES.CONTROL_DB.filter(x=>!['razorpay_subscriptions','razorpay_subscription_charges'].includes(x));
+ const old=REQUIRED_TABLES.CONTROL_DB.filter(x=>!['razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries'].includes(x));
  assert.equal(checkTables(old,'CONTROL_DB','preflight'),'control_razorpay_subscriptions_upgrade');
  assert.equal(verifiedSchemaState({CONTROL_DB:'control_razorpay_subscriptions_upgrade',CRM_DB:'ready'}),'control_razorpay_subscriptions_upgrade');
  const result=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,apiFetch:cloudflareMock({controlTables:old,crmTables:REQUIRED_TABLES.CRM_DB})});

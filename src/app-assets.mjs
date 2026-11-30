@@ -1334,6 +1334,21 @@ function creditGstDraftPanel(tenantId,id){
  box.append(node('p',{class:'note',text:'Domestic regular forward-charge services only. Enter accountant-reviewed details. The draft does not assign an invoice number, save billing information, or issue a tax document.'}),div('formrow',lab('Document type',kind),lab('Supplier name',supplierName),lab('Supplier GSTIN',supplierGstin),lab('Supplier address',supplierAddress),lab('Recipient name',recipientName),lab('Recipient GSTIN',recipientGstin),lab('Recipient address',recipientAddress),lab('Place of supply state code',pos),lab('SAC',sac),lab('GST %',rate)),node('label',{},confirmed,node('span',{text:' I confirm the supplied amount includes GST and the document type, tax rate and place of supply have been reviewed for domestic regular forward-charge services.'})),preview,result);
  return box;
 }
+function refundRecoveryPanel(tenantId,purchaseId){
+ const box=div('stack'),output=div('stack'),button=btn('Verify processed refund and wallet recovery',()=>work(false),true);
+ let busy=false,review=null;
+ const fmt=p=>'₹'+(p/100).toFixed(2);
+ async function work(recover){
+  if(busy)return;busy=true;button.disabled=true;
+  try{
+   if(recover&&(!review||!confirm('Recover '+review.pendingSeconds+' uncommitted seconds from this client wallet based on the verified cumulative refund? Confirm no previous manual refund adjustment was made.')))return;
+   const d=await api('/v1/human/credits/refund-recovery','POST',{tenantId,purchaseId,action:recover?'recover':'verify',...(recover?{expectedRefundedPaise:review.refundedPaise,expectedTargetSeconds:review.targetSeconds,confirmed:true}:{})});
+   review=d;
+   output.replaceChildren(node('p',{text:'Processed refund '+fmt(d.refundedPaise)+' · target '+d.targetSeconds+' sec · recovered '+d.recoveredSeconds+' sec'}),node('p',{class:'note',text:d.pendingSeconds?'Pending '+d.pendingSeconds+' sec. Uncommitted wallet: '+d.uncommittedSeconds+' sec. '+(d.canRecover?'Review previous manual recoveries before applying.':'Insufficient uncommitted minutes; review required.'):'No recovery outstanding for this verified refund.'}),...(d.pendingSeconds&&d.canRecover?[btn('Confirm credit recovery',()=>work(true),true)]:[]));
+  }catch(e){output.replaceChildren(node('p',{class:'note',text:e.message+'. Verify again before retrying.'}))}finally{busy=false;button.disabled=false}
+ }
+ box.append(button,output);return box;
+}
 function recurringSubscriptionsPanel(main,tenantId,admin){
  const card=div('card',title('Monthly calling subscriptions','h3')),body=div('stack'),status=node('p',{class:'note',role:'status'}),endpoint='/v1/human/credits/subscriptions';
  let busy=false,offset=0,hasMore=false,pending=null;
@@ -1366,7 +1381,7 @@ function recurringSubscriptionsPanel(main,tenantId,admin){
    }else row.append(node('p',{class:'note',text:'Creation not yet confirmed. Contact billing support instead of creating another mandate.'}));
    items.push(row);
   }
-  if(d.charges.length)items.push(title('Recorded monthly payments','h4'),...d.charges.map(c=>div('card',node('p',{text:cash(c.amountPaise)+' · '+c.purchasedSeconds/60+' minutes · '+c.state}),node('p',{class:'muted',text:c.invoiceId+' · '+formatIst(c.paidAt)}),...(c.state==='credited'?[creditReceiptLink(tenantId,'purchase:'+c.id)]:[]))));
+  if(d.charges.length)items.push(title('Recorded monthly payments','h4'),...d.charges.map(c=>div('card',node('p',{text:cash(c.amountPaise)+' · '+c.purchasedSeconds/60+' minutes · '+c.state}),node('p',{class:'muted',text:c.invoiceId+' · '+formatIst(c.paidAt)}),...(c.state==='credited'?[creditReceiptLink(tenantId,'purchase:'+c.id),...(admin?[refundRecoveryPanel(tenantId,c.id)]:[])]:[]))));
   if(d.hasMoreCharges)items.push(node('p',{class:'note',text:'Latest 50 payment records shown. Older recorded purchases remain in the ledger.'}));
   body.replaceChildren(...items);status.textContent=d.enabled?'Razorpay recurring checkout available. Authorization alone never grants credits.':'New recurring checkout not activated. Existing subscription records remain visible.';
  }
@@ -1407,6 +1422,7 @@ function creditTopupPanel(main,tenantId,admin){
   if(r.receiptRef)details.append(node('p',{class:'muted',text:'External payment reference: '+r.receiptRef}));
   if(r.closeReason)details.append(node('p',{class:'muted',text:r.closeReason}));
   if(r.transactionId)details.append(node('p',{class:'muted',text:'Ledger transaction: '+r.transactionId+' · payment recorded by AR3D, not a GST invoice.'}),creditReceiptLink(tenantId,r.transactionId));
+  if(admin&&r.state==='credited'&&r.transactionId&&r.razorpay?.state==='credited')details.append(refundRecoveryPanel(tenantId,r.id));
   if(admin&&r.state==='credited'&&r.transactionId){
    const gst=div('stack');let opened=false;
    details.append(btn('Prepare GST review draft',()=>{if(!opened){gst.append(creditGstDraftPanel(tenantId,r.id));opened=true}else gst.hidden=!gst.hidden},true),gst);

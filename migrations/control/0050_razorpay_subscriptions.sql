@@ -85,3 +85,47 @@ CREATE TRIGGER IF NOT EXISTS trg_razorpay_subscription_credit AFTER UPDATE ON ra
  INSERT INTO tenant_credit_purchases(id,tenant_id,receipt_ref,paid_paise,purchased_seconds,previous_seconds,actor,created_at)
  VALUES(NEW.id,NEW.tenant_id,'RAZORPAY:'||upper(NEW.payment_id),NEW.amount_paise,NEW.purchased_seconds,COALESCE((SELECT balance_seconds FROM tenant_minute_ledger WHERE tenant_id=NEW.tenant_id ORDER BY sequence DESC LIMIT 1),0),'system:razorpay',NEW.credited_at);
  END;
+
+-- A verified cumulative processed refund has one immutable recovery target.
+-- Never mutate prior purchases or holds, never create a negative wallet.
+CREATE TABLE IF NOT EXISTS razorpay_refund_recoveries (
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36),
+ purchase_id TEXT NOT NULL REFERENCES tenant_credit_purchases(id) ON DELETE RESTRICT,
+ tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+ account_id TEXT NOT NULL,
+ payment_id TEXT NOT NULL CHECK(substr(payment_id,1,4)='pay_'),
+ refunded_paise INTEGER NOT NULL CHECK(typeof(refunded_paise)='integer' AND refunded_paise BETWEEN 1 AND 1000000000),
+ target_seconds INTEGER NOT NULL CHECK(typeof(target_seconds)='integer' AND target_seconds BETWEEN 0 AND 999999960),
+ evidence_digest TEXT NOT NULL CHECK(length(evidence_digest)=64 AND evidence_digest NOT GLOB '*[^0-9a-f]*'),
+ verified_at TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'verified' CHECK(state IN('verified','applied')),
+ applied_delta_seconds INTEGER CHECK(typeof(applied_delta_seconds)='integer' AND applied_delta_seconds>=0 AND applied_delta_seconds<=target_seconds),
+ applied_at TEXT,
+ applied_by TEXT REFERENCES human_users(id) ON DELETE RESTRICT,
+ UNIQUE(purchase_id,refunded_paise),
+ CHECK((state='verified' AND applied_delta_seconds IS NULL AND applied_at IS NULL AND applied_by IS NULL) OR (state='applied' AND applied_delta_seconds IS NOT NULL AND applied_at>=verified_at AND applied_by IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_razorpay_refund_purchase ON razorpay_refund_recoveries(tenant_id,purchase_id,state,refunded_paise DESC);
+CREATE TRIGGER IF NOT EXISTS trg_razorpay_refund_recovery_insert BEFORE INSERT ON razorpay_refund_recoveries
+ WHEN NEW.state<>'verified' OR NOT EXISTS(
+ SELECT 1 FROM tenant_credit_purchases p
+ WHERE p.id=NEW.purchase_id AND p.tenant_id=NEW.tenant_id AND p.actor='system:razorpay' AND p.receipt_ref='RAZORPAY:'||upper(NEW.payment_id)
+ AND NEW.refunded_paise<=p.paid_paise AND NEW.target_seconds=(p.purchased_seconds*NEW.refunded_paise)/p.paid_paise
+ AND NEW.verified_at>=p.created_at AND (
+ EXISTS(SELECT 1 FROM razorpay_topup_links r WHERE r.topup_id=p.id AND r.tenant_id=p.tenant_id AND r.account_id=NEW.account_id AND r.payment_id=NEW.payment_id AND r.state='credited' AND r.amount_paise=p.paid_paise AND r.purchased_seconds=p.purchased_seconds AND r.credited_at=p.created_at)
+ OR EXISTS(SELECT 1 FROM razorpay_subscription_charges c JOIN razorpay_subscriptions s ON s.id=c.subscription_id AND s.tenant_id=c.tenant_id WHERE c.id=p.id AND c.tenant_id=p.tenant_id AND s.account_id=NEW.account_id AND c.payment_id=NEW.payment_id AND c.state='credited' AND c.amount_paise=p.paid_paise AND c.purchased_seconds=p.purchased_seconds AND c.credited_at=p.created_at)))
+ BEGIN SELECT RAISE(ABORT,'invalid refund recovery evidence'); END;
+CREATE TRIGGER IF NOT EXISTS trg_razorpay_refund_recovery_update BEFORE UPDATE ON razorpay_refund_recoveries
+ WHEN OLD.state<>'verified' OR NEW.state<>'applied' OR NEW.id<>OLD.id OR NEW.purchase_id<>OLD.purchase_id OR NEW.tenant_id<>OLD.tenant_id OR NEW.account_id<>OLD.account_id OR NEW.payment_id<>OLD.payment_id OR NEW.refunded_paise<>OLD.refunded_paise OR NEW.target_seconds<>OLD.target_seconds OR NEW.evidence_digest<>OLD.evidence_digest OR NEW.verified_at<>OLD.verified_at
+ OR NEW.applied_delta_seconds<>MAX(0,NEW.target_seconds-COALESCE((SELECT SUM(r.applied_delta_seconds) FROM razorpay_refund_recoveries r WHERE r.purchase_id=NEW.purchase_id AND r.state='applied'),0))
+ OR NOT EXISTS(SELECT 1 FROM human_users u WHERE u.id=NEW.applied_by AND ((u.id='system:razorpay' AND u.status='disabled' AND u.global_role='user') OR (u.status='active' AND u.global_role='super_admin')))
+ BEGIN SELECT RAISE(ABORT,'immutable or excessive refund recovery'); END;
+CREATE TRIGGER IF NOT EXISTS trg_razorpay_refund_recovery_delete BEFORE DELETE ON razorpay_refund_recoveries
+ BEGIN SELECT RAISE(ABORT,'immutable refund recovery'); END;
+CREATE TRIGGER IF NOT EXISTS trg_razorpay_refund_recovery_ledger AFTER UPDATE ON razorpay_refund_recoveries
+ WHEN OLD.state='verified' AND NEW.state='applied' AND NEW.applied_delta_seconds>0
+ BEGIN
+ INSERT INTO tenant_minute_ledger(id,tenant_id,kind,delta_seconds,previous_seconds,balance_seconds,actor,reason,created_at)
+ SELECT 'refund:'||NEW.id,NEW.tenant_id,'recovery',-NEW.applied_delta_seconds,b,b-NEW.applied_delta_seconds,NEW.applied_by,'Verified Razorpay processed refund recovery',NEW.applied_at
+ FROM (SELECT COALESCE((SELECT balance_seconds FROM tenant_minute_ledger WHERE tenant_id=NEW.tenant_id ORDER BY sequence DESC LIMIT 1),0) AS b);
+ END;

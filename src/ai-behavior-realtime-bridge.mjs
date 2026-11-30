@@ -204,7 +204,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   // current question even started, never store their generic reply in a
   // field they haven't heard. Approved FAQ/decline control remains useful.
   const kind=next.state.events.at(-1)?.kind;
-  if(!questionStarted&&!['faq','end','optout'].includes(kind)){
+  if(!questionStarted&&!['faq','end','optout','human_transfer','callback'].includes(kind)){
    const question=view.expectedField==='faq'?'system_more':'question_'+(view.index+1);
    playQueue=[question];pendingPlay=null;
    if(clearing){pendingPlay='question';return}
