@@ -8,6 +8,7 @@ import {handleScriptedPhoneCallback} from '../src/scripted-phone-pilot.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
 import {handleAiBehaviorVoiceRequest,readApprovedBehaviorPack,readPinnedBehaviorPrompt} from '../src/ai-behavior-voice-routes.mjs';
 import {behaviorVoicePlan,sarvamSpeechRequest} from '../src/ai-behavior-voice-plan.mjs';
+import {telephonyAudioPreview,telephonyAudioFromWav} from '../src/ai-behavior-telephony-audio.mjs';
 import {syncManualBalance,readManualBalances} from '../src/manual-provider-balances.mjs';
 import {resolveFundingEnv,resolvedFunding} from '../src/provider-funding.mjs';
 import {providerBudgetPosition,reserveBudgetedMinutes} from '../src/provider-cost-reservations.mjs';
@@ -388,5 +389,69 @@ test('company-specific approved consent audio is system-owned, versioned, and re
   // Historical package integrity is unchanged; a new job cannot select it.
   const archived=await readApprovedBehaviorPack(f.env,{tenantId:tid,agentId:v.id,revision:v.revision,configDigest:v.digest,manifestDigest:pack.manifestSha256,requireLatest:false});
   assert.equal(archived.manifestSha256,pack.manifestSha256);
+ }finally{f.close()}
+});
+
+const realtimeConfig={...config,voice:{...config.voice,delivery:'live',streamAudio:'mulaw8k',consentCompany:'Demo'}};
+const syntheticMulaw=Uint8Array.from({length:800},(_,i)=>i%2?206:78);
+test('new streaming voice preparation pins G.711 format and independent listening, while historical MP3 packages remain intact',async()=>{
+ const f=fixture();try{
+  const objects=setup(f),v=await create(f,realtimeConfig);
+  const st=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
+  assert.equal(st.voice.streamAudio,'mulaw8k');
+  const h={headers:{'x-behavior-digest':v.digest,'content-type':'audio/wav'}};
+  const wav=telephonyAudioPreview(syntheticMulaw);
+  assert.deepEqual(telephonyAudioFromWav(wav),syntheticMulaw);
+  const wrong=wav.slice();new DataView(wrong.buffer).setUint32(24,16000,true);
+  const op='/prompts/greeting/upload';
+  assert.equal((await call(f,v,op,'POST',wrong,admin,h)).status,400);
+  assert.equal((await call(f,v,op,'POST',bytes,admin,{headers:{'x-behavior-digest':v.digest}})).status,400);
+  for(const prompt of st.prompts){
+   const uploaded=await expect(await call(f,v,'/prompts/'+prompt.id+'/upload','POST',wav,admin,h),201);
+   const a=uploaded.prompts.find(p=>p.id===prompt.id).asset;
+   assert.equal(a.bytes,syntheticMulaw.length);
+   assert.equal(a.estimatedMicros,0);
+   const preview=await call(f,v,'/prompts/'+prompt.id+'/audio');
+   assert.equal(preview.headers.get('content-type'),'audio/wav');
+   assert.deepEqual(new Uint8Array(await preview.arrayBuffer()),wav);
+   assert.equal((await call(f,v,'/prompts/'+prompt.id+'/review','POST',listened(a))).status,403);
+   await expect(await call(f,v,'/prompts/'+prompt.id+'/review','POST',listened(a),reviewer),200);
+  }
+  const scope={tenantId:tid,agentId:v.id,revision:v.revision},pack=await readApprovedBehaviorPack(f.env,scope);
+  const pin={...scope,configDigest:v.digest,manifestDigest:pack.manifestSha256};
+  assert.equal(pack.voice.streamAudio,'mulaw8k');
+  assert.deepEqual(await readPinnedBehaviorPrompt(f.env,pin,'greeting'),syntheticMulaw);
+  assert.ok([...objects.keys()].every(k=>k.endsWith('.ulaw')));
+  // Prepared packages cannot be accidentally selected by the old MP3 dialer.
+  assert.equal((await jobReq(f,{action:'pack',agentId:v.id,revision:v.revision})).status,409);
+  const object=[...objects.entries()].find(([k])=>k.includes('/greeting/'))[1];
+  object.bytes[100]^=1;
+  await assert.rejects(readPinnedBehaviorPrompt(f.env,pin,'greeting'),/behavior_audio_integrity/);
+  const old=await behaviorVoicePlan({...config,voice:{...config.voice,delivery:'live'}});
+  assert.equal(sarvamSpeechRequest(old.prompts[0],old.voice).output_audio_codec,'mp3');
+  assert.notEqual(old.prompts[0].speechSha256,st.prompts.find(p=>p.id==='greeting').speechSha256);
+ }finally{f.close()}
+});
+test('telephony audio generation uses raw mu-law and the same funded one-request claim',async()=>{
+ const f=fixture();try{
+  setup(f);Object.assign(f.env,{SARVAM_API_KEY:'synthetic-key',AR3D_CAMPAIGN_SARVAM_DISCLOSURE:'approved'});
+  const v=await create(f,realtimeConfig),st=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
+  const p=st.prompts.find(x=>x.id==='greeting'),cost=p.estimatedMicros;
+  await sync(f,'plivo',224200);await sync(f,'sarvam',cost+306800);
+  let requests=0;
+  const fetcher=async(url,opts)=>{
+   requests++;assert.equal(url,'https://api.sarvam.ai/text-to-speech/stream');
+   const body=JSON.parse(opts.body);
+   assert.equal(body.output_audio_codec,'mulaw');assert.equal(body.speech_sample_rate,8000);
+   assert.equal(Object.hasOwn(body,'output_audio_bitrate'),false);
+   assert.equal(opts.headers.Accept,'audio/mulaw');assert.equal(sarvam(await balance(f)).heldMicros,cost);
+   return new Response(syntheticMulaw,{headers:{'content-type':'audio/mulaw'}});
+  };
+  const op='/prompts/greeting/generate';
+  const st2=await expect(await call(f,v,op,'POST',quote(v,p),admin,{fetcher}),201);
+  assert.equal(st2.prompts.find(x=>x.id==='greeting').asset.state,'ready');
+  assert.equal((await call(f,v,op,'POST',quote(v,p),admin,{fetcher})).status,409);
+  assert.equal(requests,1);assert.equal(sarvam(await balance(f)).usedMicros,cost);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM tenant_minute_holds').get().n,0);
  }finally{f.close()}
 });

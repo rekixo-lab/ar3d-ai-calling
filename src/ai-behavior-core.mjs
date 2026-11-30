@@ -40,13 +40,14 @@ function replyValue(q,v){
  return null;
 }
 function validateVoice(v){
- const consentAudio=Object.hasOwn(v||{},'consentCompany');
- if(!exact(v,consentAudio?['delivery','speaker','style','pace','pauseMs','bargeIn','consentCompany']:['delivery','speaker','style','pace','pauseMs','bargeIn'])||
+ const consentAudio=Object.hasOwn(v||{},'consentCompany'),stream=Object.hasOwn(v||{},'streamAudio');
+ const keys=['delivery','speaker','style','pace','pauseMs','bargeIn',...(consentAudio?['consentCompany']:[]),...(stream?['streamAudio']:[])];
+ if(!exact(v,keys)||stream&&(v.streamAudio!=='mulaw8k'||v.delivery!=='live')||
   !['mp3','generated','live','hybrid'].includes(v.delivery)||
   !['friendly','professional','calm'].includes(v.style)||
   typeof v.pace!=='number'||!Number.isFinite(v.pace)||v.pace<0.8||v.pace>1.2||
   !Number.isInteger(v.pauseMs)||v.pauseMs<200||v.pauseMs>900||typeof v.bargeIn!=='boolean')fail('voice');
- return {delivery:v.delivery,speaker:text(v.speaker,64,'speaker'),style:v.style,pace:v.pace,pauseMs:v.pauseMs,bargeIn:v.bargeIn,...(consentAudio?{consentCompany:text(v.consentCompany,160,'consent_company')}:{})};
+ return {delivery:v.delivery,speaker:text(v.speaker,64,'speaker'),style:v.style,pace:v.pace,pauseMs:v.pauseMs,bargeIn:v.bargeIn,...(consentAudio?{consentCompany:text(v.consentCompany,160,'consent_company')}:{}),...(stream?{streamAudio:v.streamAudio}:{})};
 }
 function validateQuestion(v,previous){
  if(!exact(v,['field','text','type','choices','when','rules','retries','optional'])||

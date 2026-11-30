@@ -10,6 +10,7 @@ import {readBoundedBytes,answerContentType} from './scripted-speech.mjs';
 import {resolveFundingEnv,resolvedFunding} from './provider-funding.mjs';
 import {manualCostRows,providerBudgetPosition} from './provider-cost-reservations.mjs';
 import {recordProviderFault} from './provider-safety.mjs';
+import {validTelephonyAudio,telephonyAudioFromWav,telephonyAudioPreview,TELEPHONY_AUDIO_TYPE,TELEPHONY_MAX_BYTES} from './ai-behavior-telephony-audio.mjs';
 const BASE='/v1/human/ai-behavior-voice/';
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
 const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -21,7 +22,9 @@ const reason=x=>typeof x==='string'&&x.trim().length>=10&&x.length<=300&&!/[\u00
 const session="EXISTS(SELECT 1 FROM human_sessions s JOIN human_users u ON u.id=s.user_id JOIN human_mfa_settings m ON m.user_id=u.id WHERE u.id=? AND u.global_role='super_admin' AND u.status='active' AND s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND m.enabled_at IS NOT NULL AND s.created_at>=m.enabled_at)";
 const eligible="EXISTS(SELECT 1 FROM tenants WHERE id=? AND status IN('active','trial'))";
 const current="(SELECT MAX(revision) FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=?)=?";
-const validAudio=bytes=>bytes instanceof Uint8Array&&bytes.length<=SCHOOL_AUDIO_MAX&&validMP3Header(bytes);
+const streaming=s=>s.plan.voice.streamAudio==='mulaw8k';
+const audioType=s=>streaming(s)?TELEPHONY_AUDIO_TYPE:'audio/mpeg';
+const validAudio=(s,bytes)=>streaming(s)?validTelephonyAudio(bytes):bytes instanceof Uint8Array&&bytes.length<=SCHOOL_AUDIO_MAX&&validMP3Header(bytes);
 function storage(env){return typeof env.RECORDINGS?.put==='function'&&typeof env.RECORDINGS?.get==='function'}
 function providerReady(env){return typeof env.SARVAM_API_KEY==='string'&&!!env.SARVAM_API_KEY.trim()&&env.SARVAM_API_KEY.length<=512&&env.AR3D_CAMPAIGN_SARVAM_DISCLOSURE==='approved'}
 async function body(req){
@@ -31,13 +34,13 @@ async function body(req){
 const args=s=>[s.tid,s.id,s.rev];
 async function review(db,s){return db.prepare('SELECT * FROM ai_behavior_reviews WHERE tenant_id=? AND agent_id=? AND revision=?').bind(...args(s)).first()}
 async function asset(db,s,p){return db.prepare('SELECT * FROM ai_behavior_audio_assets WHERE tenant_id=? AND agent_id=? AND revision=? AND prompt_id=?').bind(...args(s),p.id).first()}
-function key(s,p,sha){return ['ai-behavior-voice','v1',s.tid,s.id,String(s.rev),s.v.digest,p.id,sha+'.mp3'].join('/')}
+function key(s,p,sha){return ['ai-behavior-voice','v1',s.tid,s.id,String(s.rev),s.v.digest,p.id,sha+(streaming(s)?'.ulaw':'.mp3')].join('/')}
 async function readAsset(env,s,p,a){
  if(!a||!['ready','approved','rejected'].includes(a.state)||a.config_sha256!==s.v.digest||a.speech_sha256!==p.speechSha256||!digest(a.audio_sha256))throw Error('behavior_audio_unavailable');
  const obj=await env.RECORDINGS.get(key(s,p,a.audio_sha256));
- if(!obj?.body||obj.size!==a.byte_count||obj.httpMetadata?.contentType!=='audio/mpeg')throw Error('behavior_audio_integrity');
+ if(!obj?.body||obj.size!==a.byte_count||obj.httpMetadata?.contentType!==audioType(s))throw Error('behavior_audio_integrity');
  const bytes=await readBoundedBytes({headers:new Headers({'content-length':String(obj.size)}),body:obj.body},SCHOOL_AUDIO_MAX);
- if(!validAudio(bytes)||bytes.length!==a.byte_count||await audioSha(bytes)!==a.audio_sha256)throw Error('behavior_audio_integrity');
+ if(!validAudio(s,bytes)||bytes.length!==a.byte_count||await audioSha(bytes)!==a.audio_sha256)throw Error('behavior_audio_integrity');
  return bytes;
 }
 async function funding(env){
@@ -91,9 +94,9 @@ async function failClaim(db,s,p,clock){
  await db.prepare("UPDATE ai_behavior_audio_assets SET state='failed',finished_at=? WHERE tenant_id=? AND agent_id=? AND revision=? AND prompt_id=? AND state='claimed'").bind(new Date(clock()).toISOString(),...args(s),p.id).run();
 }
 async function saveAudio(env,s,p,user,bytes,clock){
- if(!validAudio(bytes))throw Error('invalid_behavior_mp3');
+ if(!validAudio(s,bytes))throw Error(streaming(s)?'invalid_behavior_telephony_audio':'invalid_behavior_mp3');
  const sha=await audioSha(bytes),r2key=key(s,p,sha);
- await env.RECORDINGS.put(r2key,bytes,{onlyIf:new Headers({'If-None-Match':'*'}),sha256:sha,httpMetadata:{contentType:'audio/mpeg',cacheControl:'private, no-store'}});
+ await env.RECORDINGS.put(r2key,bytes,{onlyIf:new Headers({'If-None-Match':'*'}),sha256:sha,httpMetadata:{contentType:audioType(s),cacheControl:'private, no-store'}});
  const candidate={state:'ready',config_sha256:s.v.digest,speech_sha256:p.speechSha256,audio_sha256:sha,byte_count:bytes.length};
  await readAsset(env,s,p,candidate);
  const stamp=clock(),db=env.CONTROL_DB;
@@ -133,7 +136,8 @@ export async function handleAiBehaviorVoiceRequest(req,env,user,{now=Date.now(),
    const a=await asset(db,s,p);if(!a||!['ready','approved','rejected'].includes(a.state))return error('behavior_audio_not_found',404);
    const bytes=await readAsset(env,s,p,a);
    if(await industryEditorDenied(db,user,tid,{now:clock()}))return error('forbidden',403);
-   return new Response(bytes,{headers:{...headers,'Content-Type':'audio/mpeg','Content-Length':String(bytes.length)}});
+   const preview=streaming(s)?telephonyAudioPreview(bytes):bytes;
+   return new Response(preview,{headers:{...headers,'Content-Type':streaming(s)?'audio/wav':'audio/mpeg','Content-Length':String(preview.length)}});
   }
   if(op==='review'){
    const d=await body(req),a=await asset(db,s,p);
@@ -150,9 +154,14 @@ export async function handleAiBehaviorVoiceRequest(req,env,user,{now=Date.now(),
   if(await asset(db,s,p))return error('behavior_audio_already_prepared_use_new_version',409);
   let bytes,request,config=null;
   if(op==='upload'){
-   if(req.headers.get('x-behavior-digest')!==v.digest||answerContentType(req.headers)!=='audio/mpeg')return error('invalid_behavior_mp3');
-   try{bytes=await readBoundedBytes(req,SCHOOL_AUDIO_MAX)}catch{return error('invalid_behavior_mp3')}
-   if(!validAudio(bytes))return error('invalid_behavior_mp3');
+   const code=streaming(s)?'invalid_behavior_telephony_audio':'invalid_behavior_mp3';
+   const type=answerContentType(req.headers);
+   if(req.headers.get('x-behavior-digest')!==v.digest||(streaming(s)?!['audio/wav','audio/x-wav'].includes(type):type!=='audio/mpeg'))return error(code);
+   try{
+    bytes=await readBoundedBytes(req,streaming(s)?TELEPHONY_MAX_BYTES*2+65536:SCHOOL_AUDIO_MAX);
+    if(streaming(s))bytes=telephonyAudioFromWav(bytes);
+   }catch{return error(code)}
+   if(!validAudio(s,bytes))return error(code);
   }else{
    const d=await body(req);
    if(!exact(d,['digest','speechSha256','expectedMicros','confirm'])||d.digest!==v.digest||d.speechSha256!==p.speechSha256||
@@ -165,14 +174,14 @@ export async function handleAiBehaviorVoiceRequest(req,env,user,{now=Date.now(),
    if(await industryEditorDenied(db,user,tid,{now:clock()}))throw Error('behavior_audio_claim_lost');
    if(op==='generate'){
     const response=await fetcher('https://api.sarvam.ai/text-to-speech/stream',{method:'POST',
-     headers:{'api-subscription-key':env.SARVAM_API_KEY,'Content-Type':'application/json','Accept':'audio/mpeg'},
+     headers:{'api-subscription-key':env.SARVAM_API_KEY,'Content-Type':'application/json','Accept':audioType(s)},
      body:JSON.stringify(request),redirect:'manual',signal:AbortSignal.timeout(15000)});
-    if(!response.ok||answerContentType(response.headers)!=='audio/mpeg'){
+    if(!response.ok||answerContentType(response.headers)!==audioType(s)){
      try{await response.body?.cancel()}catch{}
      await recordProviderFault(db,'sarvam',response.status,'behavior-tts:'+crypto.randomUUID(),clock());
      throw Error('behavior_tts_provider_failed');
     }
-    bytes=await readBoundedBytes(response,SCHOOL_AUDIO_MAX);
+    bytes=await readBoundedBytes(response,streaming(s)?TELEPHONY_MAX_BYTES:SCHOOL_AUDIO_MAX);
    }
    await saveAudio(env,s,p,user,bytes,clock);
   }catch{

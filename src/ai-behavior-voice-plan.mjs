@@ -7,7 +7,7 @@ export function behaviorVoiceSettings(c){
  const v=c.voice,lang=c.language==='en'?'en-IN':'hi-IN';
  const speaker=v.speaker==='default'?(c.language==='en'?'simran_en_customer':c.language==='hi'?'ritu_hi_customer':'simran_enhi_customer'):v.speaker;
  const model=classic.has(speaker)?'bulbul:v3':/^[a-z][a-z0-9]*_(?:hi|en|enhi)_[a-z][a-z0-9_]{1,40}$/.test(speaker)?'bulbul:v4-flash':null;
- return {model,speaker,languageCode:lang,pace:v.pace,style:v.style,pauseMs:v.pauseMs,bargeIn:v.bargeIn,delivery:v.delivery};
+ return {model,speaker,languageCode:lang,pace:v.pace,style:v.style,pauseMs:v.pauseMs,bargeIn:v.bargeIn,delivery:v.delivery,...(v.streamAudio?{streamAudio:v.streamAudio}:{})};
 }
 // Published pay-as-you-go input-character rates on 2026-11-30, with 18% tax allowance.
 // An estimate only; not a provider invoice or account-specific tariff.
@@ -52,5 +52,5 @@ export function sarvamSpeechRequest(prompt,voice){
   !['bulbul:v3','bulbul:v4-flash'].includes(voice?.model)||prompt.estimatedMicros!==speechEstimateMicros(prompt.text,voice.model)||voice.delivery==='mp3')
   throw Error('invalid_behavior_tts_prompt');
  return {text:prompt.text,language_code:voice.languageCode,model:voice.model,speaker:voice.speaker,pace:voice.pace,
-  output_audio_codec:'mp3',output_audio_bitrate:'64k',speech_sample_rate:22050,enable_preprocessing:true};
+  ...(voice.streamAudio==='mulaw8k'?{output_audio_codec:'mulaw',speech_sample_rate:8000}:{output_audio_codec:'mp3',output_audio_bitrate:'64k',speech_sample_rate:22050}),enable_preprocessing:true};
 }

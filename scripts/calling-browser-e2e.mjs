@@ -582,6 +582,13 @@ try{
  await custom.getByRole('button',{name:'Rehearse saved custom version',exact:true}).click();
  await custom.getByText('AI: Ten to six.',{exact:true}).waitFor();
  await custom.getByText('Rehearsal · completed · 0 provider requests',{exact:true}).waitFor();
+ await custom.getByLabel('Voice delivery preference',{exact:true}).selectOption('live');
+ await custom.getByRole('button',{name:'Save custom behavior version',exact:true}).click();
+ await custom.getByText('Custom behavior version 2 saved. No live calls enabled.',{exact:true}).waitFor();
+ await custom.getByRole('button',{name:'Open saved voice and review',exact:true}).click();
+ await custom.getByText(/Stream-ready G\.711 mu-law, 8 kHz mono/).waitFor();
+ await custom.getByText(/Approved telephony audio is prepared for the future streaming adapter/).waitFor();
+
 
 
 
