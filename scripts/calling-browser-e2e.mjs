@@ -106,6 +106,12 @@ try{
   // making calls, allocating wallet credits or claiming a reviewed job.
   const noticeBefore=f.r.db.prepare('SELECT COUNT(*) AS n FROM industry_notice_jobs').get().n;
   const holdsBefore=f.c.db.prepare('SELECT COUNT(*) AS n FROM tenant_minute_holds').get().n;
+  await page.getByRole('button',{name:'Open custom AI calling',exact:true}).click();
+  await page.getByRole('heading',{name:'Reviewed custom calls',exact:true}).waitFor();
+  await page.getByText('No reviewed custom call jobs yet.',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Start selected custom calls',exact:true}).isDisabled(),true);
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_call_jobs').get().n,0);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM tenant_minute_holds').get().n,holdsBefore);
   await page.getByRole('button',{name:'Open announcement calling',exact:true}).click();
   await page.getByText('Calling setup required · Carrier authorization required · Private notice setup required · Calling hours closed',{exact:true}).waitFor();
   await page.getByRole('heading',{name:'Reviewed announcement jobs',exact:true}).waitFor();
