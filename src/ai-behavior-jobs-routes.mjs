@@ -14,7 +14,9 @@ const ids=x=>Array.isArray(x)&&x.length>0&&x.length<=50&&x.every(uuid)&&new Set(
 const phone=x=>typeof x==='string'&&/^\+91[6-9]\d{9}$/.test(x);
 const view=j=>({id:j.id,leadId:j.lead_id,agentId:j.agent_id,revision:j.revision,configDigest:j.config_sha256,manifestDigest:j.manifest_sha256,purposeCode:j.purpose_code,maxSeconds:j.max_seconds,
  state:j.state,reviewExpiresAt:j.review_expires_at,releaseExpiresAt:j.release_expires_at,revoked:j.revoked_at!==null,connectedSeconds:j.connected_seconds,chargedSeconds:j.billed_seconds,
- result:j.result,resultDetails:j.result_json?JSON.parse(j.result_json):null,destinationLast4:j.destination.slice(-4)});
+ result:j.result,resultDetails:j.result_json?JSON.parse(j.result_json):null,destinationLast4:j.destination.slice(-4),
+ followup:j.followup_kind?{kind:j.followup_kind,state:j.followup_state,createdAt:j.followup_created_at,closedAt:j.followup_closed_at,resolution:j.followup_resolution,contactBlocked:j.followup_contact_blocked===1}:null});
+const taskContactScope="EXISTS(SELECT 1 FROM leads l WHERE l.tenant_id=j.tenant_id AND l.id=j.lead_id AND l.mobile_e164=j.destination AND l.consent_status<>'denied' AND l.dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)))";
 const reviewFields=['tenantId','action','agentId','revision','configDigest','manifestDigest','purposeCode','maxSeconds','leadIds','consentReference','dndReference','providerReference','reviewExpiresAt','confirmReviewedPublicPurpose'];
 export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
  const url=new URL(req.url);if(url.pathname!==BASE)return null;
@@ -36,7 +38,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
   if(req.method==='GET'){
    const q=(url.searchParams.get('q')||'').trim(),offset=Number(url.searchParams.get('offset')||0);
    if(q.length>80||!Number.isSafeInteger(offset)||offset<0||offset>10000||[...url.searchParams].some(([k])=>!['tenantId','q','offset'].includes(k)||url.searchParams.getAll(k).length!==1))return err('invalid_behavior_job_query');
-   const jobs=await db.prepare('SELECT * FROM ai_behavior_call_jobs WHERE tenant_id=? ORDER BY reviewed_at DESC,id LIMIT 51 OFFSET ?').bind(tid,offset).all();
+   const jobs=await db.prepare("SELECT j.*,f.kind AS followup_kind,f.state AS followup_state,f.created_at AS followup_created_at,f.closed_at AS followup_closed_at,f.resolution AS followup_resolution,CASE WHEN "+taskContactScope+" THEN 0 ELSE 1 END AS followup_contact_blocked FROM ai_behavior_call_jobs j LEFT JOIN ai_behavior_followups f ON f.tenant_id=j.tenant_id AND f.job_id=j.id WHERE j.tenant_id=? ORDER BY j.reviewed_at DESC,j.id LIMIT 51 OFFSET ?").bind(tid,offset).all();
    const versions=admin?await c.prepare("SELECT v.agent_id,v.revision,v.config_sha256,v.config_json FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tid).all():{results:[]};
    const leads=admin?await db.prepare("SELECT id,name,mobile_e164 FROM leads l WHERE tenant_id=? AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND (instr(lower(COALESCE(name,'')),lower(?))>0 OR instr(mobile_e164,?)>0) ORDER BY updated_at DESC,id LIMIT 50").bind(tid,q,q).all():{results:[]};
    const ready=await behaviorDispatchConfig(env,{now});
@@ -90,6 +92,14 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    const result=await db.prepare("UPDATE ai_behavior_call_jobs SET state='authorized',actor_id=?,authorized_at=?,release_expires_at=?,updated_at=? WHERE "+guard+" AND (SELECT COUNT(*) FROM ai_behavior_call_jobs WHERE "+guard+")=?").bind(user.id,stamp,end,stamp,tid,end,jobIds,tid,end,jobIds,d.jobIds.length).run();
    if(result.meta.changes!==d.jobIds.length)return err('review_or_recipient_changed',409);
    return reply({authorized:d.jobIds.length,maxReservedSeconds:rows.results.reduce((n,j)=>n+j.max_seconds,0),callsStarted:0,releaseExpiresAt:end},202);
+  }
+  if(d.action==='resolve_followup'){
+   if(!exact(d,['tenantId','action','jobId','resolution'])||!uuid(d.jobId)||!['handled','dismissed'].includes(d.resolution))return err('invalid_behavior_followup_resolution');
+   const stamp=clock();
+   const updated=await db.prepare("UPDATE ai_behavior_followups SET state='closed',closed_at=MAX(created_at,?),closed_by=?,resolution=? WHERE tenant_id=? AND job_id=? AND state='open' AND (?='dismissed' OR EXISTS(SELECT 1 FROM ai_behavior_call_jobs j WHERE j.tenant_id=ai_behavior_followups.tenant_id AND j.id=ai_behavior_followups.job_id AND "+taskContactScope+")) RETURNING job_id").bind(stamp,user.id,d.resolution,tid,d.jobId,d.resolution).first();
+   if(updated?.job_id===d.jobId)return reply({closed:true,replayed:false});
+   const old=await db.prepare('SELECT state,resolution FROM ai_behavior_followups WHERE tenant_id=? AND job_id=?').bind(tid,d.jobId).first();
+   return old?.state==='closed'&&old.resolution===d.resolution?reply({closed:true,replayed:true}):err('behavior_followup_unavailable_or_contact_suppressed',409);
   }
   if(d.action==='revoke'){
    if(!exact(d,['tenantId','action','jobId'])||!uuid(d.jobId))return err('invalid_behavior_revoke');

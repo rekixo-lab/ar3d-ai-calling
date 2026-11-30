@@ -75,6 +75,21 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
     if(entries.length)row.append(title('Recognized business answers','h4'),...entries.map(([k,v])=>node('p',{class:'muted',text:k+': '+v})));
     for(const effect of j.resultDetails.effects||[])row.append(node('p',{class:'note',text:'Follow-up outcome: '+effect.replaceAll('_',' ')+'. Staff action may still be required.'}));
    }
+   if(j.followup){
+    const task=j.followup,labels={callback:'Customer callback requested',staff_handoff:'Staff handoff requested (not a live transfer)',human_review:'Human review required',review_not_interested:'Review not-interested outcome'};
+    row.append(title('CRM follow-up task','h4'),node('p',{class:'note',text:(labels[task.kind]||task.kind)+' · '+task.state+(task.resolution?' · '+task.resolution:'')}));
+    if(task.state==='open'){
+     row.append(node('p',{class:'muted',text:task.contactBlocked?'Customer contact is suppressed or the number changed. Do not contact; dismiss or review privately.':'Recheck permission and DND before any outreach. A task is not a new call or contact authorization.'}));
+     if(admin||editable){
+      const resolve=(resolution)=>work(async()=>{
+       if(!confirm(resolution==='handled'?'Confirm that staff handled this task. This action does not place a call or send a message.':'Dismiss this follow-up without new contact?'))return;
+       await api(base,'POST',{tenantId,action:'resolve_followup',jobId:j.id,resolution});await load();
+      });
+      const handled=btn('Mark follow-up handled',()=>resolve('handled'),true);handled.disabled=task.contactBlocked;
+      row.append(div('formrow',handled,btn('Dismiss follow-up',()=>resolve('dismissed'),true)));
+     }
+    }
+   }
    if((admin||editable)&&j.state==='reviewed'&&!j.revoked&&j.reviewExpiresAt>Date.now()+j.maxSeconds*1000+25000){
     const pick=node('input',{type:'checkbox','aria-label':'Select custom call '+j.destinationLast4});pick.checked=selectedJobs.has(j.id);
     pick.addEventListener('change',()=>{if(pick.checked)selectedJobs.add(j.id);else selectedJobs.delete(j.id)});picks.push(j);
