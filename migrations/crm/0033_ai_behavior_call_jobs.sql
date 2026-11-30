@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS ai_behavior_call_jobs (
  consent_ref TEXT NOT NULL CHECK(length(consent_ref) BETWEEN 4 AND 160),
  dnd_ref TEXT NOT NULL CHECK(length(dnd_ref) BETWEEN 4 AND 160),
  provider_ref TEXT NOT NULL CHECK(length(provider_ref) BETWEEN 10 AND 160),
+ provider_account_id TEXT NOT NULL CHECK(length(provider_account_id) BETWEEN 8 AND 64),
+ caller TEXT NOT NULL CHECK(caller GLOB '+91[1-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'),
  reviewed_by TEXT NOT NULL,reviewed_at INTEGER NOT NULL,review_expires_at INTEGER NOT NULL CHECK(review_expires_at>reviewed_at AND review_expires_at<=reviewed_at+7776000000),
  state TEXT NOT NULL DEFAULT 'reviewed' CHECK(state IN('reviewed','authorized','claiming','funded','claimed','posting','submitted','unknown','no_post','not_submitted','blocked','revoked','receipt','settled')),
  actor_id TEXT,authorized_at INTEGER,release_expires_at INTEGER,
@@ -58,7 +60,7 @@ CREATE TRIGGER IF NOT EXISTS trg_behavior_call_job_update BEFORE UPDATE ON ai_be
  OR NEW.agent_id<>OLD.agent_id OR NEW.revision<>OLD.revision OR NEW.config_sha256<>OLD.config_sha256 OR NEW.manifest_sha256<>OLD.manifest_sha256
  OR NEW.purpose_code<>OLD.purpose_code OR NEW.max_seconds<>OLD.max_seconds OR NEW.language<>OLD.language OR NEW.destination<>OLD.destination
  OR NEW.lead_updated_at<>OLD.lead_updated_at OR NEW.review_sha256<>OLD.review_sha256 OR NEW.consent_ref<>OLD.consent_ref
- OR NEW.dnd_ref<>OLD.dnd_ref OR NEW.provider_ref<>OLD.provider_ref
+ OR NEW.dnd_ref<>OLD.dnd_ref OR NEW.provider_ref<>OLD.provider_ref OR NEW.provider_account_id<>OLD.provider_account_id OR NEW.caller<>OLD.caller
  OR NEW.reviewed_by<>OLD.reviewed_by OR NEW.reviewed_at<>OLD.reviewed_at OR NEW.review_expires_at<>OLD.review_expires_at
  OR NEW.updated_at<OLD.updated_at
  OR (NOT(OLD.state='reviewed' AND NEW.state='authorized') AND (NEW.actor_id IS NOT OLD.actor_id OR NEW.authorized_at IS NOT OLD.authorized_at OR NEW.release_expires_at IS NOT OLD.release_expires_at))
