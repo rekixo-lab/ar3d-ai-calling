@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {semanticRequest,selectSemanticQuestion} from '../src/ai-behavior-semantic.mjs';
+import {semanticRequest,selectSemanticQuestion,claimSemanticRequest} from '../src/ai-behavior-semantic.mjs';
 import {groundedReplyRequest,selectGroundedReply} from '../src/ai-behavior-grounded-reply.mjs';
 const config={mode:'conversational',voice:{semanticVersion:1},faq:[{question:'Where is the showroom located?',answer:'Approved answer only',retrievalVersion:3}]};
 const transcript='Can you explain the showroom directions?';
@@ -97,4 +97,15 @@ test('grounded reply falls back to exact approved audio and records unknown usag
  const denied=await selectGroundedReply({env,config:groundedConfig,transcript:groundedTranscript,scope,now,
   authorize:async()=>false,claim:async()=>true,fetcher:async()=>{throw Error('must not call')}});
  assert.equal(denied,null);
+});
+
+test('semantic claim enforces 20 per call, 40 per minute, the 4 KB request ceiling and current session state',async()=>{
+ let sql='',values=[];
+ const db={prepare(query){sql=query;return {bind(...args){values=args;return {first:async()=>({turn:scope.turn})}}}}};
+ const policy=semanticFundingConfig(env);
+ assert.equal(await claimSemanticRequest(db,scope,policy,4096,now),true);
+ assert.match(sql,/<20/);assert.match(sql,/created_at>\?/);
+ assert.match(sql,/phase='question'/);assert.match(sql,/s\.turn=\?/);
+ assert.equal(values.length,15);assert.equal(values[6],4096);assert.equal(values[10],now-60000);
+ assert.equal(await claimSemanticRequest(db,scope,policy,4097,now),false);
 });
