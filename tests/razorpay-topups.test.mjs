@@ -4,7 +4,7 @@ import {createHmac} from 'node:crypto';
 import worker from '../src/index.mjs';
 import {fixture,tid,now,at,admin,client} from './helpers/calling-fixture.mjs';
 import {handleCreditTopups} from '../src/credit-topup-routes.mjs';
-import {handleRazorpayTopup,handleRazorpayWebhook,razorpayCheckoutAvailable} from '../src/razorpay-topups.mjs';
+import {handleRazorpayTopup,handleRazorpayWebhook,handleRazorpayMonthlyPlans,razorpayCheckoutAvailable} from '../src/razorpay-topups.mjs';
 const actor={...client,token_hash:'d'.repeat(64)},id='77777777-7777-4777-8777-777777777777',other='99999999-9999-4999-8999-999999999999';
 const origin='https://app.example.invalid',linkId='plink_Synthetic123',payId='pay_Synthetic123',orderId='order_Synthetic123',merchant='acc_Synthetic123',secret='synthetic-webhook-secret-only';
 const url=origin+'/v1/human/credits/';
@@ -155,5 +155,29 @@ test('signed adjustment evidence is immutable, replay-safe and tenant-scoped wit
  const history=await go(f,never,'adjustments',admin,now+8000);assert.equal(history.status,200);assert.equal((await history.json()).adjustmentHistory.events.length,2);
  assert.throws(()=>f.c.db.exec("UPDATE razorpay_adjustment_events SET amount_paise=1"),/immutable adjustment/);assert.throws(()=>f.c.db.exec('DELETE FROM razorpay_adjustment_events'),/immutable adjustment/);
  assert.equal(count(f),1);assert.equal(balance(f),6000);
+ }finally{f.close()}
+});
+
+test('monthly plan preparation verifies actual INR amount and monthly interval, never charges or credits',async()=>{
+ const f=fixture();try{setup(f);
+ const data={id:'55555555-5555-4555-8555-555555555555',action:'prepare',providerPlanId:'plan_Synthetic123',name:'Monthly 100',amountPaise:12345,purchasedSeconds:6000,totalCount:12};
+ let reads=0;
+ const p={id:data.providerPlanId,entity:'plan',period:'monthly',interval:1,item:{amount:12345,currency:'INR'}};
+ const fetcher=async(url,opts)=>{reads++;assert.equal(url,'https://api.razorpay.com/v1/plans/'+data.providerPlanId);assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');return Response.json(p)};
+ const call=(body=data,user=admin)=>handleRazorpayMonthlyPlans(request('razorpay-monthly-plans',body),f.env,user,{now:now+2000,fetcher});
+ assert.equal((await call(data,actor)).status,403);assert.equal(reads,0);
+ p.interval=2;assert.equal((await call()).status,409);
+ p.interval=1;p.item.amount=1;assert.equal((await call()).status,409);
+ p.item.amount=12345;const r=await call();assert.equal(r.status,201);assert.equal((await r.json()).mandateCreationEnabled,false);
+ assert.equal((await call()).status,200);assert.equal(reads,3);
+ assert.equal((await call({...data,amountPaise:1})).status,400);
+ assert.equal((await call({...data,amountPaise:20000})).status,409);
+ assert.throws(()=>f.c.db.exec('UPDATE razorpay_monthly_plans SET amount_paise=100'),/immutable monthly plan/);
+ assert.throws(()=>f.c.db.exec('DELETE FROM razorpay_monthly_plans'),/immutable monthly plan/);
+ const result=await handleRazorpayMonthlyPlans(new Request(url+'razorpay-monthly-plans'),f.env,admin,{now:now+2000,fetcher});
+ assert.equal(result.status,200);assert.equal((await result.json()).plans.length,1);
+ assert.equal((await call({id:data.id,action:'retire'})).status,200);
+ assert.equal(f.c.db.prepare('SELECT state FROM razorpay_monthly_plans').get().state,'retired');
+ assert.equal(count(f),0);assert.equal(balance(f),0);
  }finally{f.close()}
 });
