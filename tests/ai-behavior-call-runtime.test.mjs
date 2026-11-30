@@ -171,3 +171,28 @@ test('contextual follow-ups are derived only from persisted prior FAQ, never sto
  assert.equal(JSON.stringify(result.state).includes('और इसका साइज'),false);
  const stop=await advanceBehaviorCall(p,result.state,input(7,'Stop calling','2'));assert.equal(stop.status,'opted_out');
 });
+
+test('direct human requests bypass generic answers and create only existing CRM followup outcomes',async()=>{
+ const p=await pack(config({mode:'conversational',questions:[q('location','Which location?','text',{retries:2})],faq:[{question:'Where is the showroom?',answer:'City center.'}]}));
+ const start=await beginBehaviorCall(p);
+ for(const speech of ['I want to talk to a human.','मुझे किसी इंसान से बात करनी है।','mujhe agent se baat karni hai']){
+  const r=await advanceBehaviorCall(p,start.state,input(0,speech));
+  assert.equal(r.status,'transfer_requested');assert.deepEqual(r.effects,['request_human_transfer']);assert.deepEqual(r.fields,{});assert.deepEqual(r.play,['closing']);
+  assert.equal(r.state.events[0].value,null);assert.equal(r.state.events[0].kind,'human_transfer');
+  assert.deepEqual((await inspectBehaviorCall(p,r.state)).effects,r.effects);
+  assert.equal(r.dispatchAuthorized,false);assert.equal(r.providerRequests,0);
+ }
+ for(const speech of ['Please call me back','मुझे बाद में कॉल करना','baad me call karo']){
+  const r=await advanceBehaviorCall(p,start.state,input(0,speech));
+  assert.equal(r.status,'callback_requested');assert.deepEqual(r.effects,['request_callback']);assert.deepEqual(r.fields,{});assert.deepEqual(r.play,['closing']);
+  assert.equal(r.state.events[0].value,null);assert.equal(r.state.events[0].kind,'callback');
+ }
+ const stopped=await advanceBehaviorCall(p,start.state,input(0,'Stop calling. Please call me back.'));
+ assert.equal(stopped.status,'opted_out');assert.deepEqual(stopped.effects,['record_opt_out']);
+ for(const speech of ['I do not want to talk to a human','मुझे एजेंट से बात नहीं करनी है','agent se baat nahi karni hai','Can an agent provide a discount?']){
+  const r=await advanceBehaviorCall(p,start.state,input(0,speech));
+  assert.ok(!r.effects.includes('request_human_transfer'));assert.ok(!r.effects.includes('request_callback'));
+ }
+ const failed=await advanceBehaviorCall(p,start.state,input(0,'please call me back','a',true));
+ assert.equal(failed.status,'needs_review');assert.deepEqual(failed.effects,['request_human_review']);
+});
