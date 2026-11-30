@@ -134,3 +134,67 @@ test('wrong MFA code increments challenge attempts and does not mint a session',
   assert.ok(statements.some(s=>s.includes('SET attempts=attempts+1')));
   assert.ok(!statements.some(s=>s.includes('INSERT INTO human_sessions')));
 });
+
+
+test('Super Admin without MFA is restricted to enrollment and receives an MFA status marker',async()=>{
+  const statements=[];
+  const db={prepare(sql){statements.push(sql);return {bind(){return {
+    async first(){if(sql.includes('FROM human_sessions'))return {token_hash:'a'.repeat(64),id:'admin',email:'admin@example.com',globalRole:'super_admin'};if(sql.includes('SELECT enabled_at FROM human_mfa_settings'))return null;return null;},
+    async all(){return {results:[]}},async run(){return {meta:{changes:1}}}
+  }}}}};
+  const cookie='ar3d_calling_session='+ 'b'.repeat(64);
+  const runtime={CONTROL_DB:db};
+  const blocked=await worker.fetch(new Request('https://example.test/v1/human/tenants',{headers:{cookie}}),runtime);
+  assert.equal(blocked.status,403);
+  const me=await worker.fetch(new Request('https://example.test/v1/human/me',{headers:{cookie}}),runtime);
+  assert.equal(me.status,200);
+  const summary=await me.json();assert.equal(summary.securitySetupRequired,true);assert.equal(summary.mfaEnabled,false);
+});
+
+
+test('enabling MFA replaces the pre-enrollment session with a fresh verified session',async()=>{
+  const secret=new TextEncoder().encode('12345678901234567890');
+  const stored=await encryptSecret(secret,env);
+  const code=await totpAt(secret,Math.floor(Date.now()/30000));
+  const statements=[];
+  const db={
+    prepare(sql){statements.push(sql);return {bind(){return {
+      async first(){
+        if(sql.includes('SELECT secret_ciphertext,secret_iv,last_used_step FROM human_mfa_settings'))
+          return {secret_ciphertext:stored.secret_ciphertext,secret_iv:stored.secret_iv,last_used_step:-1};
+        return null;
+      },
+      async run(){return {meta:{changes:1}}}
+    }}}},
+    async batch(rows){return rows.map(()=>({meta:{changes:1}}))}
+  };
+  const oldSession='b'.repeat(64);
+  const request=new Request('https://example.test/v1/human/mfa/enable',{method:'POST',
+    headers:{cookie:'ar3d_calling_session='+oldSession,origin:'https://example.test','content-type':'application/json'},
+    body:JSON.stringify({code})});
+  const result=await handleMfaSettings(request,{...env,CONTROL_DB:db},{id:'admin1',globalRole:'super_admin'}, {code});
+  assert.equal(result.status,200);
+  const body=await result.json();assert.equal(body.enabled,true);assert.equal(body.recoveryCodes.length,8);
+  assert.match(result.headers.get('set-cookie'),/ar3d_calling_session=[a-f0-9]{64};.*HttpOnly; Secure; SameSite=Strict/);
+  assert.ok(statements.some(sql=>sql.includes('UPDATE human_sessions SET revoked_at')));
+  assert.ok(statements.some(sql=>sql.includes('INSERT INTO human_sessions')));
+});
+
+
+test('Super Admin sessions created before MFA activation must reauthenticate with TOTP',async()=>{
+  const db={prepare(sql){return {bind(){return {
+    async first(){
+      if(sql.includes('JOIN human_mfa_settings'))return null;
+      if(sql.includes('SELECT enabled_at FROM human_mfa_settings'))return {enabled_at:'2026-11-30T00:00:00.000Z'};
+      if(sql.includes('FROM human_sessions'))return {token_hash:'a'.repeat(64),id:'admin',email:'admin@example.com',globalRole:'super_admin'};
+      return null;
+    },
+    async all(){return {results:[]}},async run(){return {meta:{changes:1}}}
+  }}}}};
+  const cookie='ar3d_calling_session='+'b'.repeat(64);
+  const runtime={CONTROL_DB:db};
+  const identity=await worker.fetch(new Request('https://example.test/v1/human/me',{headers:{cookie}}),runtime);
+  assert.equal(identity.status,401);
+  const admin=await worker.fetch(new Request('https://example.test/v1/human/tenants',{headers:{cookie}}),runtime);
+  assert.equal(admin.status,403);
+});

@@ -18,6 +18,7 @@ function fixture({globalRole='super_admin',status='trial',prior=null,mode='share
   const db={prepare(sql){return {bind(...params){log.push({sql,params});return {
     async first(){
       if(sql.includes('JOIN human_mfa_settings'))return currentMfa?{ok:1}:null;
+      if(sql.includes('SELECT enabled_at FROM human_mfa_settings'))return currentMfa?{enabled_at:'2026-11-30T00:00:00.000Z'}:null;
       if(sql.includes('FROM human_sessions'))return {id:'user1',email:'admin@example.test',globalRole,token_hash:'a'.repeat(64)};
       if(sql.includes('FROM tenants WHERE id=?'))return params[0]===tenantId?
         {id:tenantId,status,suspended_from_status:prior,storage_mode:mode,dedicated_binding:mode==='dedicated'?'DEDICATED_DB_TEST':null}:null;

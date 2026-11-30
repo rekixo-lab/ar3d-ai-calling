@@ -92,3 +92,11 @@ test('client cannot fetch another tenant overview with forged query selector',as
   assert.equal(calls.some(x=>x.sql.includes('tenant_memberships')),true);
   assert.equal(calls.find(x=>x.sql.includes('tenant_memberships')).params[1],'user-A');
 });
+
+
+test('Super Admin MFA enrollment keeps administration locked until recovery codes are saved',()=>{
+  assert.match(js,/securitySetupRequired/);
+  assert.match(js,/Authenticator MFA is mandatory/);
+  assert.match(js,/I have saved my recovery codes — continue/);
+  assert.match(js,/state\.me=await api\('\/v1\/human\/me'\);dashboard\(\)/);
+});

@@ -329,6 +329,13 @@ function dashboard(){
  root.replaceChildren();
  const admin=state.me.superAdmin;
  state.clientSetTab=null;
+ if(admin&&state.me.securitySetupRequired){
+  const area=div('auth',div('card security-card',title('Secure your Super Admin account','h1'),
+   node('p',{class:'note',text:'Authenticator MFA is mandatory. Administrative features remain locked until setup is completed and recovery codes are saved.'})));
+  root.replaceChildren(area);
+  mfaPanel(area).catch(()=>area.append(node('p',{class:'err',text:'Authenticator setup unavailable. Refresh after checking Worker secrets.'})));
+  return;
+ }
  const items=admin?[
   ['overview','Dashboard','grid','Client portfolio and calling credit position.'],
   ['clients','Clients','users','Client companies and sign-in invitations.'],
@@ -834,6 +841,10 @@ async function mfaPanel(main){
             const codes=result.recoveryCodes;
             if(!Array.isArray(codes)||codes.length!==8)throw Error('Recovery codes missing — contact administrator before relying on MFA');
             showRecoveryCodes(section,codes);
+            section.append(btn('I have saved my recovery codes — continue',async()=>{
+              try{state.me=await api('/v1/human/me');dashboard()}
+              catch(err){asError(err)}
+            }));
           }catch(err){asError(err)}
         });
         section.append(form);
