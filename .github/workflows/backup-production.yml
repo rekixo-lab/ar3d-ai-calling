@@ -128,6 +128,13 @@ jobs:
         env:
           BUNDLE_DIR: ${{ steps.d1.outputs.bundle }}
           KEY_FILE: ${{ steps.d1.outputs.key_file }}
+          RCLONE_CONFIG_BACKUPVAULT_TYPE: s3
+          RCLONE_CONFIG_BACKUPVAULT_PROVIDER: Cloudflare
+          RCLONE_CONFIG_BACKUPVAULT_ACCESS_KEY_ID: ${{ secrets.AR3D_BACKUP_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_BACKUPVAULT_SECRET_ACCESS_KEY: ${{ secrets.AR3D_BACKUP_R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_BACKUPVAULT_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_BACKUPVAULT_REGION: auto
+          RCLONE_CONFIG_BACKUPVAULT_ENV_AUTH: 'false'
         run: |
           set -euo pipefail
           umask 077
