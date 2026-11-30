@@ -5,7 +5,7 @@ const doc=()=>({phoneMeta:{costMeterVersion:1,llmRequests:0,llmInputTokens:0,llm
 test('known semantic token usage is persisted exactly for provider reconciliation',()=>{
  const d=doc();
  assert.equal(recordBehaviorStreamMetrics(d,{version:1,llmRequests:2,llmInputTokens:320,llmOutputTokens:48,llmUsageUnknown:0}),true);
- assert.deepEqual(d.phoneMeta,{llmRequests:2,llmInputTokens:320,llmOutputTokens:48,llmUsageUnknown:0});
+ assert.deepEqual(d.phoneMeta,{costMeterVersion:1,llmRequests:2,llmInputTokens:320,llmOutputTokens:48,llmUsageUnknown:0});
 });
 test('unknown or missing usage marks the semantic provider cost as unmetered',()=>{
  const d=doc();
@@ -26,7 +26,7 @@ test('zero-token or inconsistent request counters cannot be reported as exact us
 test('sessions without semantic requests remain exactly zero-cost for LLM usage',()=>{
  const d=doc();
  assert.equal(recordBehaviorStreamMetrics(d,{version:1,llmRequests:0,llmInputTokens:0,llmOutputTokens:0,llmUsageUnknown:0}),true);
- assert.deepEqual(d.phoneMeta,{llmRequests:0,llmInputTokens:0,llmOutputTokens:0,llmUsageUnknown:0});
+ assert.deepEqual(d.phoneMeta,{costMeterVersion:1,llmRequests:0,llmInputTokens:0,llmOutputTokens:0,llmUsageUnknown:0});
 });
 
 const groundedDoc=()=>({phoneMeta:{costMeterVersion:2,llmRequests:0,llmInputTokens:0,llmOutputTokens:0,llmUsageUnknown:0,
