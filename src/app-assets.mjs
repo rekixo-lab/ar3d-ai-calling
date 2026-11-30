@@ -1242,7 +1242,7 @@ function manualMinuteLedger(main,tenantId,admin,onBalance=()=>{},registerRefresh
    const metric=(name,value)=>div('card metric',node('span',{class:'muted',text:name}),node('strong',{text:formatSeconds(value)}));
    balanceSummary.replaceChildren(div('metrics',metric('Available minutes',d.uncommittedSeconds),metric('Used minutes',d.usedSeconds),metric('On hold (live calls)',d.heldSeconds),metric('Total minutes received',balance),...(admin?[metric('Callable now',d.spendableSeconds)]:[])),
     ...(admin?[node('p',{class:'note',text:'Callable now is a current snapshot after provider funding checks, not a reservation for a specific customer. Telecom clearance and dispatch limits still apply.'})]:[]));
-   body.replaceChildren(title('Credit adjustments','h3'),table(['Date (IST)','Transaction ID','Type','Change (min)','Before','After','Payment (INR)','Receipt',...(admin?['Actor','Reason']:[])],d.transactions.map(t=>[formatIst(t.createdAt),t.transactionId,t.kind,(t.deltaSeconds>0?'+':'')+String(t.deltaSeconds/60),formatSeconds(t.previousSeconds),formatSeconds(t.balanceSeconds),Number.isSafeInteger(t.paidPaise)?'₹'+(t.paidPaise/100).toFixed(2):'—',t.receiptRef||'—',...(admin?[t.actor,t.reason]:[])])),
+   body.replaceChildren(title('Credit adjustments','h3'),table(['Date (IST)','Transaction ID','Type','Change (min)','Before','After','Payment (INR)','Receipt',...(admin?['Actor','Reason']:[])],d.transactions.map(t=>[formatIst(t.createdAt),t.transactionId,t.kind,(t.deltaSeconds>0?'+':'')+String(t.deltaSeconds/60),formatSeconds(t.previousSeconds),formatSeconds(t.balanceSeconds),Number.isSafeInteger(t.paidPaise)?'₹'+(t.paidPaise/100).toFixed(2):'—',t.kind==='purchase'&&t.receiptRef&&t.transactionId.startsWith('purchase:')?div('stack',node('span',{text:t.receiptRef}),creditReceiptLink(tenantId,t.transactionId,'View receipt')):t.receiptRef||'—',...(admin?[t.actor,t.reason]:[])])),
     title('Call credit history','h3'),table(['Created (IST)','Call reference','Status','Reserved','Charged','Returned','Closed (IST)',...(admin?['Action']:[])],(d.callTransactions||[]).map(h=>[formatIst(h.createdAt),h.jobId,h.state,formatSeconds(h.reservedSeconds),formatSeconds(h.chargedSeconds),formatSeconds(h.reversedSeconds),h.closedAt?formatIst(h.closedAt):'—',...(admin?[h.state==='settled'&&h.chargedSeconds>0&&!h.reversedSeconds?btn('Reverse charge',()=>reverseCall(h),true):'—']:[])])));
    prev.disabled=offset===0;next.disabled=!d.hasMore;
   }catch(e){if(id===seq){balance=null;uncommitted=null;onBalance(null);balanceSummary.replaceChildren();body.replaceChildren(node('p',{class:'err',text:'Credit ledger unavailable. Refresh to retry.'}))}throw e}
@@ -1253,6 +1253,9 @@ function manualMinuteLedger(main,tenantId,admin,onBalance=()=>{},registerRefresh
  registerRefresh(refreshVisible);
  if(admin)foregroundRefresh(panel,15000,refreshVisible,()=>!panel.closest('[hidden]'));
  return load().catch(asError);
+}
+function creditReceiptLink(tenantId,transactionId,text='View payment receipt'){
+ return node('a',{href:'/v1/human/credits/receipt?'+new URLSearchParams({tenantId,id:transactionId.slice('purchase:'.length)}),target:'_blank',rel:'noopener noreferrer',text});
 }
 function creditPackagesPanel(main){
  const card=div('card credit-packages-admin',title('Published calling credit packages','h3')),body=div('stack'),status=node('p',{class:'muted',role:'status'});
@@ -1316,7 +1319,7 @@ function creditTopupPanel(main,tenantId,admin){
   if(r.quoteExpiresAt)details.append(node('p',{class:'muted',text:'Quote valid until '+formatIst(r.quoteExpiresAt)}));
   if(r.receiptRef)details.append(node('p',{class:'muted',text:'External payment reference: '+r.receiptRef}));
   if(r.closeReason)details.append(node('p',{class:'muted',text:r.closeReason}));
-  if(r.transactionId)details.append(node('p',{class:'muted',text:'Ledger transaction: '+r.transactionId+' · payment recorded by AR3D, not a GST invoice.'}));
+  if(r.transactionId)details.append(node('p',{class:'muted',text:'Ledger transaction: '+r.transactionId+' · payment recorded by AR3D, not a GST invoice.'}),creditReceiptLink(tenantId,r.transactionId));
   const send=async(action,data={})=>{await api(endpoint,'POST',{tenantId,id:r.id,action,...data});offset=0;await load();if(action==='approve')status.textContent='Payment recorded and credits allocated. Refresh the credit ledger to see the balance.'};
   if(admin&&r.state==='requested'){
    const amount=node('input',{class:'field',type:'text',inputmode:'decimal','aria-label':'Quote amount INR',maxlength:'12'});
