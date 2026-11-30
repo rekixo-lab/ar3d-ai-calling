@@ -43,7 +43,7 @@ export const realtimeBehaviorPack=p=>p?.config?.voice?.delivery==='live'&&p.conf
 export const realtimeBudgetOkay=c=>c?.sarvam?.currency==='INR'&&c.sarvam.pulseMicros>=289100;
 export async function validatePublicCallPack(pack){
  const c=pack.config;
- const texts=[c.greeting,c.information,c.closing,...(c.voice.consentCompany?[c.voice.consentCompany]:[]),...c.questions.flatMap(q=>[q.text,...q.choices,...(q.answerAliases||[]).map(a=>a.phrase),...q.rules.flatMap(r=>[r.equals,r.reply])]),...c.faq.flatMap(f=>[f.question,f.answer,...(f.aliases||[])])];
+ const texts=[c.greeting,c.information,c.closing,...(c.voice.consentCompany?[c.voice.consentCompany]:[]),...c.questions.flatMap(q=>[q.text,...q.choices,...(q.answerAliases||[]).map(a=>a.phrase),...q.rules.flatMap(r=>[r.equals,r.reply])]),...c.faq.flatMap(f=>[f.question,f.answer,...(f.aliases||[]),...(f.context?.followUps||[])])];
  if(texts.some(s=>staticUnsafe.test(s)))throw Error('behavior_public_static_script_required');
  if(c.voice.delivery==='live'&&(!realtimeBehaviorPack(pack)||!c.voice.consentCompany||c.voice.streamConsentVersion!==1||c.mode==='announcement'))throw Error('behavior_realtime_requires_reviewed_consent_and_questions');
  await beginBehaviorCall(pack);

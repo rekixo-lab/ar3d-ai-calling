@@ -1,6 +1,6 @@
 // Universal behavior contract and deterministic fictional conversation runner.
 // No provider, CRM, wallet or publication side effects.
-import {behaviorSpokenKey,behaviorStopRequested,behaviorEndRequested,behaviorSkipRequested,behaviorRepeatRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,safeBehaviorKnowledgeAlias,safeBehaviorAnswerAlias} from './ai-behavior-language.mjs';
+import {behaviorSpokenKey,behaviorStopRequested,behaviorEndRequested,behaviorSkipRequested,behaviorRepeatRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,safeBehaviorKnowledgeAlias,safeBehaviorAnswerAlias,safeBehaviorContextAlias,behaviorContextOnlyQuestion} from './ai-behavior-language.mjs';
 export const BEHAVIOR_SCHEMA_VERSION=1;
 export const BEHAVIOR_MODES=Object.freeze(['announcement','interactive','hybrid','conditional','conversational']);
 export const ANSWER_TYPES=Object.freeze(['text','yes_no','choice','number','date']);
@@ -113,17 +113,28 @@ export function validateBehaviorConfig(v){
   !Array.isArray(v.questions)||v.questions.length>20||!Array.isArray(v.faq)||v.faq.length>20)fail('config');
  const previous=new Map(),questions=v.questions.map(q=>validateQuestion(q,previous)),faqKeys=new Set();
  const faq=v.faq.map(f=>{
-  const hasAliases=Object.hasOwn(f||{},'aliases'),retrieval=Object.hasOwn(f||{},'retrievalVersion');
-  if(!exact(f,['question','answer',...(hasAliases?['aliases']:[]),...(retrieval?['retrievalVersion']:[])])||retrieval&&![1,2].includes(f.retrievalVersion))fail('faq');
+  const hasAliases=Object.hasOwn(f||{},'aliases'),retrieval=Object.hasOwn(f||{},'retrievalVersion'),hasContext=Object.hasOwn(f||{},'context');
+  if(!exact(f,['question','answer',...(hasAliases?['aliases']:[]),...(retrieval?['retrievalVersion']:[]),...(hasContext?['context']:[])])||retrieval&&![1,2].includes(f.retrievalVersion))fail('faq');
   const question=text(f.question,250,'faq_question'),answer=text(f.answer,450,'faq_answer');
   if(faqKeys.has(key(question))||stop.has(key(question))||done.has(key(question))||skip.has(key(question)))fail('faq_question');
   faqKeys.add(key(question));
-  // Preserve byte-for-byte canonical JSON for saved versions with no aliases.
-  if(!hasAliases)return {question,answer,...(retrieval?{retrievalVersion:f.retrievalVersion}:{})};
-  if(!Array.isArray(f.aliases)||f.aliases.length<1||f.aliases.length>12)fail('faq_aliases');
-  const aliases=f.aliases.map(a=>text(a,160,'faq_alias'));
-  if(aliases.some(a=>!safeBehaviorKnowledgeAlias(a)))fail('faq_alias');
-  return {question,answer,aliases,...(retrieval?{retrievalVersion:f.retrievalVersion}:{})};
+  // Preserve byte-for-byte canonical JSON for old pinned versions.
+  const out={question,answer};
+  if(hasAliases){
+   if(!Array.isArray(f.aliases)||f.aliases.length<1||f.aliases.length>12)fail('faq_aliases');
+   const aliases=f.aliases.map(a=>text(a,160,'faq_alias'));
+   if(aliases.some(a=>!safeBehaviorKnowledgeAlias(a)))fail('faq_alias');
+   out.aliases=aliases;
+  }
+  if(retrieval)out.retrievalVersion=f.retrievalVersion;
+  if(hasContext){
+   const c=f.context;
+   if(!exact(c,['topic','followUps'])||typeof c.topic!=='string'||!fieldPattern.test(c.topic)||forbiddenField.has(c.topic)||!Array.isArray(c.followUps)||c.followUps.length>8)fail('faq_context');
+   const followUps=c.followUps.map(s=>text(s,160,'faq_context_alias'));
+   if(followUps.some(s=>!safeBehaviorContextAlias(s)))fail('faq_context_alias');
+   out.context={topic:c.topic,followUps};
+  }
+  return out;
  });
  if(faq.some(f=>f.aliases)){
   const spoken=new Set();
@@ -131,6 +142,16 @@ export function validateBehaviorConfig(v){
    const k=behaviorSpokenKey(phrase);
    if(!k||spoken.has(k))fail('faq_alias_collision');
    spoken.add(k);
+  }
+ }
+ // A context-only phrase cannot also be a global FAQ, nor point to
+ // different answers within one topic. It can be reused across topics.
+ if(faq.some(f=>f.context)){
+  const global=new Set(faq.flatMap(f=>[f.question,...(f.aliases||[])]).map(behaviorSpokenKey)),scoped=new Set();
+  for(const f of faq)for(const phrase of f.context?.followUps||[]){
+   const k=behaviorSpokenKey(phrase),scopedKey=f.context.topic+':'+k;
+   if(global.has(k)||scoped.has(scopedKey))fail('faq_context_collision');
+   scoped.add(scopedKey);
   }
  }
  const information=text(v.information,900,'information',{empty:true});
@@ -154,7 +175,12 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
  if(!Array.isArray(answers)||answers.length>60||answers.some(a=>typeof a!=='string'||!a.trim()||a.length>160||bad.test(a)))fail('fictional_answers');
  let used=0;
  const fields=Object.create(null),transcript=[],effects=[],skipped=[];
- const faqAnswer=s=>{const i=matchBehaviorKnowledge(c.faq,s);return i<0?null:c.faq[i].answer};
+ let lastFaq=-1;
+ const faqAnswer=s=>{
+  const i=matchBehaviorKnowledge(c.faq,s,lastFaq);
+  lastFaq=i;
+  return i<0?null:c.faq[i].answer;
+ };
  const say=(text)=>{if(text)transcript.push({speaker:'draft_ai',text})};
  const hear=()=>{const a=answers[used++].normalize('NFC').trim();transcript.push({speaker:'fictional_customer',text:a});return a};
  const result=(status,expectedField=null)=>({status,mode:c.mode,callable:false,liveCall:false,providerRequests:0,crmMutations:0,walletCharges:0,
@@ -176,7 +202,7 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
    if(behaviorEndRequested(response))return finish('declined');
    if(faq!==null){say(faq);say(q.text);continue}
    if(q.optional&&behaviorSkipRequested(response)){skipped.push(q.field);break}
-   const parsed=behaviorRepeatRequested(response)||behaviorSkipRequested(response)?null:normalizeBehaviorAnswer(q,response),rule=parsed===null?null:q.rules.find(r=>key(r.equals)===key(parsed));
+   const parsed=behaviorRepeatRequested(response)||behaviorSkipRequested(response)||behaviorContextOnlyQuestion(c.faq,response)?null:normalizeBehaviorAnswer(q,response),rule=parsed===null?null:q.rules.find(r=>key(r.equals)===key(parsed));
    if(parsed===null||rule?.action==='repeat'){
     if(rule?.reply)say(rule.reply);
     if(attempts>=q.retries){effects.push('would_request_human_review');return finish('needs_review')}

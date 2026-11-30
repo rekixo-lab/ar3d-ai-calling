@@ -149,3 +149,25 @@ test('reviewed bilingual FAQ and typed answer variants preserve exact clips, pin
  assert.equal(JSON.stringify(result.state).includes('mujhe chahiye'),false);assert.equal(JSON.stringify(result.state).includes('जमीन चाहिए'),false);
  assert.deepEqual((await inspectBehaviorCall(p,result.state)).fields,result.fields);
 });
+
+test('contextual follow-ups are derived only from persisted prior FAQ, never stored as CRM text without context',async()=>{
+ const raw=config({mode:'conversational',questions:[q('location','Preferred location?','text',{retries:2})],faq:[
+  {question:'Where is Alpha?',answer:'Durg',context:{topic:'alpha',followUps:[]}},
+  {question:'What is the size of Alpha?',answer:'1000 square feet',context:{topic:'alpha',followUps:['और इसका साइज?']}},
+  {question:'Where is Beta?',answer:'Bhilai',context:{topic:'beta',followUps:[]}},
+  {question:'What is the size of Beta?',answer:'2000 square feet',context:{topic:'beta',followUps:['और इसका साइज?']}}
+ ]});
+ const p=await pack(raw),old=await pack({...raw,faq:raw.faq.map(({context,...f})=>f)});
+ assert.notEqual(p.manifest.configDigest,old.manifest.configDigest);assert.deepEqual(p.manifest.entries,old.manifest.entries);
+ let result=await beginBehaviorCall(p);
+ result=await advanceBehaviorCall(p,result.state,input(0,'और इसका साइज'));assert.deepEqual(result.fields,{});assert.deepEqual(result.play,['system_retry','question_1']);
+ result=await advanceBehaviorCall(p,result.state,input(1,'Where is Alpha?','b'));assert.deepEqual(result.play,['faq_1','question_1']);
+ result=await advanceBehaviorCall(p,result.state,input(2,'और इसका साइज','c'));assert.deepEqual(result.play,['faq_2','question_1']);
+ result=await advanceBehaviorCall(p,result.state,input(3,'Where is Beta?','d'));assert.deepEqual(result.play,['faq_3','question_1']);
+ result=await advanceBehaviorCall(p,result.state,input(4,'और इसका साइज','e'));assert.deepEqual(result.play,['faq_4','question_1']);
+ result=await advanceBehaviorCall(p,result.state,input(5,'Durg','f'));assert.deepEqual(result.fields,{location:'Durg'});assert.deepEqual(result.play,['system_more']);
+ result=await advanceBehaviorCall(p,result.state,input(6,'और इसका साइज','1'));assert.deepEqual(result.play,['system_unknown','system_more']);
+ assert.deepEqual((await inspectBehaviorCall(p,result.state)).fields,{location:'Durg'});
+ assert.equal(JSON.stringify(result.state).includes('और इसका साइज'),false);
+ const stop=await advanceBehaviorCall(p,result.state,input(7,'Stop calling','2'));assert.equal(stop.status,'opted_out');
+});

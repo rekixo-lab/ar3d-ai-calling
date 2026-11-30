@@ -81,3 +81,20 @@ test('approved answer aliases store canonical values, never a guessed fuzzy answ
  assert.equal(normalizeBehaviorAnswer(yesNo,'nahi'),'no');
  assert.equal(normalizeBehaviorAnswer(yesNo,'call mat karna'),null);
 });
+
+test('context-only questions select the immediately preceding reviewed topic and never guess globally',()=>{
+ const faq=[
+  {question:'Where is Alpha?',answer:'Durg',context:{topic:'alpha',followUps:[]}},
+  {question:'What is the size of Alpha?',answer:'1000 square feet',context:{topic:'alpha',followUps:['और इसका साइज?','What is its size?']}},
+  {question:'Where is Beta?',answer:'Bhilai',context:{topic:'beta',followUps:[]}},
+  {question:'What is the size of Beta?',answer:'2000 square feet',context:{topic:'beta',followUps:['और इसका साइज?','What is its size?']}}
+ ];
+ assert.equal(matchBehaviorKnowledge(faq,'और इसका साइज'),-1);
+ assert.equal(matchBehaviorKnowledge(faq,'और इसका साइज',0),1);
+ assert.equal(matchBehaviorKnowledge(faq,'और इसका साइज',2),3);
+ assert.equal(matchBehaviorKnowledge(faq,'What is its size?',1),1);
+ assert.equal(matchBehaviorKnowledge(faq,'What is its price?',0),-1);
+ assert.equal(matchBehaviorKnowledge(faq,'Where is Beta?',0),2);
+ assert.equal(matchBehaviorKnowledge(faq,'What is its size?',-1),-1);
+ assert.equal(matchBehaviorKnowledge(faq,'What is its size?',99),-1);
+});

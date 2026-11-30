@@ -13,15 +13,24 @@ import {readVerifiedPlivoCdr} from './plivo-verified-cdr.mjs';
 const state=s=>({state:s});
 const clockFrom=now=>{const start=Date.now();return ()=>now+Math.max(0,Date.now()-start)};
 const enabled=behaviorCallsEnabled;
-export async function behaviorDispatchConfig(baseEnv,{now=Date.now()}={}){
+export async function behaviorDispatchReadiness(baseEnv,{now=Date.now()}={}){
+ const blocked=reason=>({ready:null,reason,windowOpen:inCallingWindow(now)});
  try{
-  if(!enabled(baseEnv))return null;
+  if(!enabled(baseEnv))return blocked('custom_call_configuration_required');
   const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env);
-  if(!config||!fundedDispatchApproved(env)||!automaticMinuteSettlementApproved(env))return null;
+  if(!config)return blocked('carrier_approval_required');
+  if(!fundedDispatchApproved(env))return blocked('funding_setup_required');
+  if(!automaticMinuteSettlementApproved(env))return blocked('settlement_setup_required');
   const gate=await campaignDispatchInterlock(env.CONTROL_DB);
-  if(gate.paused||gate.providerBlocked||await providerThrottledUntil(env)>now)return null;
-  return {env,config,windowOpen:inCallingWindow(now)};
- }catch{return null}
+  if(gate.paused)return blocked('dispatch_paused');
+  if(gate.providerBlocked)return blocked('provider_review_required');
+  if(await providerThrottledUntil(env)>now)return blocked('provider_backoff');
+  const windowOpen=inCallingWindow(now);
+  return {ready:{env,config,windowOpen},reason:windowOpen?'configured':'outside_calling_hours',windowOpen};
+ }catch{return blocked('readiness_unavailable')}
+}
+export async function behaviorDispatchConfig(baseEnv,options={}){
+ return (await behaviorDispatchReadiness(baseEnv,options)).ready;
 }
 async function move(db,j,next,now){
  const r=await db.prepare("UPDATE ai_behavior_call_jobs SET state=?,updated_at=? WHERE tenant_id=? AND id=? AND state=? AND updated_at=?").bind(next,Math.max(now,j.updated_at),j.tenant_id,j.id,j.state,j.updated_at).run();

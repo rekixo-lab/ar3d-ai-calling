@@ -6,7 +6,7 @@ import {readBoundedBytes} from './scripted-speech.mjs';
 import {approvedCampaignPhone} from './scripted-phone-pilot.mjs';
 import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
 import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorVoiceEvidence} from './ai-behavior-jobs-common.mjs';
-import {behaviorDispatchConfig} from './ai-behavior-dispatch.mjs';
+import {behaviorDispatchConfig,behaviorDispatchReadiness} from './ai-behavior-dispatch.mjs';
 import {moneyBudgetConfig} from './provider-cost-reservations.mjs';
 const BASE='/v1/human/ai-behavior-jobs';
 const reply=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
@@ -41,12 +41,13 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    if(q.length>80||!Number.isSafeInteger(offset)||offset<0||offset>10000||[...url.searchParams].some(([k])=>!['tenantId','q','offset'].includes(k)||url.searchParams.getAll(k).length!==1))return err('invalid_behavior_job_query');
    const jobs=await db.prepare("SELECT j.*,f.kind AS followup_kind,f.state AS followup_state,f.created_at AS followup_created_at,f.closed_at AS followup_closed_at,f.resolution AS followup_resolution,CASE WHEN "+taskContactScope+" THEN 0 ELSE 1 END AS followup_contact_blocked FROM ai_behavior_call_jobs j LEFT JOIN ai_behavior_followups f ON f.tenant_id=j.tenant_id AND f.job_id=j.id WHERE j.tenant_id=? ORDER BY j.reviewed_at DESC,j.id LIMIT 51 OFFSET ?").bind(tid,offset).all();
    const versions=admin?await c.prepare("SELECT v.agent_id,v.revision,v.config_sha256,v.config_json FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tid).all():{results:[]};
-   const leads=admin?await db.prepare("SELECT id,name,mobile_e164 FROM leads l WHERE tenant_id=? AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND (instr(lower(COALESCE(name,'')),lower(?))>0 OR instr(mobile_e164,?)>0) ORDER BY updated_at DESC,id LIMIT 50").bind(tid,q,q).all():{results:[]};
-   const ready=await behaviorDispatchConfig(env,{now});
+   const leads=admin?await db.prepare("SELECT id,name,mobile_e164 FROM leads l WHERE tenant_id=? AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)) AND (instr(lower(COALESCE(name,'')),lower(?))>0 OR instr(mobile_e164,?)>0) ORDER BY updated_at DESC,id LIMIT 50").bind(tid,q,q).all():{results:[]};
+   const readiness=await behaviorDispatchReadiness(env,{now}),ready=readiness.ready;
    const page=jobs.results.slice(0,50),sessionIds=page.filter(j=>uuid(j.session_id)).map(j=>j.session_id);
    const sessions=sessionIds.length?(await c.prepare('SELECT * FROM scripted_phone_pilots WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?))').bind(tid,JSON.stringify(sessionIds)).all()).results:[];
    const bySession=new Map(sessions.map(s=>[s.id,s]));
    return reply({jobs:page.map(j=>view(j,behaviorVoiceEvidence(j,bySession.get(j.session_id)))),hasMore:jobs.results.length>50,carrierReady:!!ready,callingWindowOpen:ready?.windowOpen??false,
+    ...(admin?{readiness:{reason:readiness.reason,callingHoursOpen:readiness.windowOpen,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,configuredSharedSlots:realtimeConcurrencyLimit(env),extendedCapacityConfigured:behaviorRealtimePolicy(env).extended,providerAccountLiveVerified:false}}:{}),
     versions:versions.results.map(v=>({id:v.agent_id,revision:v.revision,digest:v.config_sha256,name:JSON.parse(v.config_json).name,category:JSON.parse(v.config_json).category})),
     leads:leads.results.filter(l=>phone(l.mobile_e164)).map(l=>({id:l.id,name:l.name,last4:l.mobile_e164.slice(-4)}))});
   }
@@ -66,7 +67,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    if(!phoneConfig)return err('approved_carrier_setup_required',409);
    const pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId:tid,agentId:d.agentId,revision:d.revision,configDigest:d.configDigest,manifestDigest:d.manifestDigest}));
    if(realtimeBehaviorPack(pack)&&!realtimeDurationAllowed(env,d.maxSeconds))return err('behavior_realtime_duration_exceeds_reviewed_capacity',409);
-   const found=await db.prepare("SELECT id,mobile_e164,updated_at FROM leads l WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?)) AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)").bind(tid,JSON.stringify(d.leadIds)).all();
+   const found=await db.prepare("SELECT id,mobile_e164,updated_at FROM leads l WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?)) AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164))").bind(tid,JSON.stringify(d.leadIds)).all();
    const recipients=new Map(found.results.map(l=>[l.id,l])),stamp=clock(),rows=[];
    if(recipients.size!==d.leadIds.length||d.reviewExpiresAt<=stamp+d.maxSeconds*1000+30000)return err('recipient_or_review_changed',409);
    for(const leadId of d.leadIds){
