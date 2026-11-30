@@ -81,11 +81,19 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
    if(j.voiceEvidence){
     const e=j.voiceEvidence,t=e.timing,ms=n=>n===null?'not measured':n+' ms';
     row.append(title('Real-time voice evidence','h4'),node('p',{class:'muted',text:'Stream '+e.state+(e.reason?' · '+e.reason.replaceAll('_',' '):'')+(e.interruptions===null?'':' · '+e.interruptions+' interruptions')}),
-     node('p',{class:'muted',text:e.providerBillingVerified?'Provider STT duration received: '+e.recognizedAudioMs+' ms':'No verified STT duration yet; cost is not assumed to be zero.'}));
+     node('p',{class:'muted',text:e.providerBillingVerified?'Provider-reported STT usage: '+e.recognizedAudioMs+' ms (not a monetary invoice)':'No verified STT duration yet; cost is not assumed to be zero.'}));
     if(t)row.append(node('p',{class:'muted',text:'Carrier start → recognition ready: '+ms(t.recognitionReadyMs)+' · first audio queued: '+ms(t.firstAudioMs)}),
      node('p',{class:'muted',text:'Final transcript → response queued: '+ms(t.meanResponseQueueMs)+' average / '+ms(t.maxResponseQueueMs)+' max ('+t.responseCount+' measured)'}),
      node('p',{class:'muted',text:'Playback checkpoints confirmed: '+t.playbackAcks+' · interruption clear acknowledgment: '+ms(t.meanClearAckMs)}),
      node('p',{class:'note',text:'Server-side timing and carrier acknowledgments only. These do not measure handset audio quality or end-to-end perceived latency.'}));
+   }
+   if(admin&&j.providerEvidence){
+    const e=j.providerEvidence,amount=(v,c)=>c+' '+(v/1000000).toFixed(6);
+    row.append(title('Provider and wallet evidence','h4'),node('p',{class:'muted',text:e.cdrVerified?'Matched Plivo CDR; reported amount '+e.cdrReportedAmount+' (CDR currency not verified)':'Matched terminal Plivo CDR not available'}),
+     node('p',{class:'muted',text:e.clientSettlementVerified?'Verified client wallet settlement: '+e.clientChargedSeconds+' seconds':'Client wallet settlement not verified'+(e.holdState?' · hold '+e.holdState:'')}),
+     node('p',{class:'muted',text:e.speechUsageVerified?'Sarvam streaming usage received; monetary cost is separate.':'No verified streaming usage for this call.'}));
+    for(const [name,p] of [['Plivo',e.plivo],['Sarvam',e.sarvam]])if(p)row.append(node('p',{class:'muted',text:name+' · reserved '+amount(p.reservedMicros,p.currency)+' · '+(p.actualMicros===null?'actual per-call expense not reconciled':'operator-reconciled '+amount(p.actualMicros,p.currency))}));
+    if(e.plivo||e.sarvam)row.append(node('p',{class:'note',text:'Reconcile actual expenses using exact provider evidence in Super Admin → Credit transactions → Provider cost reconciliation. Usage, quoted CDR amount and reserved money alone are not invoice proof. No new charge is created here.'}));
    }
    if(j.resultDetails){
     const entries=Object.entries(j.resultDetails.fields||{});

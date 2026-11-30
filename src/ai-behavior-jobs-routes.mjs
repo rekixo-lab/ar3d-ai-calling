@@ -8,6 +8,7 @@ import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
 import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorVoiceEvidence} from './ai-behavior-jobs-common.mjs';
 import {behaviorDispatchConfig,behaviorDispatchReadiness} from './ai-behavior-dispatch.mjs';
 import {moneyBudgetConfig} from './provider-cost-reservations.mjs';
+import {readBehaviorAccountingRows,behaviorProviderEvidence} from './ai-behavior-provider-evidence.mjs';
 const BASE='/v1/human/ai-behavior-jobs';
 const reply=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const err=(error,status=400)=>reply({error},status);
@@ -46,7 +47,13 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    const page=jobs.results.slice(0,50),sessionIds=page.filter(j=>uuid(j.session_id)).map(j=>j.session_id);
    const sessions=sessionIds.length?(await c.prepare('SELECT * FROM scripted_phone_pilots WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?))').bind(tid,JSON.stringify(sessionIds)).all()).results:[];
    const bySession=new Map(sessions.map(s=>[s.id,s]));
-   return reply({jobs:page.map(j=>view(j,behaviorVoiceEvidence(j,bySession.get(j.session_id)))),hasMore:jobs.results.length>50,carrierReady:!!ready,callingWindowOpen:ready?.windowOpen??false,
+   // Admin-only provider money evidence, in one bounded tenant-scoped read.
+   const accounting=admin?await readBehaviorAccountingRows(c,tid,page.map(j=>j.id)):[];
+   const byJob=new Map(accounting.map(a=>[a.job_id,a]));
+   return reply({jobs:page.map(j=>{
+    const row=bySession.get(j.session_id),item=view(j,behaviorVoiceEvidence(j,row));
+    return admin?{...item,providerEvidence:behaviorProviderEvidence(j,row,byJob.get(j.id))}:item;
+   }),hasMore:jobs.results.length>50,carrierReady:!!ready,callingWindowOpen:ready?.windowOpen??false,
     ...(admin?{readiness:{reason:readiness.reason,callingHoursOpen:readiness.windowOpen,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,configuredSharedSlots:realtimeConcurrencyLimit(env),extendedCapacityConfigured:behaviorRealtimePolicy(env).extended,providerAccountLiveVerified:false}}:{}),
     versions:versions.results.map(v=>({id:v.agent_id,revision:v.revision,digest:v.config_sha256,name:JSON.parse(v.config_json).name,category:JSON.parse(v.config_json).category})),
     leads:leads.results.filter(l=>phone(l.mobile_e164)).map(l=>({id:l.id,name:l.name,last4:l.mobile_e164.slice(-4)}))});
