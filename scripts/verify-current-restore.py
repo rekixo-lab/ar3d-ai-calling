@@ -41,7 +41,7 @@ def schema(db):
     # quoted identifiers intact; do not strip meaningful string whitespace.
     token = re.compile(r"(?s)--[^\n]*|/\*.*?\*/|'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|[A-Za-z_][A-Za-z_0-9]*|\d+|[^\s]")
     def canonical(sql):
-        return tuple(t if t.startswith(("'", '"')) else t.lower()
+        return tuple((t[1:-1].lower() if t.startswith('"') and re.fullmatch(r'"[A-Za-z_][A-Za-z_0-9]*"', t) else t if t.startswith(("'", '"')) else t.lower())
                      for t in token.findall(sql)
                      if not t.startswith(("--", "/*")))
     return {(kind, name): canonical(sql) for kind, name, sql in db.execute(

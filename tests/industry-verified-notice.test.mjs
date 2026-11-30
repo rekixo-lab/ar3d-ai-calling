@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHmac,createHash} from 'node:crypto';
 import {INDUSTRY_NOTICE_CONTRACTS,buildVerifiedIndustryNotice} from '../src/industry-verified-notice.mjs';
 import {industryNoticeConnectorStatus,retrieveVerifiedIndustryNotice} from '../src/industry-notice-connectors.mjs';
+import {createIndustryNoticeRecordIssuer,createIndustryNoticeIdentityIssuer} from '../src/industry-notice-issuers.mjs';
 const now=Date.parse('2026-11-28T04:00:00.000Z');
 const tenantId='11111111-1111-4111-8111-111111111111';
 const keys={tenantId,identityKeyHex:'a1'.repeat(32),recordKeyHex:'b2'.repeat(32)};
@@ -149,4 +150,23 @@ test('live eligibility is checked before each issuer and after verification',asy
  }
  const c=connectorFixture('finance_due_notice_v1',{identityDelay:2000,recordDelay:1000});
  const out=await c.run();assert.equal(out.ok,true);assert.ok(c.times.includes(now+3000));
+});
+
+test('private issuer adapters sign only independent current matching record and authenticated portal approval',async()=>{
+ const contract=INDUSTRY_NOTICE_CONTRACTS.find(x=>x.templateId==='finance_due_notice_v1');
+ const scope={...base,templateId:contract.templateId,language:'en'};
+ const record={scope,purpose:contract.purpose,source:contract.source,approved:true,asOf:now-2000,recordRevision:2,fields:examples.finance_due_notice_v1};
+ let recordOverride=record,identityAllowed=true,identityRequests=0;
+ const r=createIndustryNoticeRecordIssuer({resolveTenantKey:async id=>id===tenantId?keys.recordKeyHex:null,lookupApprovedRecord:async()=>recordOverride,clock:()=>now});
+ const i=createIndustryNoticeIdentityIssuer({resolveTenantKey:async id=>id===tenantId?keys.identityKeyHex:null,lookupAuthenticatedApproval:async d=>{identityRequests++;assert.equal(Object.hasOwn(d,'fields'),false);return {scope:d.scope,purpose:d.purpose,recordSha256:d.recordSha256,method:'authenticated_customer_portal',approved:identityAllowed,authenticatedAt:now-1000,expiresAt:now+60000}},clock:()=>now});
+ const env={AR3D_NOTICE_ISSUER_KEYS_JSON:JSON.stringify([keys]),INDUSTRY_NOTICE_RECORD_SERVICE:r,INDUSTRY_NOTICE_IDENTITY_SERVICE:i};
+ const read=s=>retrieveVerifiedIndustryNotice(env,{scope:s,assertCurrent:async()=>true,now,clock:()=>now});
+ const ok=await read(scope);assert.equal(ok.ok,true);assert.match(ok.speech,/12,345.67/);
+ identityAllowed=false;assert.equal((await read(scope)).ok,false);
+ identityAllowed=true;recordOverride={...record,scope:{...scope,callUuid:'55555555-5555-4555-8555-555555555555'}};
+ const before=identityRequests;assert.equal((await read(scope)).ok,false);assert.equal(identityRequests,before);
+ recordOverride={...record,asOf:now-900000};assert.equal((await read(scope)).ok,false);
+ recordOverride=record;assert.equal((await read({...scope,tenantId:'55555555-5555-4555-8555-555555555555'})).ok,false);
+ const external=await r.fetch(new Request('https://industry-record.internal/v1/approved-notice',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://attacker.invalid'},body:JSON.stringify({version:1,purpose:contract.purpose,source:contract.source,scope})}));
+ assert.equal(external.status,403);
 });

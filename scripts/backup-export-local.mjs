@@ -3,6 +3,7 @@ import {mkdtempSync,readFileSync,writeFileSync,rmSync,statSync,realpathSync} fro
 import {join,resolve,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {getCredentials,inspectCloudflare,verifiedSchemaState} from './main-cloudflare.mjs';
 import {sealBackup,openBackup,verifyCurrentRestore} from './backup-archive.mjs';
 const repo=realpathSync(fileURLToPath(new URL('..',import.meta.url))),MAX=64*1024*1024;
@@ -35,11 +36,16 @@ export async function exportCallingBackup({directory,keyPath,environment=process
   }
   const archive=sealBackup(parts[0],parts[1],key);
   const restored=openBackup(archive,key);
-  const evidence=verify(restored.parts);
-  if(evidence?.passed!==true)throw Error('Current paired restore verification failed');
+  // Retain an authenticated emergency archive even if the paired restore
+  // gate fails (e.g. a call settled between the two independent exports).
+  // Its filename cannot be confused with an approved recovery candidate.
+  let evidence;
+  try{evidence=verify(restored.parts)}catch{}
   const {manifest}=restored;
-  const output=join(dest,'calling-'+manifest.createdAt.replace(/[:.]/g,'-')+'.enc');
+  const passed=evidence?.passed===true;
+  const output=join(dest,'calling-'+manifest.createdAt.replace(/[:.]/g,'-')+'-'+randomUUID()+(!passed?'.unverified':'')+'.enc');
   writeFileSync(output,archive,{mode:0o600,flag:'wx'});
+  if(!passed)throw Error('Current paired restore verification failed; authenticated unverified archive retained');
   return {archivePath:output,createdAt:manifest.createdAt,restoreEvidence:evidence};
  }finally{key?.fill(0);rmSync(temp,{recursive:true,force:true})}
 }
