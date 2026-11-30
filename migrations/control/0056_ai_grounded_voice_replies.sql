@@ -1,6 +1,7 @@
 -- Bounded grounded voice replies: one LLM selection/generation per turn,
 -- at most 20 per call and 40 globally per minute. Store no transcript,
 -- generated text, audio, customer identifiers or provider response.
+CREATE INDEX IF NOT EXISTS idx_ai_semantic_minute_claim ON ai_semantic_request_claims(created_at);
 DROP TRIGGER IF EXISTS trg_ai_semantic_claim_insert;
 CREATE TRIGGER trg_ai_semantic_claim_insert BEFORE INSERT ON ai_semantic_request_claims
  WHEN (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE day_utc=NEW.day_utc)>=1000
