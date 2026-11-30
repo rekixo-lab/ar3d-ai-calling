@@ -16,7 +16,7 @@ test('recurring checkout is consent-bound, recovered from verified invoices, all
   f.c.db.prepare('INSERT INTO human_sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)').run(actor.token_hash,actor.id,at,now+86400000);
   Object.assign(f.env,{AR3D_RAZORPAY_KEY_ID:'rzp_live_Synthetic123',AR3D_RAZORPAY_KEY_SECRET:'synthetic-key-secret-only',AR3D_RAZORPAY_WEBHOOK_SECRET:secret,AR3D_RAZORPAY_ACCOUNT_ID:account,AR3D_RAZORPAY_LIVE_ENABLED:'true'});
   f.c.db.prepare('INSERT INTO razorpay_monthly_plans(id,account_id,provider_plan_id,name,amount_paise,purchased_seconds,total_count,verified_at,created_by) VALUES(?,?,?,?,?,?,?,?,?)').run(plan,account,'plan_Synthetic','Monthly',11800,6000,3,at,admin.id);
-  let sub=null,creates=0,cancels=0,invoice=null,payment=null;
+  let sub=null,creates=0,cancels=0,invoice=null,payment=null,refunds=[];
   const fetcher=async(url,o)=>{
    assert.equal(o.redirect,'manual');
    if(url.endsWith('/plans/plan_Synthetic'))return Response.json({id:'plan_Synthetic',entity:'plan',period:'monthly',interval:1,item:{amount:11800,currency:'INR'}});
@@ -29,6 +29,7 @@ test('recurring checkout is consent-bound, recovered from verified invoices, all
    if(url.endsWith('/subscriptions/sub_Synthetic'))return Response.json(sub);
    if(url.endsWith('/invoices?subscription_id=sub_Synthetic'))return Response.json({entity:'collection',count:invoice?1:0,items:invoice?[invoice]:[]});
    if(url.endsWith('/invoices/inv_Synthetic'))return Response.json(invoice);
+   if(url.endsWith('/payments/pay_Subscription/refunds?count=20&skip=0'))return Response.json({entity:'collection',count:refunds.length,items:refunds});
    if(url.endsWith('/payments/pay_Subscription'))return Response.json(payment);
    throw Error('unexpected provider request');
   };
@@ -58,5 +59,19 @@ test('recurring checkout is consent-bound, recovered from verified invoices, all
   assert.equal((await call({tenantId:tid,id:sid,action:'cancel',confirmed:true},actor,now+9000)).status,200);assert.equal(cancels,1);
   assert.equal((await call({tenantId:tid,id:sid,action:'cancel',confirmed:true},actor,now+10000)).status,200);assert.equal(cancels,1);
   assert.equal(f.c.db.prepare('SELECT status FROM razorpay_subscriptions').get().status,'cancelled');assert.equal(wallet(f),6000);
+  const refundEvent=r=>({entity:'event',account_id:account,event:'refund.processed',created_at:Math.floor(now/1000)+11,payload:{refund:{entity:r}}});
+  refunds=[{entity:'refund',id:'rfnd_SyntheticA',payment_id:payment.id,currency:'INR',amount:5900,status:'processed'}];
+  payment.amount_refunded=5900;payment.refund_status='partial';
+  assert.equal((await hook(refundEvent(refunds[0]),now+12000)).status,200);assert.equal(wallet(f),6000);
+  f.env.AR3D_RAZORPAY_REFUND_RECOVERY_ENABLED='true';
+  const partial=await hook(refundEvent(refunds[0]),now+13000);assert.equal(partial.status,200);assert.equal((await partial.json()).refundRecovery.recoveredSeconds,3000);assert.equal(wallet(f),3000);
+  assert.equal((await hook(refundEvent(refunds[0]),now+14000)).status,200);assert.equal(wallet(f),3000);
+  f.c.db.prepare('INSERT INTO tenant_minute_holds(tenant_id,job_id,reserved_seconds,created_at) VALUES(?,?,?,?)').run(tid,'synthetic-held',3000,at);
+  refunds.push({entity:'refund',id:'rfnd_SyntheticB',payment_id:payment.id,currency:'INR',amount:5900,status:'processed'});
+  payment.amount_refunded=11800;payment.refund_status='full';payment.status='refunded';
+  const full=await hook(refundEvent(refunds[1]),now+15000);assert.equal(full.status,200);assert.equal((await full.json()).refundRecovery.pendingSeconds,3000);assert.equal(wallet(f),3000);
+  f.c.db.prepare("UPDATE tenant_minute_holds SET state='released',charged_seconds=0,evidence_ref='verified synthetic release',closed_at=? WHERE tenant_id=? AND job_id='synthetic-held'").run(at,tid);
+  const retry=await hook(refundEvent(refunds[1]),now+16000);assert.equal(retry.status,200);assert.equal((await retry.json()).refundRecovery.recoveredSeconds,6000);assert.equal(wallet(f),0);assert.equal(purchaseCount(f),1);
+  assert.equal(f.c.db.prepare("SELECT COUNT(*) AS n FROM tenant_minute_ledger WHERE kind='recovery'").get().n,2);
  }finally{f.close()}
 });

@@ -26,6 +26,8 @@ async function verify(db,p,c,vendor,fetcher,now){
  const pid=p.payment_id,remote=await vendor(c,'payments/'+pid,{fetcher});
  if(remote?.id!==pid||remote.order_id!==p.order_id||remote.amount!==p.paid_paise||remote.currency!=='INR'||!['captured','refunded'].includes(remote.status)||!Number.isSafeInteger(remote.amount_refunded)||remote.amount_refunded<0||remote.amount_refunded>p.paid_paise||p.subscription_invoice_id&&remote.invoice_id!==p.subscription_invoice_id)throw Error('refund payment mismatch');
  const total=remote.amount_refunded;
+ const prior=await db.prepare('SELECT MAX(refunded_paise) AS n FROM razorpay_refund_recoveries WHERE purchase_id=?').bind(p.id).first();
+ if(prior.n!==null&&prior.n>total)throw Error('refund total regressed; review required');
  if(total===0)return {total:0,target:0,row:null};
  if(remote.refund_status!==(total===p.paid_paise?'full':'partial'))throw Error('refund status mismatch');
  const seen=new Set(),processed=[];
@@ -44,8 +46,6 @@ async function verify(db,p,c,vendor,fetcher,now){
  processed.sort((a,b)=>a[0].localeCompare(b[0]));
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(processed)))),x=>x.toString(16).padStart(2,'0')).join('');
  const target=Number(BigInt(p.purchased_seconds)*BigInt(total)/BigInt(p.paid_paise));
- const prior=await db.prepare('SELECT MAX(refunded_paise) AS n FROM razorpay_refund_recoveries WHERE purchase_id=?').bind(p.id).first();
- if(prior.n!==null&&prior.n>total)throw Error('refund total regressed; review required');
  await db.prepare("INSERT INTO razorpay_refund_recoveries(id,purchase_id,tenant_id,account_id,payment_id,refunded_paise,target_seconds,evidence_digest,verified_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(purchase_id,refunded_paise) DO NOTHING").bind(crypto.randomUUID(),p.id,p.tenant_id,c.account,pid,total,target,digest,iso(now)).run();
  const row=await db.prepare('SELECT * FROM razorpay_refund_recoveries WHERE purchase_id=? AND refunded_paise=?').bind(p.id,total).first();
  if(!row||row.tenant_id!==p.tenant_id||row.account_id!==c.account||row.payment_id!==pid||row.target_seconds!==target||row.evidence_digest!==digest)throw Error('refund recovery evidence conflict');
@@ -64,7 +64,7 @@ async function apply(db,p,v,actor,env,now){
  let changed=false;
  try{
   const q=await db.prepare("UPDATE razorpay_refund_recoveries SET state='applied',applied_delta_seconds=MAX(0,target_seconds-COALESCE((SELECT SUM(r.applied_delta_seconds) FROM razorpay_refund_recoveries r WHERE r.purchase_id=? AND r.state='applied'),0)),applied_by=?,applied_at=? WHERE id=? AND state='verified' AND tenant_id=?").bind(p.id,actor,iso(now),v.row.id,p.tenant_id).run();
-  changed=q.meta.changes===1&&before.pendingSeconds>0;
+  if(q.meta.changes===1){const row=await db.prepare('SELECT applied_delta_seconds FROM razorpay_refund_recoveries WHERE id=? AND tenant_id=?').bind(v.row.id,p.tenant_id).first();changed=(row?.applied_delta_seconds||0)>0;}
  }catch{/* Keep verified evidence pending if credits are committed. */}
  return {...await position(db,p,v,env),walletChanged:changed};
 }
