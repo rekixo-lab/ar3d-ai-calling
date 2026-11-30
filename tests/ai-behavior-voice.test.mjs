@@ -873,7 +873,7 @@ test('Super Admin sees configuration readiness reasons without exposing credenti
 });
 
 test('grounded live reply consent is explicit and dynamic speech uses the same reviewed voice and 8 kHz telephony codec',async()=>{
- const c={...config,mode:'conversational',questions:[],faq:[{question:'Where is the Metro City showroom?',answer:'The Metro City showroom is located at 10 Market Road.',retrievalVersion:3}],
+ const c={...config,mode:'conversational',questions:[],faq:[{question:'Where is the showroom located?',answer:'The showroom is located at 10 Market Road.',retrievalVersion:3}],
   voice:{delivery:'live',speaker:'default',style:'friendly',pace:.95,pauseMs:450,bargeIn:true,streamAudio:'mulaw8k',
    consentCompany:'Demo Company',streamConsentVersion:1,semanticVersion:1,groundedRepliesVersion:1}};
  const p=await behaviorVoicePlan(c);
@@ -909,8 +909,8 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
    if(url==='https://api.sarvam.ai/v1/chat/completions'){
     modelRequests++;assert.equal(options.headers['api-subscription-key'],f.env.SARVAM_CONVERSATION_API_KEY);
     const body=JSON.parse(options.body);
-    assert.ok(body.messages[1].content.includes('Metro City showroom'));
-    assert.ok(body.messages[1].content.includes('The Metro City showroom is located at 10 Market Road.'));
+    assert.ok(body.messages[1].content.includes('showroom directions'));
+    assert.ok(body.messages[1].content.includes('The showroom is located at 10 Market Road.'));
     assert.ok(!options.body.includes(tid));
     return Response.json({model:'sarvam-105b-conversations',usage:{prompt_tokens:44,completion_tokens:13,total_tokens:57},
      choices:[{finish_reason:'stop',message:{content:JSON.stringify({kind:'answer',index:0,answer})}}]});
@@ -925,7 +925,7 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
   };
   const stream=await liveFixture(f,undefined,{maxSeconds:180,customConfig,fetcherOverride});
   const before=stream.checkpoint();
-  stream.sendSarvam('transcript.final',{utterance_idx:0,text:'Can you explain the Metro City showroom directions?'});
+  stream.sendSarvam('transcript.final',{utterance_idx:0,text:'Can you explain the showroom directions?'});
   await until(()=>stream.checkpoint()!==before,'grounded generated voice checkpoint');
   assert.equal(modelRequests,1);assert.equal(ttsRequests,1);
   const generated=stream.plivo.sent.filter(x=>x.event==='playAudio');
