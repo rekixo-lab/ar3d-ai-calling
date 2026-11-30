@@ -925,7 +925,7 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
   };
   const stream=await liveFixture(f,undefined,{maxSeconds:180,customConfig,fetcherOverride});
   const before=stream.checkpoint();
-  stream.sendSarvam('transcript.final',{utterance_idx:0,text:'Where is the Metro City showroom located?'});
+  stream.sendSarvam('transcript.final',{utterance_idx:0,text:'Can you explain the Metro City showroom directions?'});
   await until(()=>stream.checkpoint()!==before,'grounded generated voice checkpoint');
   assert.equal(modelRequests,1);assert.equal(ttsRequests,1);
   const generated=stream.plivo.sent.filter(x=>x.event==='playAudio');
