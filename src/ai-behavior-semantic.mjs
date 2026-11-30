@@ -29,7 +29,7 @@ export async function claimSemanticRequest(db,scope,policy,bytes,now){
 const unknownUsage=()=>({index:null,requestCount:1,inputTokens:0,outputTokens:0,usageUnknown:1});
 function tokenUsage(value){
  const input=value?.prompt_tokens,output=value?.completion_tokens,total=value?.total_tokens;
- if(!Number.isSafeInteger(input)||input<0||input>100000||!Number.isSafeInteger(output)||output<0||output>100000||
+ if(!Number.isSafeInteger(input)||input<1||input>100000||!Number.isSafeInteger(output)||output<1||output>100000||
   !Number.isSafeInteger(total)||total!==input+output||total>100000)return null;
  return {inputTokens:input,outputTokens:output};
 }
