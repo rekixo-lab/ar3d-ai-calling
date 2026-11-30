@@ -27,6 +27,7 @@ import {handleLaunchReadiness} from './launch-readiness-routes.mjs';
 import {handleAgentSettingsRequest} from './agent-settings-routes.mjs';
 import {handleIndustryAgentRequest} from './industry-agent-routes.mjs';
 import {handleAiBehaviorRequest} from './ai-behavior-routes.mjs';
+import {handleAiBehaviorVoiceRequest} from './ai-behavior-voice-routes.mjs';
 import {handleIndustryFlowSimulation} from './industry-flow-simulation-routes.mjs';
 import {handleIndustryFlowSnapshots} from './industry-flow-snapshots.mjs';
 import {handleIndustryLaunchRequests} from './industry-launch-requests.mjs';
@@ -386,6 +387,8 @@ export async function handleHumanRequest(req,env){
     if(frozenResult)return frozenResult;
     const dryRun=await handleIndustryFlowSimulation(req,env,user);
     if(dryRun)return dryRun;
+    const behaviorVoice=await handleAiBehaviorVoiceRequest(req,env,user);
+    if(behaviorVoice)return behaviorVoice;
     const behavior=await handleAiBehaviorRequest(req,env,user);
     if(behavior)return behavior;
     const industryDraft=await handleIndustryAgentRequest(req,env,user);

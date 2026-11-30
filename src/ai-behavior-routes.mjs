@@ -34,6 +34,12 @@ async function row(db,tid,id,rev=null){
  return rev===null?db.prepare('SELECT * FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=? ORDER BY revision DESC LIMIT 1').bind(tid,id).first():
   db.prepare('SELECT * FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=? AND revision=?').bind(tid,id,rev).first();
 }
+// Internal read for scoped review, speech planning and future version-pinned runtime.
+export async function readBehaviorVersion(db,tid,id,rev){
+ if(!uuid(tid)||!uuid(id)||!revision(rev))throw Error('invalid_behavior_scope');
+ const selected=await row(db,tid,id,rev);
+ return selected?{...await verify(selected),createdBy:selected.created_by}:null;
+}
 export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
  const url=new URL(req.url),path=url.pathname;
  if(path!==BASE&&!path.startsWith(BASE+'/'))return null;

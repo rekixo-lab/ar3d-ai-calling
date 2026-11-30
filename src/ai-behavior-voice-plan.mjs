@@ -1,0 +1,47 @@
+// Exact saved-version speech plan. No network, storage, funding or call side effects.
+import {validateBehaviorConfig} from './ai-behavior-core.mjs';
+import {sha256hex} from './core.mjs';
+const classic=new Set('shubh aditya ritu priya neha rahul pooja rohan simran kavya amit dev ishita shreya ratan varun manan sumit roopa kabir aayan ashutosh advait anand tanya tarun sunny mani gokul vijay shruti suhani mohit kavitha rehan soham rupali'.split(' '));
+const privateText=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\{\{|\b(?:otp|password|cvv|aadhaar|aadhar|pin number)\b|ओटीपी|पासवर्ड|आधार/iu;
+export function behaviorVoiceSettings(c){
+ const v=c.voice,lang=c.language==='en'?'en-IN':'hi-IN';
+ const speaker=v.speaker==='default'?(c.language==='en'?'simran_en_customer':c.language==='hi'?'ritu_hi_customer':'simran_enhi_customer'):v.speaker;
+ const model=classic.has(speaker)?'bulbul:v3':/^[a-z][a-z0-9]*_(?:hi|en|enhi)_[a-z][a-z0-9_]{1,40}$/.test(speaker)?'bulbul:v4-flash':null;
+ return {model,speaker,languageCode:lang,pace:v.pace,style:v.style,pauseMs:v.pauseMs,bargeIn:v.bargeIn,delivery:v.delivery};
+}
+// Published pay-as-you-go input-character rates on 2026-11-30, with 18% tax allowance.
+// An estimate only; not a provider invoice or account-specific tariff.
+export function speechEstimateMicros(text,model){
+ return model==='bulbul:v4-flash'?text.length*1180:model==='bulbul:v3'?text.length*3540:null;
+}
+export async function behaviorVoicePlan(raw){
+ const c=validateBehaviorConfig(raw),voice=behaviorVoiceSettings(c),p=[];
+ const add=(id,label,text)=>{if(text)p.push({id,label,text})};
+ const english=c.language==='en';
+ add('greeting','Opening greeting',c.greeting);
+ add('information','Information',c.information);
+ c.questions.forEach((q,i)=>{
+  add('question_'+(i+1),'Question '+(i+1),q.text);
+  q.rules.forEach((r,j)=>add('question_'+(i+1)+'_reply_'+(j+1),'Question '+(i+1)+' reply '+(j+1),r.reply));
+ });
+ c.faq.forEach((f,i)=>add('faq_'+(i+1),'FAQ '+(i+1)+' answer',f.answer));
+ add('closing','Closing',c.closing);
+ if(c.mode!=='announcement'){
+  add('system_optout','Opt-out acknowledgement',english?'Understood. We will not call again.':'ठीक है, आगे कॉल नहीं करेंगे।');
+  if(c.questions.length)add('system_retry','Clarification',english?'Sorry, please say that again.':'माफ कीजिए, कृपया फिर से बताइए।');
+  if(c.mode==='conversational'&&c.faq.length){
+   add('system_unknown','Unknown question',english?'Sorry, I do not have approved information about that.':'माफ कीजिए, इस बारे में स्वीकृत जानकारी उपलब्ध नहीं है।');
+   add('system_more','More questions',english?'Is there anything else you would like to know?':'क्या आप और कुछ जानना चाहेंगे?');
+  }
+ }
+ const prompts=await Promise.all(p.map(async x=>({...x,speechSha256:await sha256hex('ar3d:behavior-speech:v1:'+JSON.stringify([x.id,x.text,voice])),
+  estimatedMicros:voice.model&&voice.delivery!=='mp3'&&!privateText.test(x.text)?speechEstimateMicros(x.text,voice.model):null})));
+ return {voice,prompts};
+}
+export function sarvamSpeechRequest(prompt,voice){
+ if(!prompt||typeof prompt.text!=='string'||prompt.text.length>900||!prompt.text.trim()||privateText.test(prompt.text)||
+  !['bulbul:v3','bulbul:v4-flash'].includes(voice?.model)||prompt.estimatedMicros!==speechEstimateMicros(prompt.text,voice.model)||voice.delivery==='mp3')
+  throw Error('invalid_behavior_tts_prompt');
+ return {text:prompt.text,language_code:voice.languageCode,model:voice.model,speaker:voice.speaker,pace:voice.pace,
+  output_audio_codec:'mp3',output_audio_bitrate:'64k',speech_sample_rate:22050,enable_preprocessing:true};
+}
