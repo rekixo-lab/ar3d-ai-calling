@@ -195,10 +195,12 @@ export async function readApprovedBehaviorPack(env,{tenantId:tid,agentId:id,revi
  if(!uuid(tid)||!uuid(id)||!Number.isInteger(rev)||rev<1||rev>100||
   (!requireLatest&&(!digest(configDigest)||!digest(manifestDigest))))throw Error('behavior_pack_scope_invalid');
  const db=env.CONTROL_DB;
- if(!await db.prepare("SELECT id FROM tenants WHERE id=? AND status='active'").bind(tid).first())throw Error('behavior_pack_tenant_unavailable');
+ const tenant=await db.prepare("SELECT id,display_name FROM tenants WHERE id=? AND status='active'").bind(tid).first();
+ if(!tenant)throw Error('behavior_pack_tenant_unavailable');
  const v=await readBehaviorVersion(db,tid,id,rev);
  if(!v||configDigest!==null&&configDigest!==v.digest)throw Error('behavior_pack_version_changed');
  if(requireLatest){
+  if(v.config.voice.consentCompany!==undefined&&v.config.voice.consentCompany!==String(tenant.display_name||'').normalize('NFC').trim())throw Error('behavior_pack_consent_company_changed');
   const latest=await db.prepare('SELECT MAX(revision) AS revision FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=?').bind(tid,id).first();
   if(latest?.revision!==rev)throw Error('behavior_pack_version_changed');
  }

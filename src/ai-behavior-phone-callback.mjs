@@ -76,7 +76,8 @@ export async function serveBehaviorVoiceAudio(req,env,config,id,arg,now){
   const bytes=await readBehaviorPackPrompt(env,c.pack,prompt);
   const fresh=await freshRow(env.CONTROL_DB,id),at=clock();
   if(!activeRow(row,fresh)||expires<=at)return err('behavior_audio_unavailable',404);
-  await current(env,fresh,at,{pack:false});
+  const final=await current(env,fresh,at,{pack:false});
+  if(final.company!==c.company)return err('behavior_audio_unavailable',404);
   return new Response(bytes,{headers:{...headers,'Content-Type':'audio/mpeg','Content-Length':String(bytes.length)}});
  }catch{return err('behavior_audio_unavailable',404)}
 }
