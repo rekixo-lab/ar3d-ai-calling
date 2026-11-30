@@ -4,6 +4,7 @@ import {runAutomaticMinuteSettlement,automaticMinuteSettlementApproved} from './
 import {resolveFundingEnv} from './provider-funding.mjs';
 import {runIndustrySchoolTick} from './industry-school-dispatch.mjs';
 import {runIndustryNoticeTick} from './industry-notice-dispatch.mjs';
+import {runBehaviorCallTick} from './ai-behavior-dispatch.mjs';
 
 export async function handleCallingCron(controller,env,{apiFetch=fetch,cdrFetch=fetch}={}){
  const cron=controller?.cron,now=controller?.scheduledTime??Date.now();
@@ -24,10 +25,15 @@ export async function handleCallingCron(controller,env,{apiFetch=fetch,cdrFetch=
  // Alternate bounded industry work and legacy property work. Consider
  // recovery even with new School dispatch disabled.
  const industryMinute=Math.floor(now/60000)%2===1;
+ const customMinute=industryMinute&&settings.queryBudget>=40&&Math.floor(now/60000)%6===5;
+ if(customMinute){
+  const custom=await runBehaviorCallTick(env,{now,apiFetch,cdrFetch,maxQueries:Math.min(950,settings.queryBudget-5-(maintenance?4:0))});
+  if(custom)return {processed:0,dialed:custom.state==='submitted'?1:0,industry:custom};
+ }
  if(industryMinute&&settings.queryBudget>=40){
   const runner=Math.floor(now/60000)%4===1?runIndustrySchoolTick:runIndustryNoticeTick;
   const lane=runner===runIndustrySchoolTick?['fund','dial','recover'][Math.floor(now/240000)%3]:null;
-  const industry=await runner(env,{now,apiFetch,cdrFetch,maxQueries:Math.min(950,settings.queryBudget-5),lane,rotationIndex:Math.floor(now/720000)});
+  const industry=await runner(env,{now,apiFetch,cdrFetch,maxQueries:Math.min(950,settings.queryBudget-5-(customMinute?2:0)-(maintenance?4:0)),lane,rotationIndex:Math.floor(now/720000)});
   if(industry)return {processed:0,dialed:industry.state==='submitted'?1:0,industry};
  }
  // A matched CDR can use ten statements including an idempotent/racing
@@ -42,7 +48,7 @@ export async function handleCallingCron(controller,env,{apiFetch=fetch,cdrFetch=
  if(automatic&&inspected)settlement=await runAutomaticMinuteSettlement(env,{now,maxCalls,fetcher:cdrFetch});
  const attempted=settlement?.attempted;
  const count=Number.isSafeInteger(attempted)&&attempted>=0&&attempted<=maxCalls?attempted:maxCalls;
- const reserve=(automatic?3+10*count:0)+(maintenance?4:0)+4+4+(inspected?2:0);
+ const reserve=(automatic?3+10*count:0)+(maintenance?4:0)+4+4+(inspected?2:0)+(customMinute?2:0);
  const campaign=await runScriptedCampaignCron(env,{now,apiFetch,settings:{...settings,queryBudget:Math.max(10,settings.queryBudget-reserve)}});
  if(automatic&&!inspected)settlement=await runAutomaticMinuteSettlement(env,{now,maxCalls,fetcher:cdrFetch});
  return {...campaign,maintenance,...(settlement?{settlement}:{})};
