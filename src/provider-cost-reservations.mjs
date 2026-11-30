@@ -30,7 +30,7 @@ const legacySql="SELECT COUNT(*) AS n FROM tenant_minute_holds h WHERE h.state='
 // covered by it. Uncertain calls remain reserved. Estimated usage is separate
 // from the immutable, evidenced reconciliation journal and never fabricates
 // a provider invoice or converts the Plivo CDR's unverified currency.
-function manualCostRows(config){
+export function manualCostRows(config){
  const g=config.fundingGuard,rates=MANUAL_CALLING_COSTS;
  const doc="CASE WHEN json_valid(q.survey_json) THEN q.survey_json ELSE '{}' END";
  const value=k=>`json_extract(${doc},'$.phoneMeta.${k}')`;
@@ -56,8 +56,13 @@ function manualCostRows(config){
   LEFT JOIN provider_cost_reconciliations s ON s.tenant_id=r.tenant_id AND s.job_id=r.job_id AND s.provider='sarvam'
   LEFT JOIN scripted_phone_pilots q ON q.tenant_id=r.tenant_id AND q.job_id=r.job_id
   LEFT JOIN provider_balance_covered_calls pc ON pc.tenant_id=r.tenant_id AND pc.job_id=r.job_id AND pc.provider='plivo' AND pc.snapshot_sequence<=?
-  LEFT JOIN provider_balance_covered_calls sc ON sc.tenant_id=r.tenant_id AND sc.job_id=r.job_id AND sc.provider='sarvam' AND sc.snapshot_sequence<=?`,
-  values:[g.plivoSequence,g.sarvamSequence]};
+  LEFT JOIN provider_balance_covered_calls sc ON sc.tenant_id=r.tenant_id AND sc.job_id=r.job_id AND sc.provider='sarvam' AND sc.snapshot_sequence<=?
+  UNION ALL SELECT CASE WHEN a.state IN('claimed','failed') THEN 'held' ELSE 'settled' END AS state,
+   0 AS plivo,a.reserved_micros AS sarvam,0 AS mismatch FROM ai_behavior_audio_assets a
+   WHERE a.source='generated' AND (a.state IN('claimed','failed') OR NOT EXISTS(
+    SELECT 1 FROM provider_balance_snapshots s WHERE s.sequence=? AND s.provider='sarvam'
+     AND a.finished_at<=strftime('%Y-%m-%dT%H:%M:%fZ',s.created_at,'-60 seconds')))`,
+  values:[g.plivoSequence,g.sarvamSequence,g.sarvamSequence]};
 }
 export async function providerBudgetPosition(db,config){
  if(!config)return {configured:false,ready:false,remainingSeconds:0,reason:'reviewed_money_budgets_missing',accounts:[]};
