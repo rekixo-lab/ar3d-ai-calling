@@ -157,3 +157,37 @@ test('signed adjustment evidence is immutable, replay-safe and tenant-scoped wit
  assert.equal(count(f),1);assert.equal(balance(f),6000);
  }finally{f.close()}
 });
+
+test('older signed adjustment evidence uses stable cursor pagination even without current credentials',async()=>{
+ const f=fixture(),v=provider();try{setup(f);await quote(f);assert.equal((await go(f,v)).status,201);v.paid();assert.equal((await hook(f,v)).status,200);
+ const stamp=now+8000,t=Math.floor(stamp/1000),never={api:async()=>{throw Error('no provider request expected')}};
+ for(let i=0;i<53;i++){
+  const event={entity:'event',event:'refund.processed',account_id:merchant,created_at:t,payload:{refund:{entity:{entity:'refund',id:'rfnd_Page'+i,payment_id:payId,currency:'INR',amount:100}}}};
+  assert.equal((await hook(f,never,event,null,stamp)).status,200);
+ }
+ delete f.env.AR3D_RAZORPAY_KEY_ID;
+ const first=await go(f,never,'adjustments',admin,stamp);assert.equal(first.status,200);const a=(await first.json()).adjustmentHistory;
+ assert.equal(a.events.length,50);assert.equal(a.hasMore,true);assert.ok(a.nextCursor);
+ const second=await go(f,never,'adjustments',admin,stamp,{cursor:a.nextCursor});assert.equal(second.status,200);const b=(await second.json()).adjustmentHistory;
+ assert.equal(b.events.length,3);assert.equal(b.hasMore,false);assert.equal(b.nextCursor,null);
+ assert.equal(new Set([...a.events,...b.events].map(x=>x.objectId)).size,53);
+ assert.equal((await go(f,never,'adjustments',admin,stamp,{cursor:{beforeAt:0,beforeDigest:'bad'}})).status,400);
+ assert.equal((await go(f,never,'adjustments',actor,stamp)).status,403);
+ assert.equal(count(f),1);assert.equal(balance(f),6000);
+ }finally{f.close()}
+});
+test('provider reconciliation reads requested bounded pages and preserves partial coverage',async()=>{
+ const f=fixture(),v=provider();try{setup(f);await quote(f);assert.equal((await go(f,v)).status,201);v.paid();assert.equal((await hook(f,v)).status,200);
+ const api=async(url,opts)=>{
+  assert.equal(opts.method,'GET');
+  if(url.endsWith('/payments/'+payId))return Response.json(v.payment);
+  if(url.endsWith('/payments/'+payId+'/refunds?count=20&skip=20'))return Response.json({entity:'collection',count:0,items:[]});
+  if(url.endsWith('/disputes?count=20&skip=20'))return Response.json({entity:'collection',count:1,items:[{entity:'dispute',id:'disp_Older',payment_id:payId,currency:'INR',amount:1000,amount_deducted:0,status:'open',phase:'chargeback'}]});
+  throw Error('unexpected page');
+ };
+ const r=await go(f,{api},'reconcile',admin,now+8000,{offset:20});assert.equal(r.status,200);const d=await r.json();
+ assert.deepEqual(d.providerPage,{offset:20,limit:20,refundHasMore:false,disputeHasMore:false});assert.equal(d.disputes[0].id,'disp_Older');
+ for(const offset of [-1,1,10020])assert.equal((await go(f,{api},'reconcile',admin,now+8000,{offset})).status,400);
+ assert.equal(count(f),1);assert.equal(balance(f),6000);
+ }finally{f.close()}
+});
