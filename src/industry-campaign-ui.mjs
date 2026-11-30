@@ -5,7 +5,7 @@ function industryNoticePanel(tenantId,content,{admin=false,editable=false}={}){
  const base='/v1/human/industry-notice-jobs',query='?tenantId='+encodeURIComponent(tenantId);
  const card=div('card',title('Appointment, Finance, Banking & Insurance calls','h3'),
   node('p',{class:'note',text:'Start independently reviewed, consented notices. Private information requires a current authenticated recipient proof and approved data service. General notices never speak private data.'}));
- const body=div('stack'),status=node('p',{class:'muted',role:'status'}),jobs=div('stack'),leads=div('stack'),snapshot=node('select',{class:'field','aria-label':'Reviewed announcement version'});
+ const body=div('stack'),status=node('p',{class:'muted',role:'status'}),setup=div('stack'),jobs=div('stack'),leads=div('stack'),snapshot=node('select',{class:'field','aria-label':'Reviewed announcement version'});
  const search=input('noticeLeadSearch','search','Find existing CRM contacts'),consent=input('noticeConsentRef','text','Consent evidence reference'),dnd=input('noticeDndRef','text','DND check reference'),provider=input('noticeProviderRef','text','Carrier authorization reference'),privateRef=input('noticePrivateRef','text','Private speech authorization reference');
  const delivery=node('select',{class:'field','aria-label':'Notice delivery mode'},[node('option',{value:'general',text:'General notice (no private fields)'}),node('option',{value:'verified',text:'Verified customer-specific notice'})]);
  const expiry=input('noticeExpiry','datetime-local','Review expiry');
@@ -15,6 +15,18 @@ function industryNoticePanel(tenantId,content,{admin=false,editable=false}={}){
   const stamp=++seq;const data=await api(base+query+'&offset='+offset+'&q='+encodeURIComponent(search.value.trim()));if(stamp!==seq||!card.isConnected)return;
   ready=data.carrierReady;privateReady=data.privateSpeechConfigured;
   status.textContent=(ready?'Calling provider ready':'Calling setup required')+' · '+(data.carrierApprovalConfigured?'Carrier authorization configured':'Carrier authorization required')+' · '+(privateReady?'Private notice connectors configured (unverified)':'Private notice setup required')+' · '+(data.callingWindowOpen?'Calling hours open':'Calling hours closed');
+  if(admin){
+   const c=data.connectors||{},items=[
+    ['Approved business record service',c.recordBindingPresent],
+    ['Independent recipient identity service',c.identityBindingPresent],
+    ['Distinct trusted service bindings',c.independentBindings],
+    ['Tenant-scoped signing keys',c.tenantKeysConfigured],
+    ['Carrier authorization',data.carrierApprovalConfigured],
+    ['Private speech authorization',data.privateApprovalConfigured]
+   ];
+   setup.replaceChildren(title('Private customer data readiness','h4'),...items.map(([label,ok])=>node('p',{class:'muted',text:label+' — '+(ok?'configured (not live-verified)':'setup required')})),
+    node('p',{class:'note',text:'Configuration alone does not prove current recipient identity, data accuracy or call authorization. These are verified independently on each consented notice. Do not enter private balances or identifiers in public AI scripts.'}));
+  }
   const prior=snapshot.value;
   snapshot.replaceChildren(node('option',{value:'',text:'Choose reviewed announcement snapshot'}),...(data.snapshots||[]).map(x=>node('option',{value:x.id,text:x.templateId+' · '+x.digest.slice(0,10)})));
   if((data.snapshots||[]).some(x=>x.id===prior))snapshot.value=prior;
@@ -52,7 +64,7 @@ function industryNoticePanel(tenantId,content,{admin=false,editable=false}={}){
   }));
   body.append(lab('Reviewed announcement version',snapshot),lab('Delivery mode',delivery),lab('Find eligible contacts',search),btn('Search contacts',()=>work(load),true),leads,lab('Consent evidence',consent),lab('DND evidence',dnd),lab('Provider authorization',provider),lab('Private speech authorization (verified mode only)',privateRef),lab('Review expires',expiry),review);
  }
- body.append(status,jobs,btn('Refresh announcements',()=>work(load),true));body.hidden=true;
+ body.append(status,setup,jobs,btn('Refresh announcements',()=>work(load),true));body.hidden=true;
  card.append(btn('Open announcement calling',()=>work(async()=>{body.hidden=false;await load()}),true),body);content.append(card);
 }
 

@@ -137,3 +137,15 @@ test('FAQ-only conversation reprompts with approved audio and accepts natural ne
  r=await advanceBehaviorCall(p,r.state,input(1,'showroom kab khulta hai','b'));assert.deepEqual(r.fields,{});assert.deepEqual(r.play,['faq_1','question_1']);
  r=await advanceBehaviorCall(p,r.state,input(2,'Bhilai','c'));assert.deepEqual(r.fields,{location:'Bhilai'});assert.equal(r.expectedField,'faq');
  });
+
+test('reviewed bilingual FAQ and typed answer variants preserve exact clips, pinned state and CRM values',async()=>{
+ const raw=config({mode:'conversational',questions:[q('interest','Interested?','yes_no',{answerAliases:[{phrase:'mujhe chahiye',value:'yes'}]}),q('type','Which type?','choice',{choices:['Plot','Flat'],when:{field:'interest',equals:'yes'},answerAliases:[{phrase:'जमीन चाहिए',value:'Plot'}]})],faq:[{question:'Where is the showroom?',answer:'City center.',retrievalVersion:2}]});
+ const p=await pack(raw),old=await pack({...raw,questions:raw.questions.map(({answerAliases,...q})=>q),faq:[{question:raw.faq[0].question,answer:raw.faq[0].answer}]});
+ assert.notEqual(p.manifest.configDigest,old.manifest.configDigest);assert.deepEqual(p.manifest.entries,old.manifest.entries);
+ let result=await beginBehaviorCall(p);
+ result=await advanceBehaviorCall(p,result.state,input(0,'शोरूम कहाँ है'));assert.deepEqual(result.play,['faq_1','question_1']);
+ result=await advanceBehaviorCall(p,result.state,input(1,'mujhe chahiye','b'));assert.deepEqual(result.fields,{interest:'yes'});
+ result=await advanceBehaviorCall(p,result.state,input(2,'जमीन चाहिए','c'));assert.deepEqual(result.fields,{interest:'yes',type:'Plot'});
+ assert.equal(JSON.stringify(result.state).includes('mujhe chahiye'),false);assert.equal(JSON.stringify(result.state).includes('जमीन चाहिए'),false);
+ assert.deepEqual((await inspectBehaviorCall(p,result.state)).fields,result.fields);
+});

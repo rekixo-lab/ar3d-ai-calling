@@ -48,3 +48,25 @@ test('Super Admin custom behavior drafts are tenant scoped, immutable, versioned
   assert.equal((await call(f,admin,endpoint+q)).status,403);
  }finally{f.close()}
 });
+
+test('CRM property FAQ preview is read-only, tenant-scoped, role-gated, and excludes private and volatile fields',async()=>{
+ const f=fixture();try{
+  const admin=await newSession(f.env.CONTROL_DB,'admin'),client=await newSession(f.env.CONTROL_DB,'client');
+  const id='33333333-3333-4333-8333-333333333333',otherId='44444444-4444-4444-8444-444444444444';
+  f.c.db.prepare("INSERT INTO tenants(id,slug,display_name,plan_code,storage_mode,status,created_at,updated_at) VALUES(?, 'other','Other client','starter','shared','active',?,?)").run(other,at,at);
+  const insert=f.r.db.prepare("INSERT INTO properties(tenant_id,id,name,property_type,city,locality,description,contact_name,contact_phone,price_basis,price_min_inr,price_max_inr,size_min,size_max,status,revision,last_write_id,created_by,updated_by,created_at,updated_at) VALUES(?,?,?,'plot','Durg','Central Area','PRIVATE DESCRIPTION','Private Person','+919123456789','total',1234567,1234567,1000,1500,?,1,'write','admin','admin',?,?)");
+  insert.run(tid,id,'Fictional Metro City','available',at,at);insert.run(other,otherId,'Other project','available',at,at);
+  const base=endpoint+'/property-faq?tenantId='+tid;
+  assert.equal((await call(f,client,base)).status,403);
+  const list=await ok(await call(f,admin,base),200);assert.deepEqual(list.properties,[{id,name:'Fictional Metro City',revision:1}]);
+  assert.equal((await call(f,admin,base+'&propertyId='+otherId+'&language=hi')).status,404);
+  assert.equal((await call(f,admin,base+'&propertyId='+id+'&language=hi&tenantId='+tid)).status,400);
+  const preview=await ok(await call(f,admin,base+'&propertyId='+id+'&language=hi'),200);
+  assert.equal(preview.revision,1);assert.equal(preview.faq.length,2);assert.equal(preview.callsStarted,0);
+  assert.match(JSON.stringify(preview),/Central Area/);assert.match(JSON.stringify(preview),/1000/);
+  for(const forbidden of ['PRIVATE DESCRIPTION','Private Person','9123456789','1234567','Other project'])assert.equal(JSON.stringify(preview).includes(forbidden),false);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_versions').get().n,0);
+  f.r.db.prepare("UPDATE properties SET status='sold',revision=2 WHERE tenant_id=? AND id=?").run(tid,id);
+  assert.equal((await call(f,admin,base+'&propertyId='+id+'&language=hi')).status,404);
+ }finally{f.close()}
+});

@@ -61,3 +61,23 @@ test('opt-in bounded knowledge retrieval accepts reordered equivalent interrogat
  assert.equal(normalizeBehaviorAnswer(q('number'),'पंद्रह लाख रुपये'),'1500000');
  assert.equal(normalizeBehaviorAnswer(q('yes_no'),'हाँ जी'),'yes');
  });
+
+test('bilingual retrieval remains opt-in, resolves approved equivalents only, and refuses conflicting entries',()=>{
+ const faq=[{question:'Where is the showroom?',answer:'City center.',retrievalVersion:2},{question:'How much is the school fee?',answer:'See the fee schedule.',retrievalVersion:2}];
+ for(const s of ['शोरूम कहाँ है','showroom kaha hai','please tell me where is showroom'])assert.equal(matchBehaviorKnowledge(faq,s),0,s);
+ for(const s of ['स्कूल फीस कितनी है','school शुल्क kitna hai'])assert.equal(matchBehaviorKnowledge(faq,s),1,s);
+ for(const s of ['where is the showroom or school','शोरूम कहाँ नहीं है','स्कूल फीस कितनी है 5000','school admission fee kitna hai','school fee and showroom location','where is my password'])assert.equal(matchBehaviorKnowledge(faq,s),-1,s);
+ assert.equal(matchBehaviorKnowledge([{...faq[0],retrievalVersion:1}],'शोरूम कहाँ है'),-1);
+ assert.equal(matchBehaviorKnowledge([...faq,{question:'शोरूम कहाँ है जी',answer:'Other.'}],'शोरूम कहाँ है'),-1);
+});
+test('approved answer aliases store canonical values, never a guessed fuzzy answer',()=>{
+ const choice={type:'choice',choices:['Plot','Flat'],answerAliases:[{phrase:'zameen ka tukda',value:'Plot'},{phrase:'फ्लैट चाहिए',value:'Flat'}]};
+ assert.equal(normalizeBehaviorAnswer(choice,'फ्लैट चाहिए।'),'Flat');
+ assert.equal(normalizeBehaviorAnswer(choice,'zameen ka tukda'),'Plot');
+ assert.equal(normalizeBehaviorAnswer(choice,'plot ya flat'),null);
+ assert.equal(normalizeBehaviorAnswer(choice,'zameen'),null);
+ const yesNo={type:'yes_no',choices:[],answerAliases:[{phrase:'mujhe chahiye',value:'yes'}]};
+ assert.equal(normalizeBehaviorAnswer(yesNo,'mujhe chahiye'),'yes');
+ assert.equal(normalizeBehaviorAnswer(yesNo,'nahi'),'no');
+ assert.equal(normalizeBehaviorAnswer(yesNo,'call mat karna'),null);
+});

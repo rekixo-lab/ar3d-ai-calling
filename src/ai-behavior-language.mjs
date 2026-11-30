@@ -96,10 +96,11 @@ function questionLikeText(s){
 export function normalizeBehaviorAnswer(q,s){
  if(!valid(s)||behaviorStopRequested(s)||behaviorEndRequested(s)||behaviorRepeatRequested(s)||behaviorSkipRequested(s))return null;
  const n=behaviorSpokenKey(s);
- if(q.type==='yes_no')return yes.has(n)?'yes':no.has(n)?'no':null;
- if(q.type==='choice'){
-  const matches=q.choices.filter(x=>behaviorSpokenKey(x)===n);
-  return matches.length===1?matches[0]:null;
+ if(q.type==='yes_no'||q.type==='choice'){
+  const matches=q.type==='yes_no'?(yes.has(n)?['yes']:no.has(n)?['no']:[]):q.choices.filter(x=>behaviorSpokenKey(x)===n);
+  if(matches.length)return matches.length===1?matches[0]:null;
+  const aliases=(q.answerAliases||[]).filter(x=>behaviorSpokenKey(x.phrase)===n);
+  return aliases.length===1?aliases[0].value:null;
  }
  if(q.type==='number')return numberValue(n);
  if(q.type==='date')return dateValue(n);
@@ -125,18 +126,42 @@ const intentWords=new Map(Object.entries({
 }));
 const filler=new Set(['please','kindly','जी','कृपया','बताइए','बताएं','बताओ','bataye','batayiye','bataiye','batao','ji']);
 const glue=new Set(['is','are','the','your','है','हैं','का','की','के','hai','hain','ka','ki','ke','आपका','आपकी','aapka','aapki','aapke','आपके']);
+// Only reviewed exact answer aliases are accepted. Keep control utterances,
+// questions, private values, and ambiguous/conditional answers out of aliases.
+export const safeBehaviorAnswerAlias=s=>safeBehaviorKnowledgeAlias(s)&&!questionLikeText(s)&&
+ !/(?:^|\s)(?:maybe|perhaps|or|but|if|depends|versus|ya|lekin|agar|shayad|या|लेकिन|अगर|शायद)(?=\s|$)/iu.test(behaviorSpokenKey(s).replace(/[,.!?।;:]+/gu,' '));
+// Additional whole-token equivalents, opt-in and versioned. No phonetic
+// guesses or dropping unknown names, numbers, negation or qualifiers.
+const intentWordsV2=new Map(Object.entries({
+ 'what':'@what','क्या':'@what','kya':'@what',
+ 'showroom':'@showroom','शोरूम':'@showroom',
+ 'plot':'@plot','plots':'@plot','प्लॉट':'@plot','प्लाट':'@plot',
+ 'flat':'@flat','flats':'@flat','फ्लैट':'@flat',
+ 'school':'@school','स्कूल':'@school','विद्यालय':'@school',
+ 'admission':'@admission','admissions':'@admission','एडमिशन':'@admission','प्रवेश':'@admission',
+ 'fee':'@fee','fees':'@fee','फीस':'@fee','फ़ीस':'@fee','शुल्क':'@fee',
+ 'size':'@size','साइज':'@size','साइज़':'@size','आकार':'@size',
+ 'appointment':'@appointment','अपॉइंटमेंट':'@appointment','अपॉइंटमेन्ट':'@appointment',
+ 'installment':'@installment','instalment':'@installment','emi':'@installment','ईएमआई':'@installment','किस्त':'@installment','क़िस्त':'@installment','kist':'@installment',
+ 'premium':'@premium','प्रीमियम':'@premium','renewal':'@renewal','नवीनीकरण':'@renewal','रिन्यूअल':'@renewal',
+ 'address':'@location','location':'@location','लोकेशन':'@location','पता':'@location',
+ 'खुलते':'@open','खुलने':'@open','khulte':'@open','khulne':'@open',
+ 'बंद':'@close','बन्द':'@close','band':'@close'
+}));
 const uncertain=/\b(?:not|no|never|without|except|instead|or|but|if|maybe|versus|vs|compare|cheaper|more|less|before|after|another|different)\b|(?:^|\s)(?:नहीं|नही|मत|बिना|या|लेकिन|अगर|कम|ज्यादा|पहले|बाद|nahi|nahin|mat|bina|ya|lekin|agar|kam|zyada|pehle|baad)(?=\s|$)/iu;
 const safeRetrieval=s=>valid(s)&&!privateValue.test(s)&&!behaviorReservedPhrase(s)&&!uncertain.test(s)&&!/[0-9०-९₹$€£%]/u.test(s)&&!/[;:/\\]/u.test(s);
-function knowledgeSignature(s){
+function knowledgeSignature(s,version=1){
  if(!safeRetrieval(s))return null;
  let n=behaviorSpokenKey(s).replace(/[,.!?।]+/gu,' ').replace(/\s+/g,' ').trim();
  // Match only short interrogatives, not arbitrary statements or commands.
  if(!n||n.split(' ').length>18)return null;
  n=n.replace(/\bhow much\b/g,'@amount').replace(/\bhow many\b/g,'@count');
- const tokens=n.split(' ').map(w=>intentWords.get(w)??w).filter(w=>!filler.has(w)&&!glue.has(w));
- if(tokens.length<2||tokens.length>10||!tokens.some(w=>/^@(where|when|amount|count)$/.test(w)))return null;
+ if(version===2)n=n.replace(/\bplease tell me\b/g,' ').replace(/\bplease share\b/g,' ').replace(/\s+/g,' ').trim();
+ const interrogative=version===2?/^@(where|when|amount|count|what)$/:/^@(where|when|amount|count)$/;
+ const tokens=n.split(' ').map(w=>(version===2?intentWordsV2.get(w):undefined)??intentWords.get(w)??w).filter(w=>!filler.has(w)&&!glue.has(w));
+ if(tokens.length<2||tokens.length>10||!tokens.some(w=>interrogative.test(w)))return null;
  // Reordering is accepted only for a single unambiguous interrogative.
- if(tokens.filter(w=>/^@(where|when|amount|count)$/.test(w)).length!==1||tokens.some(w=>!/^(?:@?[a-z][a-z0-9_]*|[\p{L}\p{M}]+)$/u.test(w)))return null;
+ if(tokens.filter(w=>interrogative.test(w)).length!==1||tokens.some(w=>!/^(?:@?[a-z][a-z0-9_]*|[\p{L}\p{M}]+)$/u.test(w)))return null;
  return tokens.sort().join(' ');
 }
 export function matchBehaviorKnowledge(faq,s){
@@ -144,12 +169,17 @@ export function matchBehaviorKnowledge(faq,s){
  const n=behaviorSpokenKey(s),matches=[];
  for(const [i,f] of faq.entries())if([f.question,...(f.aliases||[])].some(v=>behaviorSpokenKey(v)===n))matches.push(i);
  if(matches.length)return matches.length===1?matches[0]:-1;
- const signature=knowledgeSignature(s);
- if(!signature)return -1;
- // All configured entries participate in ambiguity checks, even those
- // whose owner has not enabled approximate matching.
- const candidates=[];
- for(const [i,f] of faq.entries())if([f.question,...(f.aliases||[])].some(v=>knowledgeSignature(v)===signature))candidates.push(i);
- return candidates.length===1&&faq[candidates[0]].retrievalVersion===1?candidates[0]:-1;
+ const candidatesFor=version=>{
+  const signature=knowledgeSignature(s,version);
+  return signature===null?[]:faq.flatMap((f,i)=>[f.question,...(f.aliases||[])].some(v=>knowledgeSignature(v,version)===signature)?[i]:[]);
+ };
+ const legacy=candidatesFor(1);
+ if(!faq.some(f=>f.retrievalVersion===2))return legacy.length===1&&faq[legacy[0]].retrievalVersion===1?legacy[0]:-1;
+ // All entries, including exact-only entries, can veto an ambiguous
+ // bilingual match. Never choose among conflicting approved answers.
+ const bilingual=candidatesFor(2),combined=[...new Set([...legacy,...bilingual])];
+ if(combined.length!==1)return -1;
+ const i=combined[0];
+ return faq[i].retrievalVersion===2&&bilingual.includes(i)||faq[i].retrievalVersion===1&&legacy.includes(i)?i:-1;
 }
 export const safeBehaviorKnowledgeAlias=s=>valid(s)&&!privateValue.test(s)&&!behaviorReservedPhrase(s)&&!!behaviorSpokenKey(s);
