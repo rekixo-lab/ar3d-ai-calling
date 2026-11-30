@@ -17,13 +17,14 @@ function customBehaviorPanel(tenantId,content,companyName=''){
  const language=options('Custom AI language',[['hi','Hindi'],['en','English'],['hi-en','Hindi / English']]);
  const greeting=area('Custom AI greeting',650),information=area('Information to speak',900),closing=area('Custom AI closing',450,2);
  const questions=div('stack'),faqs=div('stack');
- const delivery=options('Voice delivery preference',[['mp3','Existing recorded MP3'],['generated','Generate audio from text'],['live','Live synthesized voice'],['hybrid','Cached and live voice']]);
+ const delivery=options('Voice delivery preference',[['mp3','Existing recorded MP3'],['generated','Generate audio from text'],['live','Real-time stream — prepare reviewed 8 kHz audio'],['hybrid','Cached and live voice']]);
  const style=options('Voice speaking style',[['friendly','Friendly'],['professional','Professional'],['calm','Calm']]);
  const speaker=field('Requested voice identifier',64,'default');
  const pace=node('input',{class:'field',type:'number',min:'0.8',max:'1.2',step:'0.05','aria-label':'Voice speaking speed'});
  const pause=node('input',{class:'field',type:'number',min:'200',max:'900',step:'50','aria-label':'Natural pause milliseconds'});
  const barge=node('input',{type:'checkbox','aria-label':'Allow customer interruptions'});
  const consentVoice=node('input',{type:'checkbox','aria-label':'Use the selected AI voice for opening consent'});
+ let streamAudio=false;
  const replies=area('Fictional custom conversation answers',10000,5);
  let agents=[],activeId='',selectedRevision=0,latestRevision=0,copyMode=false,dirty=false,busy=false,hasEditor=false,questionRows=[],faqRows=[];
  const connected=()=>card.isConnected&&content.isConnected;
@@ -145,7 +146,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
     when:r.when.value?{field:r.when.value,equals:r.equals.value.trim()}:null,
     rules:r.rules.map(v=>({equals:v.match.value.trim(),reply:v.reply.value.trim(),action:v.action.value})),retries:Number(r.retries.value),optional:r.optional.checked
    })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{})}}),closing:closing.value.trim(),
-   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,...(consentVoice.checked?{consentCompany:companyName}:{})}};
+   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,...(consentVoice.checked?{consentCompany:companyName}:{}),...(delivery.value==='live'&&streamAudio?{streamAudio:'mulaw8k'}:{})}};
  }
  function syncControls(){
   const locked=busy||readOnly();
@@ -167,7 +168,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
   hasEditor=true;questionRows=[];faqRows=[];
   name.value=c.name;category.value=c.category;purpose.value=c.purpose;mode.value=c.mode;language.value=c.language;
   greeting.value=c.greeting;information.value=c.information;closing.value=c.closing;
-  delivery.value=c.voice.delivery;style.value=c.voice.style;speaker.value=c.voice.speaker;pace.value=String(c.voice.pace);pause.value=String(c.voice.pauseMs);barge.checked=c.voice.bargeIn;consentVoice.checked=c.voice.consentCompany!==undefined;
+  delivery.value=c.voice.delivery;style.value=c.voice.style;speaker.value=c.voice.speaker;pace.value=String(c.voice.pace);pause.value=String(c.voice.pauseMs);barge.checked=c.voice.bargeIn;consentVoice.checked=c.voice.consentCompany!==undefined;streamAudio=c.voice.streamAudio==='mulaw8k';
   c.questions.forEach(appendQuestion);c.faq.forEach(appendFaq);renderQuestions();renderFaqs();
   replies.value='';result.replaceChildren();voiceBox.replaceChildren();dirty=false;syncControls();
  }
@@ -197,6 +198,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
   const revision=Number(history.value);if(!canDiscard()){history.value=String(selectedRevision);return}
   work(()=>loadVersion(activeId,revision));
  });
+ delivery.addEventListener('change',()=>{streamAudio=delivery.value==='live'});
  form.addEventListener('input',()=>dirtyEdit());
  form.addEventListener('change',()=>{refreshConditions();dirtyEdit()});
  // Update dependencies as field names are changed, without replacing text controls.
@@ -206,7 +208,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
   lab('Custom AI greeting',greeting),lab('Information to speak',information),
   title('Questions — up to 20','h4'),node('p',{class:'muted',text:'Give each answer a unique field name. Conditions may refer only to an earlier question. Never request PINs, OTPs, passwords or private account details.'}),
   questions,addQuestion,title('Client knowledge base — approved questions and answers','h4'),faqs,addFaq,lab('Custom AI closing',closing),
-  title('Voice preferences','h4'),node('p',{class:'note',text:'These preferences are versioned. Open saved voice and review to upload or generate static MP3 clips with the selected speaker. Reviewed static calls use recorded answers; live interruption support is still separate.'}),
+  title('Voice preferences','h4'),node('p',{class:'note',text:'These preferences are versioned. Open saved voice and review to upload or generate static MP3 clips with the selected speaker. Reviewed static calls use recorded answers. Select real-time stream to prepare version-reviewed 8 kHz telephony audio; actual streaming calls and interruption support are not connected yet.'}),
   div('formrow',lab('Voice delivery preference',delivery),lab('Voice speaking style',style)),lab('Requested voice identifier',speaker),
   div('formrow',lab('Voice speaking speed',pace),lab('Natural pause milliseconds',pause)),node('label',{class:'row'},[barge,'Allow customer interruptions']),node('label',{class:'row'},[consentVoice,'Use the selected AI voice for opening consent']),node('p',{class:'muted',text:'The required AI identity, selected company name, recording notice, consent and opt-out wording are fixed by the system. When enabled, approve the opening consent clip with the rest of this version’s audio before calling. Older versions retain their original carrier consent voice.'}));
  preview.append(title('Rehearse an exact saved version','h4'),node('p',{class:'muted',text:'Use fictional answers only, one per line. Use natural Hindi, English or Hinglish yes/no replies, exact numeric amounts, dates with a year, approved alternative FAQ phrases, skip for optional questions, and done after conversational FAQs.'}),lab('Fictional custom conversation answers',replies),rehearse,result);
