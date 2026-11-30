@@ -35,7 +35,7 @@ function customBehaviorVoicePanel(tenantId,version,container){
    node('p',{text:'Script review: '+(state.review?.decision||'awaiting independent review')}),
    node('p',{class:'muted',text:'Voice: '+(v.model||'unsupported speaker for synthesis')+' · '+v.speaker+' · '+v.languageCode+' · speed '+v.pace}),
    node('p',{class:'muted',text:stream?'Stream-ready G.711 mu-law, 8 kHz mono. Listen to the exact converted telephony audio before approval. '+(liveConsent?'Reviewed packages can be selected in the bounded real-time calling path.':'This older preparation lacks the explicit live-audio consent wording; save a new reviewed version before calling.')+'':'Recorded MP3 package.'}),
-   node('p',{class:'muted',text:'Style '+v.style+' · expressive voice variation '+Math.round(v.temperature*100)+'% · pause '+v.pauseMs+' ms · interruptions '+(v.bargeIn?'requested':'off')+(stream?'. Real-time pause and interruption settings apply on a streaming call.':'. These controls do not change recorded calls.')}));
+   node('p',{class:'muted',text:'Style '+v.style+' · expressive voice variation '+(v.temperature===undefined?'legacy default':Math.round(v.temperature*100)+'%')+' · pause '+v.pauseMs+' ms · interruptions '+(v.bargeIn?'requested':'off')+(stream?'. Real-time pause and interruption settings apply on a streaming call.':'. These controls do not change recorded calls.')}));
   if(state.review?.reason)panel.append(node('p',{class:'muted',text:state.review.reason}));
   if(state.canReview){
    panel.append(reviewFields('script review reason','I checked the script, answer rules, AI disclosure and privacy. This is not approval to call.',
