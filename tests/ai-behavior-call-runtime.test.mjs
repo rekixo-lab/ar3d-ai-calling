@@ -49,7 +49,7 @@ test('FAQ answers remain approved, clarification is bounded, rejected sensitive 
  r=await advanceBehaviorCall(p,r.state,input(1,'my password is abc','b'));assert.deepEqual(r.play,['system_retry','question_1']);
  assert.equal(JSON.stringify(r.state).includes('password'),false);
  r=await advanceBehaviorCall(p,r.state,input(2,'Fictional model','c'));assert.deepEqual(r.play,['system_more']);
- r=await advanceBehaviorCall(p,r.state,input(3,'Unapproved question','d'));assert.deepEqual(r.play,['system_unknown']);
+ r=await advanceBehaviorCall(p,r.state,input(3,'Unapproved question','d'));assert.deepEqual(r.play,['system_unknown','system_more']);
  r=await advanceBehaviorCall(p,r.state,input(4,'Another unknown question','e'));assert.deepEqual(r.play,['system_unknown','closing']);assert.equal(r.status,'needs_review');
  assert.equal(Object.values(r.fields).includes('Another unknown question'),false);
 });
@@ -104,8 +104,24 @@ test('bounded FAQ retrieval is pinned to a specific config and reuses exactly th
  assert.notEqual(a.manifest.configDigest,b.manifest.configDigest);
  assert.deepEqual(a.manifest.entries,b.manifest.entries);
  let r=await beginBehaviorCall(a);r=await advanceBehaviorCall(a,r.state,input(0,'please showroom where'));
- assert.deepEqual(r.play,['system_unknown']);
+ assert.deepEqual(r.play,['system_unknown','system_more']);
  r=await beginBehaviorCall(b);r=await advanceBehaviorCall(b,r.state,input(0,'please showroom where'));
- assert.deepEqual(r.play,['faq_1']);assert.equal(r.state.events[0].kind,'faq');
+ assert.deepEqual(r.play,['faq_1','system_more']);assert.equal(r.state.events[0].kind,'faq');
  assert.equal(JSON.stringify(r.state).includes('please showroom'),false);
+});
+
+test('FAQ-only conversation reprompts with approved audio and accepts natural negative replies as a closing, not opt-out',async()=>{
+ const p=await pack(config({mode:'conversational',questions:[q('interest','Interested?','yes_no')],faq:[{question:'What are your hours?',answer:'Ten to six.'}]}));
+ let r=await beginBehaviorCall(p);
+ r=await advanceBehaviorCall(p,r.state,input(0,'yes'));assert.deepEqual(r.play,['system_more']);
+ r=await advanceBehaviorCall(p,r.state,input(1,'What are your hours?','b'));assert.deepEqual(r.play,['faq_1','system_more']);
+ r=await advanceBehaviorCall(p,r.state,input(2,'Unknown detail','c'));assert.deepEqual(r.play,['system_unknown','system_more']);
+ assert.equal(r.expectedField,'faq');assert.deepEqual(r.fields,{interest:'yes'});
+ const saved=r.state;
+ for(const phrase of ['no','no thank you','नहीं जी','nahi ji']){
+  const ended=await advanceBehaviorCall(p,saved,input(3,phrase,'d'));
+  assert.equal(ended.status,'completed');assert.deepEqual(ended.play,['closing']);assert.deepEqual(ended.effects,[]);assert.equal(ended.state.events.at(-1).kind,'end');
+ }
+ const stop=await advanceBehaviorCall(p,saved,input(3,'Please do not call me again','e'));
+ assert.equal(stop.status,'opted_out');assert.deepEqual(stop.effects,['record_opt_out']);
 });

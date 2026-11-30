@@ -88,7 +88,9 @@ function render(c,events){
   if(event.kind==='failure'&&event.value===null){review();continue}
   if(event.kind==='faq'&&Number.isInteger(event.value)&&event.value>=0&&event.value<c.faq.length&&c.mode==='conversational'){
    speak.push('faq_'+(event.value+1));faqUnknown=0;
-   if(q)speak.push(questionId());
+   // Keep the approved follow-up cue audible in the FAQ-only phase.
+   // The realtime bridge treats this cue as the current question.
+   speak.push(q?questionId():'system_more');
   }else if(q&&event.kind==='skip'&&event.value===null&&q.optional){
    skipped.push(q.field);index++;attempt=0;seek();
   }else if(q){
@@ -110,7 +112,8 @@ function render(c,events){
     }else{index++;attempt=0;seek()}
    }
   }else if(c.mode==='conversational'&&event.kind==='retry'&&event.value===null){
-   speak.push('system_unknown');faqUnknown++;if(faqUnknown>=2)review();
+   speak.push('system_unknown');faqUnknown++;
+   if(faqUnknown>=2)review();else speak.push('system_more');
   }else invalid();
   if(phase==='active'&&i+1===maxTurns)review();
  }
@@ -144,7 +147,7 @@ export async function advanceBehaviorCall(pack,state,input){
  let kind='retry',value=null;
  if(bounded&&behaviorCallStopRequested(bounded))kind='optout';
  else if(input.technicalFailure)kind='failure';
- else if(end.test(n)||behaviorEndRequested(speech))kind='end';
+ else if(end.test(n)||behaviorEndRequested(speech)||!q&&c.mode==='conversational'&&normalizeBehaviorAnswer({type:'yes_no'},speech)==='no')kind='end';
  else {
   const faq=c.mode==='conversational'?matchBehaviorKnowledge(c.faq,speech):-1;
   if(faq>=0){kind='faq';value=faq}

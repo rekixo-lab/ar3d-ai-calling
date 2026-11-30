@@ -8,17 +8,17 @@ const tenantId='11111111-1111-4111-8111-111111111111',agentId='22222222-2222-422
 const callId='33333333-3333-4333-8333-333333333333',streamId='44444444-4444-4444-8444-444444444444',accountId='synthetic-account';
 const raw=Uint8Array.from({length:800},(_,i)=>i%2?206:78);
 const q={field:'interest',text:'Interested?',type:'yes_no',choices:[],when:null,rules:[],retries:1,optional:false};
-async function makePack(bargeIn=true){
- const config=validateBehaviorConfig({schemaVersion:1,category:'Automobile',purpose:'Enquiry',name:'AI',mode:'interactive',language:'hi-en',greeting:'Hello.',information:'',questions:[q],faq:[],closing:'Thank you.',
+async function makePack(bargeIn=true,conversational=false){
+ const config=validateBehaviorConfig({schemaVersion:1,category:'Automobile',purpose:'Enquiry',name:'AI',mode:conversational?'conversational':'interactive',language:'hi-en',greeting:'Hello.',information:'',questions:[q],faq:conversational?[{question:'What are your hours?',answer:'Ten to six.'}]:[],closing:'Thank you.',
  voice:{delivery:'live',speaker:'default',style:'friendly',pace:.95,pauseMs:450,bargeIn,streamAudio:'mulaw8k'}});
  const plan=await behaviorVoicePlan(config),configDigest=await sha256hex('ar3d:behavior:v1:'+JSON.stringify([tenantId,agentId,1,JSON.stringify(config)]));
  const audioSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');
  const manifest={schemaVersion:1,tenantId,agentId,revision:1,configDigest,entries:plan.prompts.map(p=>({promptId:p.id,speechSha256:p.speechSha256,audioSha256,bytes:raw.length}))};
  return {config,manifest,manifestSha256:await sha256hex('ar3d:behavior-pack:v1:'+JSON.stringify(manifest))};
 }
-async function fixture({bargeIn=true,allow=true,corrupt=false}={}){
+async function fixture({bargeIn=true,allow=true,corrupt=false,conversational=false}={}){
  let t=1000,sequenceNumber=0,permission=allow,stops=0;const p=[],s=[],commits=[],finished=[],clips=[];
- const bridge=await createBehaviorRealtimeBridge({pack:await makePack(bargeIn),callId,accountId,maxSeconds:90,now:()=>t,
+ const bridge=await createBehaviorRealtimeBridge({pack:await makePack(bargeIn,conversational),callId,accountId,maxSeconds:90,now:()=>t,
   authorize:async()=>permission,readClip:async id=>{clips.push(id);return corrupt?new Uint8Array(800).fill(255):raw},
   commitTurn:async(prev,next)=>{commits.push({prev,next});return true},
   recordOptOut:async()=>{stops++},sendPlivo:x=>p.push(JSON.parse(x)),sendSarvam:x=>s.push(JSON.parse(x)),onFinish:async x=>finished.push(x)});
@@ -108,4 +108,17 @@ test('server-side voice evidence distinguishes queued audio, acknowledged playba
  assert.equal(m.playbackAcks,2);assert.equal(m.responseCount,1);assert.equal(m.responseTotalMs,35);assert.equal(m.responseMaxMs,35);
  assert.equal(m.clearAckCount,1);assert.equal(m.clearAckTotalMs,75);assert.equal(m.clearAckMaxMs,75);
  assert.equal(JSON.stringify(m).includes('yes'),false);
+});
+
+test('live FAQ follow-up cue permits consecutive unknown utterances to be committed and bounded',async()=>{
+ const f=await fixture({conversational:true});await f.start();await f.begin();await f.played();await f.played();
+ await f.final(0,'yes');assert.equal(f.clips.at(-1),'system_more');await f.played();
+ await f.final(1,'What are your hours?');assert.equal(f.clips.at(-1),'faq_1');await f.played();
+ assert.equal(f.clips.at(-1),'system_more');await f.played();
+ await f.final(2,'Unknown detail');assert.equal(f.clips.at(-1),'system_unknown');await f.played();
+ assert.equal(f.clips.at(-1),'system_more');await f.played();
+ await f.final(3,'Another unknown detail');assert.equal(f.clips.at(-1),'system_unknown');await f.played();
+ assert.equal(f.clips.at(-1),'closing');await f.played();
+ await f.sarvam('session.end',{request_id:'synthetic-stt',audio_duration_s:0});
+ assert.equal(f.commits.length,4);assert.equal(f.finished[0].status,'needs_review');assert.equal(f.stops(),0);
 });
