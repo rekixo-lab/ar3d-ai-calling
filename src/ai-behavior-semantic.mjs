@@ -7,7 +7,7 @@ const MODEL='sarvam-105b-conversations',URL='https://api.sarvam.ai/v1/chat/compl
 const enc=new TextEncoder(),uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(x);
 export function semanticFundingConfig(env){
  const key=env.SARVAM_CONVERSATION_API_KEY,ref=env.AR3D_SEMANTIC_FUNDING_APPROVAL_REFERENCE,limit=env.AR3D_SEMANTIC_DAILY_MAX,until=Date.parse(env.AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL||'');
- if(typeof key!=='string'||key.length<16||key.length>256||/[\s]/u.test(key)||key===env.SARVAM_API_KEY||typeof ref!=='string'||ref.length<10||ref.length>160||/[\u0000-\u001f\u007f]/u.test(ref)||typeof limit!=='string'||!/^(?:[1-9]\d{0,2}|1000)$/.test(limit)||!Number.isFinite(until))return null;
+ if(env.AR3D_SEMANTIC_CONVERSATION_ENABLED==='disabled'||typeof key!=='string'||key.length<16||key.length>256||/[\s]/u.test(key)||key===env.SARVAM_API_KEY||typeof ref!=='string'||ref.length<10||ref.length>160||/[\u0000-\u001f\u007f]/u.test(ref)||typeof limit!=='string'||!/^(?:[1-9]\d{0,2}|1000)$/.test(limit)||!Number.isFinite(until))return null;
  return {key,ref,limit:Number(limit),until};
 }
 export function semanticRequest(config,transcript){
