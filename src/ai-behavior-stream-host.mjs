@@ -150,7 +150,7 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
   if(closed||connecting)return;connecting=true;
   try{
    if(!await authorize(true))throw Error('scope');
-   const res=await fetcher(behaviorRealtimeRecognitionURL(pack.config.language),{headers:{Upgrade:'websocket','api-subscription-key':env.SARVAM_API_KEY},redirect:'manual',signal:AbortSignal.timeout(5000)});
+   const res=await fetcher(behaviorRealtimeRecognitionURL(pack.config.language,pack.config.voice.recognitionKeyterms),{headers:{Upgrade:'websocket','api-subscription-key':env.SARVAM_API_KEY},redirect:'manual',signal:AbortSignal.timeout(5000)});
    if(!res.webSocket||res.status!==101){
     if([401,402,403].includes(res.status))await recordProviderFault(db,'sarvam',res.status,'behavior-stream:'+row.id,clock());
     if(res.status===429)await signalProviderThrottle(env,'sarvam',clock());

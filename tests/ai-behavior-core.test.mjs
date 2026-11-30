@@ -99,3 +99,15 @@ test('versioned bounded FAQ retrieval is explicit, does not alter old configs, a
  assert.equal(r.status,'completed');assert.equal(r.transcript.some(x=>x.text==='City center.'),true);
  assert.throws(()=>validateBehaviorConfig({...next,faq:[{...next.faq[0],retrievalVersion:2}]}),/invalid_behavior_faq/);
 });
+
+test('public recognition vocabulary is optional, versioned, bounded, and restricted to consented realtime configs',()=>{
+ const old=config();assert.deepEqual(validateBehaviorConfig(old),old);
+ const voice={...old.voice,delivery:'live',streamAudio:'mulaw8k',consentCompany:'Example Client',streamConsentVersion:1};
+ const terms=['Metro City','भिलाई','Model A-2'];
+ const next={...old,voice:{...voice,recognitionKeyterms:terms}};
+ assert.deepEqual(validateBehaviorConfig(next),next);
+ assert.throws(()=>validateBehaviorConfig({...old,voice:{...old.voice,recognitionKeyterms:terms}}),/invalid_behavior_voice/);
+ for(const bad of [[],['Metro City','metro city'],['yes'],['stop calling'],['12345'],['Customer 9999999999'],['my password'],['a@b.com'],['{name}'],['a'.repeat(49)],['भ'.repeat(48), 'क'.repeat(48),'ग'.repeat(48),'घ'.repeat(48),'च'.repeat(48),'छ'.repeat(48),'ज'.repeat(48),'झ'.repeat(48)],Array.from({length:21},(_,i)=>'Place '+i)]){
+  assert.throws(()=>validateBehaviorConfig({...next,voice:{...next.voice,recognitionKeyterms:bad}}),/invalid_behavior_recognition_keyterm/);
+ }
+});

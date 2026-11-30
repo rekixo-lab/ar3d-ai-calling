@@ -4,6 +4,7 @@
 // This module does not dial or open a provider connection itself.
 import {beginBehaviorCall,advanceBehaviorCall,behaviorCallStopRequested} from './ai-behavior-call-runtime.mjs';
 import {sha256hex} from './core.mjs';
+import {validateBehaviorRecognitionKeyterms} from './ai-behavior-core.mjs';
 import {validTelephonyAudio,telephonyFrameBase64,telephonySilence} from './ai-behavior-telephony-audio.mjs';
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_.:-]{1,160}$/.test(x);
@@ -23,12 +24,13 @@ function mediaBytes(s){
 }
 function int(v){return Number.isSafeInteger(v)&&v>=0}
 const clipHash=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
-export function behaviorRealtimeRecognitionURL(language){
+export function behaviorRealtimeRecognitionURL(language,recognitionKeyterms=undefined){
  if(!['hi','en','hi-en'].includes(language))invalid();
  const url=new URL('https://api.sarvam.ai/speech-to-text-realtime/ws');
  for(const [k,v] of Object.entries({model:'saaras:v4',language_code:language==='hi-en'?'auto':language==='hi'?'hi-IN':'en-IN',
   mode:language==='hi-en'?'codemix':'transcribe',encoding:'mulaw',sample_rate:'8000',endpointing:'vad',stream_type:'fast',threshold:'0.3',silence_duration_ms:'700',prefix_padding_ms:'300',min_speech_duration_ms:'250'}))
   url.searchParams.set(k,v);
+ if(recognitionKeyterms!==undefined)url.searchParams.set('keyterms',JSON.stringify(validateBehaviorRecognitionKeyterms(recognitionKeyterms)));
  return url.toString();
 }
 export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSeconds,authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,now=Date.now,deadlineAt=null}){
