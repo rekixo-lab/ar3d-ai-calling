@@ -17,7 +17,8 @@ test('Super Admin custom behavior drafts are tenant scoped, immutable, versioned
   const admin=await newSession(f.env.CONTROL_DB,'admin'),client=await newSession(f.env.CONTROL_DB,'client'),viewer=await newSession(f.env.CONTROL_DB,'viewer');
   f.c.db.prepare("INSERT INTO tenants(id,slug,display_name,plan_code,storage_mode,status,created_at,updated_at) VALUES(?, 'other','Other client','starter','shared','active',?,?)").run(other,at,at);
   const q='?tenantId='+tid;
-  assert.equal((await call(f,client,endpoint+q)).status,403);
+  assert.equal((await call(f,client,endpoint+q)).status,200);
+  assert.equal((await call(f,client,endpoint+'?tenantId='+other)).status,403);
   assert.equal((await call(f,viewer,endpoint,'POST',{tenantId:tid,config})).status,403);
   assert.equal((await call(f,admin,endpoint,'POST',{tenantId:tid,config},false)).status,403);
   assert.equal((await call(f,admin,endpoint,'POST',{tenantId:tid,config:{...config,callable:true}})).status,400);
@@ -57,7 +58,8 @@ test('CRM property FAQ preview is read-only, tenant-scoped, role-gated, and excl
   const insert=f.r.db.prepare("INSERT INTO properties(tenant_id,id,name,property_type,city,locality,description,contact_name,contact_phone,price_basis,price_min_inr,price_max_inr,size_min,size_max,status,revision,last_write_id,created_by,updated_by,created_at,updated_at) VALUES(?,?,?,'plot','Durg','Central Area','PRIVATE DESCRIPTION','Private Person','+919123456789','total',1234567,1234567,1000,1500,?,1,'write','admin','admin',?,?)");
   insert.run(tid,id,'Fictional Metro City','available',at,at);insert.run(other,otherId,'Other project','available',at,at);
   const base=endpoint+'/property-faq?tenantId='+tid;
-  assert.equal((await call(f,client,base)).status,403);
+  assert.equal((await call(f,client,base)).status,200);
+  assert.equal((await call(f,client,endpoint+'/property-faq?tenantId='+other)).status,403);
   const list=await ok(await call(f,admin,base),200);assert.deepEqual(list.properties,[{id,name:'Fictional Metro City',revision:1}]);
   assert.equal((await call(f,admin,base+'&propertyId='+otherId+'&language=hi')).status,404);
   assert.equal((await call(f,admin,base+'&propertyId='+id+'&language=hi&tenantId='+tid)).status,400);
@@ -69,5 +71,34 @@ test('CRM property FAQ preview is read-only, tenant-scoped, role-gated, and excl
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_versions').get().n,0);
   f.r.db.prepare("UPDATE properties SET status='sold',revision=2 WHERE tenant_id=? AND id=?").run(tid,id);
   assert.equal((await call(f,admin,base+'&propertyId='+id+'&language=hi')).status,404);
+ }finally{f.close()}
+});
+
+test('client administrator drafts and rehearses without gaining review, provider or approved-version mutation authority',async()=>{
+ const f=fixture();try{
+  const client=await newSession(f.env.CONTROL_DB,'client'),viewer=await newSession(f.env.CONTROL_DB,'viewer'),admin=await newSession(f.env.CONTROL_DB,'admin');
+  const created=await ok(await call(f,client,endpoint,'POST',{tenantId:tid,config}),201);
+  const id=created.version.id,detail=endpoint+'/'+id,q='?tenantId='+tid;
+  assert.equal(created.version.callable,false);
+  assert.equal((await ok(await call(f,client,detail+q),200)).version.draftEditable,true);
+  assert.equal((await call(f,viewer,detail+q)).status,403);
+  assert.equal((await call(f,client,detail,'PATCH',{tenantId:tid,baseRevision:1,config},false)).status,403);
+  const v2=(await ok(await call(f,client,detail,'PATCH',{tenantId:tid,baseRevision:1,config:{...config,information:'We open on Tuesday.'}}),200)).version;
+  const rehearse=await ok(await call(f,client,detail+'/rehearse','POST',{tenantId:tid,revision:2,answers:[]}),200);
+  assert.equal(rehearse.providerRequests,0);assert.equal(rehearse.walletCharges,0);
+  const voice='/v1/human/ai-behavior-voice/'+id+'/2';
+  assert.equal((await call(f,client,voice+q)).status,403);
+  f.c.db.prepare("INSERT INTO ai_behavior_reviews(tenant_id,agent_id,revision,config_sha256,decision,reason,reviewed_by,reviewed_at) VALUES(?,?,2,?,'approved','Independent synthetic review','admin',?)").run(tid,id,v2.digest,at);
+  assert.equal((await ok(await call(f,client,detail+q),200)).version.draftEditable,false);
+  assert.equal((await call(f,client,detail,'PATCH',{tenantId:tid,baseRevision:2,config})).status,409);
+  const otherDraft=(await ok(await call(f,admin,endpoint,'POST',{tenantId:tid,config}),201)).version;
+  assert.equal((await call(f,client,endpoint+'/'+otherDraft.id,'PATCH',{tenantId:tid,baseRevision:1,config})).status,409);
+  const separate=(await ok(await call(f,client,endpoint,'POST',{tenantId:tid,config}),201)).version;
+  assert.notEqual(separate.id,id);
+  f.c.db.prepare("UPDATE tenant_memberships SET status='disabled' WHERE tenant_id=? AND user_id='client'").run(tid);
+  assert.equal((await call(f,client,endpoint,'POST',{tenantId:tid,config})).status,403);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_versions WHERE agent_id=?').get(id).n,2);
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_call_jobs').get().n,0);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM tenant_minute_holds').get().n,0);
  }finally{f.close()}
 });

@@ -596,9 +596,13 @@ test('settled industry closure is atomic and replay-safe; only the exact closed 
   assert.equal(occupied(),1);
   assert.equal((await f.settle()).state,'settled');
   assert.equal(occupied(),1,'settlement alone must not drop a slot');
+  const {readAllCallingReport}=await import('../src/operations-report-routes.mjs');
+  const report=()=>readAllCallingReport(f.env.CRM_DB,tid,{queued:0,reserved:0,submitted:0,completed:0,failed:0,blocked:0,unknown:0});
+  assert.equal((await report()).byEngine.school.receiptPending,1);
   const closed=await Promise.all([close(),close()]);
   assert.ok(closed.every(x=>x.state==='closed'&&x.capacityReleased&&!x.clientCreditsDebited),JSON.stringify(closed));
   assert.equal(closed.filter(x=>!x.replayed).length,1);
+  assert.equal((await report()).byEngine.school.settled,1);assert.equal((await report()).byEngine.school.receiptPending,0);
   assert.equal(f.reads(),1,'closure makes no provider GET');
   assert.equal(occupied(),0);
   assert.equal(f.hold().charged_seconds,60);

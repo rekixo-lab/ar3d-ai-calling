@@ -1,3 +1,4 @@
+import {positivePropertyFollowup} from './ai-behavior-property-followup.mjs';
 // Custom public/static behavior calling contract. Private account/health data
 // remains in the verified notice path; a provider/DND purpose is never inferred.
 import {uuid,digest,requestId,reference,exact,iso} from './industry-notice-common.mjs';
@@ -116,7 +117,8 @@ export async function behaviorTerminalOutcome(env,j,row){
   const p=await currentBehaviorPack(env,j),r=await inspectBehaviorCall(p,d.behavior.progress);
   const status=row.phase==='ended'?'ended':row.phase==='needs_review'?'needs_review':r.status==='awaiting_reply'?'needs_review':r.status;
   // If STOP changed the lead, do not retain earlier captured answers in CRM.
-  return {status,fields:status==='opted_out'?{}:r.fields,skipped:r.skipped,effects:r.effects};
+  const propertyFollowup=row.phase==='completed'?positivePropertyFollowup(p.config,j,status,r.fields):null;
+  return {status,fields:status==='opted_out'?{}:r.fields,skipped:r.skipped,effects:r.effects,...(propertyFollowup?{propertyFollowup}:{})};
  }catch{return {status:'needs_review',fields:{},skipped:[],effects:['request_human_review']}}
 }
 

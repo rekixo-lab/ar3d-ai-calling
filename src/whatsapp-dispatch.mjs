@@ -1,3 +1,4 @@
+import {validPropertyFollowup,currentPropertyFollowup} from './ai-behavior-property-followup.mjs';
 import {getCampaignProperties,getProperty,matchCampaignProperties,createPropertyAssetShare} from './property-catalog.mjs';
 import {UUID,iso,text,json,fail,publicRules,selectedTemplate,decryptCredentials,graphRequest,fetchTemplates,leadEligibility,leadPreferences,resolveCrmDb,audit,PENDING_INBOUND_SQL} from './whatsapp-core.mjs';
 import {applyPendingStatusEvents} from './whatsapp-webhook.mjs';
@@ -46,6 +47,21 @@ export async function reconcileAcceptedCalls(env,member,db,rules,{now=Date.now()
  }
  return queued;
 }
+// One settled reviewed custom call can produce at most one property message.
+export async function reconcileBehaviorPropertyFollowups(env,member,db,rules,{now=Date.now()}={}){
+ const tid=member.tenant_id,enabledAt=Date.parse(rules.enabledAt);
+ if(member.storage_mode!=='shared'||!rules.enabled||!Number.isFinite(enabledAt))return 0;
+ const row=await db.prepare("SELECT j.id,j.lead_id,j.destination,j.lead_updated_at,j.hangup_at,j.result_json FROM ai_behavior_call_jobs j WHERE j.tenant_id=? AND j.state='settled' AND j.purpose_code='property_information' AND j.result IN('completed','callback_requested') AND j.connected_seconds>0 AND j.revoked_at IS NULL AND j.hangup_at>=? AND j.hangup_at<=? AND j.verified_at<=? AND json_type(j.result_json,'$.propertyFollowup')='object' AND NOT EXISTS(SELECT 1 FROM whatsapp_messages w WHERE w.tenant_id=j.tenant_id AND w.source_key='behavior:'||j.id||':first') ORDER BY j.hangup_at,j.id LIMIT 1").bind(tid,Math.max(enabledAt,now-86400000),now,now).first();
+ if(!row)return 0;
+ const outcome=parse(row.result_json),m=outcome.propertyFollowup,e=await leadEligibility(db,tid,row.lead_id);
+ let reason=e.reason||'';
+ if(!reason&&(!validPropertyFollowup(m)||outcome.fields?.[m.interestField]!=='yes'))reason='Reviewed property interest evidence is invalid';
+ if(!reason&&(e.lead.mobile_e164!==row.destination||e.lead.updated_at!==row.lead_updated_at||['not_interested','converted'].includes(e.lead.interest_status)||e.lead.last_inbound_at&&e.lead.last_inbound_at>=iso(row.hangup_at)))reason='Customer record changed after the call';
+ if(!reason&&!await currentPropertyFollowup(db,tid,m,row.lead_id))reason='Reviewed property, brochure, map or campaign membership changed';
+ const template=templateForKind(rules,'property_details');
+ const id=await enqueueMessage(db,{tenantId:tid,leadId:row.lead_id,campaignId:reason?null:m.campaignId,propertyId:reason?null:m.propertyId,kind:'property_details',dueAt:iso(row.hangup_at+rules.firstDelayMinutes*60000),sourceAt:iso(row.hangup_at),sourceKey:'behavior:'+row.id+':first',templateName:template.name,templateLanguage:template.language,status:reason?'review_required':'scheduled',reason,payload:reason?{}:{leadUpdatedAt:row.lead_updated_at,propertyRevision:m.propertyRevision,hangupAt:row.hangup_at},now});
+ return id&&!reason?1:0;
+}
 export async function reconcileVisits(env,member,db,rules,{now=Date.now(),limit=2}={}){
  if(!rules.enabled||!rules.visitReminderEnabled)return 0;
  const tid=member.tenant_id;
@@ -75,6 +91,7 @@ export async function buildTemplatePayload(env,member,lead,property,message,temp
  const brochure=(property.assets||[]).find(a=>a.kind==='brochure');
  let brochureUrl=null;
  if(brochure&&origin){const share=await createPropertyAssetShare(env,{tenantId:member.tenant_id,assetId:brochure.id,origin,ttlSeconds:3600},{now});brochureUrl=share.url;}
+ if(message.source_key.startsWith('behavior:')&&(!brochureUrl||!property.mapUrl))throw Error('Reviewed property brochure and location are required');
  if(template.hasDocument&&!brochureUrl)throw Error('Approved template requires an uploaded property brochure');
  const links=[property.websiteUrl,property.mapUrl,brochureUrl].filter(Boolean).join(' ');
  const detail=links||[property.contactName,property.contactPhone].filter(Boolean).join(' ')||'Please reply to speak with our sales team';
@@ -92,11 +109,13 @@ async function setMessageState(db,tid,id,status,reason,now){
 function indiaDayStart(now){const d=new Date(now+19800000);return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate())-19800000).toISOString();}
 async function claimMessage(db,tid,message,lead,property,rules,now){
  const visitAt=parse(message.payload_json).visitAt||'';
+ const customGuard=message.source_key.startsWith('behavior:')?" AND EXISTS(SELECT 1 FROM ai_behavior_call_jobs j JOIN leads l ON l.tenant_id=j.tenant_id AND l.id=j.lead_id JOIN properties p ON p.tenant_id=j.tenant_id AND p.id=whatsapp_messages.property_id JOIN call_campaign_drafts c ON c.tenant_id=j.tenant_id AND c.id=whatsapp_messages.campaign_id WHERE j.tenant_id=whatsapp_messages.tenant_id AND whatsapp_messages.source_key='behavior:'||j.id||':first' AND j.lead_id=whatsapp_messages.lead_id AND j.destination=l.mobile_e164 AND j.lead_updated_at=l.updated_at AND j.state='settled' AND j.revoked_at IS NULL AND j.connected_seconds>0 AND j.purpose_code='property_information' AND j.result IN('completed','callback_requested') AND c.purpose='property_information' AND json_extract(j.result_json,'$.propertyFollowup.campaignId')=c.id AND json_extract(j.result_json,'$.propertyFollowup.propertyId')=p.id AND json_extract(j.result_json,'$.propertyFollowup.propertyRevision')=p.revision AND json_extract(j.result_json,'$.propertyFollowup.propertyName')=p.name AND json_extract(j.result_json,'$.fields.'||json_extract(j.result_json,'$.propertyFollowup.interestField'))='yes' AND p.map_url LIKE 'https://%' AND EXISTS(SELECT 1 FROM property_assets a WHERE a.tenant_id=p.tenant_id AND a.property_id=p.id AND a.kind='brochure' AND a.active=1) AND EXISTS(SELECT 1 FROM call_campaign_candidates x WHERE x.tenant_id=c.tenant_id AND x.campaign_id=c.id AND x.lead_id=j.lead_id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=j.tenant_id AND (e.lead_id=j.lead_id OR e.mobile_e164=j.destination))) AND EXISTS(SELECT 1 FROM whatsapp_rules r WHERE r.tenant_id=whatsapp_messages.tenant_id AND r.enabled_at<=whatsapp_messages.source_at)":'';
  return db.prepare(`UPDATE whatsapp_messages SET status='unknown',reason='Send outcome not yet confirmed',submitted_at=?,updated_at=? WHERE tenant_id=? AND id=? AND status IN('scheduled','pending_setup') AND due_at<=?
  AND EXISTS(SELECT 1 FROM leads l JOIN whatsapp_permissions p ON p.tenant_id=l.tenant_id AND p.lead_id=l.id LEFT JOIN whatsapp_threads t ON t.tenant_id=l.tenant_id AND t.lead_id=l.id WHERE l.tenant_id=? AND l.id=? AND l.updated_at=? AND p.status='granted' AND l.consent_status!='denied' AND l.dnd_status!='blocked' AND l.interest_status NOT IN('not_interested','converted') AND (COALESCE(t.paused,0)=0 OR whatsapp_messages.kind='visit_reminder') AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM whatsapp_event_receipts r,json_each(r.payload_json) e WHERE r.tenant_id=l.tenant_id AND r.event_key LIKE 'batch:%' AND r.processed_at IS NULL AND CAST(e.key AS INTEGER)>=r.cursor AND json_extract(e.value,'$.kind')='message' AND json_extract(e.value,'$.value.from') IN(l.mobile_e164,replace(l.mobile_e164,'+',''))))
  AND EXISTS(SELECT 1 FROM properties p JOIN campaign_properties cp ON cp.tenant_id=p.tenant_id AND cp.property_id=p.id WHERE p.tenant_id=? AND p.id=? AND p.status='available' AND p.revision=? AND cp.campaign_id=?)
  AND (kind!='visit_reminder' OR EXISTS(SELECT 1 FROM site_visits v WHERE v.tenant_id=whatsapp_messages.tenant_id AND v.id=whatsapp_messages.visit_id AND v.lead_id=whatsapp_messages.lead_id AND v.status='confirmed' AND v.scheduled_at=? AND v.scheduled_at>?))
  AND (source_key LIKE 'manual:%' OR EXISTS(SELECT 1 FROM whatsapp_rules r WHERE r.tenant_id=whatsapp_messages.tenant_id AND r.enabled=1 AND r.revision=?))
+ ${customGuard}
  AND (SELECT COUNT(*) FROM whatsapp_messages d WHERE d.tenant_id=? AND d.submitted_at>=? AND d.status IN('unknown','submitted','delivered','read','replied'))<? RETURNING id`).bind(iso(now),iso(now),tid,message.id,iso(now),tid,message.lead_id,lead.updated_at,tid,property.id,property.revision,message.campaign_id,visitAt,iso(now),rules.revision,tid,indiaDayStart(now),rules.dailyLimit).first();
 }
 export async function dispatchMessage(env,member,db,connection,rules,message,{now=Date.now(),fetcher=fetch,origin}={}){
@@ -109,12 +128,14 @@ export async function dispatchMessage(env,member,db,connection,rules,message,{no
  if(eligible.lead.last_inbound_at&&eligible.lead.last_inbound_at>=message.source_at&&message.kind!=='visit_reminder'){await setMessageState(db,tid,message.id,'cancelled','Customer replied; salesperson follow-up required',now);return {sent:false};}
  const snapshot=parse(message.payload_json);
  if(message.source_key.startsWith('call:')&&snapshot.leadUpdatedAt&&snapshot.leadUpdatedAt!==eligible.lead.updated_at){await setMessageState(db,tid,message.id,'review_required','Customer requirements changed after the call. Review the property before messaging.',now);return {sent:false};}
+ if(message.source_key.startsWith('behavior:')&&(!snapshot.leadUpdatedAt||snapshot.leadUpdatedAt!==eligible.lead.updated_at||Date.parse(rules.enabledAt)>Date.parse(message.source_at))){await setMessageState(db,tid,message.id,'review_required','Customer or automation settings changed after the reviewed call',now);return {sent:false};}
  if(message.kind==='followup'&&snapshot.firstSourceKey){
   const first=await db.prepare('SELECT status FROM whatsapp_messages WHERE tenant_id=? AND source_key=?').bind(tid,snapshot.firstSourceKey).first();
   if(!['delivered','read'].includes(first?.status)){await setMessageState(db,tid,message.id,'cancelled','First property message was not confirmed delivered',now);return {sent:false};}
  }
  const properties=await getCampaignProperties(db,tid,message.campaign_id,{availableOnly:true}),property=properties.find(p=>p.id===message.property_id);
  if(!property){await setMessageState(db,tid,message.id,'review_required','Selected property is unavailable or removed from campaign',now);return {sent:false};}
+ if(message.source_key.startsWith('behavior:')&&(property.revision!==snapshot.propertyRevision||!property.mapUrl||!(property.assets||[]).some(a=>a.kind==='brochure'))){await setMessageState(db,tid,message.id,'review_required','Reviewed property revision or media changed',now);return {sent:false};}
  if(message.source_key.startsWith('call:')&&!matchCampaignProperties([property],leadPreferences(eligible.lead,snapshot.answers)).length){await setMessageState(db,tid,message.id,'review_required','Property no longer matches customer requirements',now);return {sent:false};}
  if(message.kind==='visit_reminder'){
   const visit=await db.prepare("SELECT scheduled_at FROM site_visits WHERE tenant_id=? AND id=? AND lead_id=? AND status='confirmed'").bind(tid,message.visit_id,message.lead_id).first();
@@ -209,6 +230,7 @@ export async function runWhatsAppCron(env,{now=Date.now(),fetcher=fetch,maxTenan
    const db=resolveCrmDb(env,member),rules=publicRules(await db.prepare('SELECT * FROM whatsapp_rules WHERE tenant_id=?').bind(tid).first());
    await applyPendingStatusEvents(db,tid,{now,limit:1});
    queued+=await reconcileAcceptedCalls(env,member,db,rules,{now,limit:1});
+   queued+=await reconcileBehaviorPropertyFollowups(env,member,db,rules,{now});
    if(rules.visitReminderEnabled)queued+=await reconcileVisits(env,member,db,rules,{now,limit:1});
    const due=await db.prepare("SELECT * FROM whatsapp_messages WHERE tenant_id=? AND status IN('scheduled','pending_setup') AND kind!='reply' AND due_at<=? ORDER BY CASE WHEN status='scheduled' THEN 0 ELSE 1 END,due_at,id LIMIT ?").bind(tid,iso(now),maxSends).all();
    for(const message of due.results||[]){const result=await dispatchMessage(env,member,db,connection,rules,message,{now,fetcher,origin});if(result.sent)sent++;}

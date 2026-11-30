@@ -1,3 +1,4 @@
+import {currentPropertyFollowup} from './ai-behavior-property-followup.mjs';
 // Super Admin reviews exact static script/recipient/route, Client Admin releases
 // only reviewed jobs. No provider POST, paid generation or automatic consent.
 import {currentSuperAdminMfa,requireMembership,mutationOriginAllowed} from './human-auth.mjs';
@@ -73,6 +74,12 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    const phoneConfig=await approvedCampaignPhone(env);
    if(!phoneConfig)return err('approved_carrier_setup_required',409);
    const pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId:tid,agentId:d.agentId,revision:d.revision,configDigest:d.configDigest,manifestDigest:d.manifestDigest}));
+   const mapping=pack.config.propertyFollowup;
+   if(mapping){
+    if(d.purposeCode!=='property_information'||!await currentPropertyFollowup(db,tid,mapping))return err('behavior_property_followup_changed',409);
+    const members=await db.prepare('SELECT COUNT(*) AS n FROM call_campaign_candidates WHERE tenant_id=? AND campaign_id=? AND lead_id IN(SELECT value FROM json_each(?))').bind(tid,mapping.campaignId,JSON.stringify(d.leadIds)).first();
+    if(Number(members?.n)!==d.leadIds.length)return err('behavior_property_recipient_outside_campaign',409);
+   }
    if(realtimeBehaviorPack(pack)&&!realtimeDurationAllowed(env,d.maxSeconds))return err('behavior_realtime_duration_exceeds_reviewed_capacity',409);
    const found=await db.prepare("SELECT id,mobile_e164,updated_at FROM leads l WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?)) AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164))").bind(tid,JSON.stringify(d.leadIds)).all();
    const recipients=new Map(found.results.map(l=>[l.id,l])),stamp=clock(),rows=[];

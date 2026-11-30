@@ -1,4 +1,5 @@
-// Super Admin management of immutable custom behavior drafts and fictional rehearsals.
+import {listPropertyFollowups,currentPropertyFollowup} from './ai-behavior-property-followup.mjs';
+// Tenant-admin draft authoring and current-MFA Super Admin management. Review and dispatch stay separate.
 import {industryEditorDenied} from './industry-editor-access.mjs';
 import {mutationOriginAllowed} from './human-auth.mjs';
 import {sha256hex} from './core.mjs';
@@ -44,21 +45,29 @@ export async function readBehaviorVersion(db,tid,id,rev){
 export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
  const url=new URL(req.url),path=url.pathname;
  if(path!==BASE&&!path.startsWith(BASE+'/'))return null;
- const propertyFaq=path===BASE+'/property-faq';
- const matched=path===BASE||propertyFaq?null:path.match(/^\/v1\/human\/ai-behaviors\/([^/]+)(?:\/(rehearse))?$/);
- if(path!==BASE&&!propertyFaq&&(!matched||!uuid(matched[1])))return error('not_found',404);
+ const propertyFaq=path===BASE+'/property-faq',propertyFollowups=path===BASE+'/property-followup-options',propertyLookup=propertyFaq||propertyFollowups;
+ const matched=path===BASE||propertyLookup?null:path.match(/^\/v1\/human\/ai-behaviors\/([^/]+)(?:\/(rehearse))?$/);
+ if(path!==BASE&&!propertyLookup&&(!matched||!uuid(matched[1])))return error('not_found',404);
  const id=matched?.[1]||null,rehearse=matched?.[2]==='rehearse',method=req.method;
- const allowed=propertyFaq?['GET']:rehearse?['POST']:id?['GET','PATCH']:['GET','POST'];
+ const allowed=propertyLookup?['GET']:rehearse?['POST']:id?['GET','PATCH']:['GET','POST'];
  if(!allowed.includes(method))return error('method_not_allowed',405);
- if(user?.globalRole!=='super_admin')return error('super_admin_required',403);
+ const admin=user?.globalRole==='super_admin';
+ if(!user?.id)return error('forbidden',403);
  if(method!=='GET'&&(!mutationOriginAllowed(req)||url.search))return error('same_origin_required',403);
  try{
   const d=method==='GET'?Object.fromEntries(url.searchParams):await body(req),tid=d.tenantId;
   if(!uuid(tid))return error('invalid_behavior_tenant');
+  if(propertyFollowups){
+   if(!exact(d,['tenantId'])||[...url.searchParams].length!==1)return error('invalid_behavior_property_scope');
+   const denied=await industryEditorDenied(env.CONTROL_DB,user,tid,{write:!admin,now});if(denied)return error(denied.code,denied.status);
+   const t=await env.CONTROL_DB.prepare("SELECT id FROM tenants WHERE id=? AND status IN('active','trial') AND storage_mode='shared'").bind(tid).first();
+   if(!t)return error('behavior_property_shared_tenant_required',409);
+   return json({options:await listPropertyFollowups(env.CRM_DB,tid)});
+  }
   if(propertyFaq){
    const keys=Object.hasOwn(d,'propertyId')?['tenantId','propertyId','language']:['tenantId'];
    if(!exact(d,keys)||[...url.searchParams].length!==keys.length||Object.hasOwn(d,'propertyId')&&(!uuid(d.propertyId)||!['hi','en','hi-en'].includes(d.language)))return error('invalid_behavior_property_scope');
-   const denied=await industryEditorDenied(env.CONTROL_DB,user,tid,{now});
+   const denied=await industryEditorDenied(env.CONTROL_DB,user,tid,{write:!admin,now});
    if(denied)return error(denied.code,denied.status);
    const t=await env.CONTROL_DB.prepare("SELECT id FROM tenants WHERE id=? AND status IN('active','trial') AND storage_mode='shared'").bind(tid).first();
    if(!t)return error('behavior_property_shared_tenant_required',409);
@@ -70,7 +79,7 @@ export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
    if(!exact(d,keys)||[...url.searchParams].length!==keys.length||
     Object.hasOwn(d,'revision')&&(!/^[1-9]\d{0,2}$/.test(d.revision)||!revision(Number(d.revision))))return error('invalid_behavior_scope');
   }
-  const db=env.CONTROL_DB,denied=await industryEditorDenied(db,user,tid,{write:method!=='GET',now});
+  const db=env.CONTROL_DB,denied=await industryEditorDenied(db,user,tid,{write:!admin||method!=='GET',now});
   if(denied)return error(denied.code,denied.status);
   if(method==='GET'&&!id){
    const records=await db.prepare("SELECT v.* FROM ai_behavior_versions v WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC,v.agent_id LIMIT 25").bind(tid).all();
@@ -81,7 +90,8 @@ export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
    const selected=await row(db,tid,id,Object.hasOwn(d,'revision')?Number(d.revision):null);
    if(!selected)return error('behavior_version_not_found',404);
    const version=await verify(selected),h=await db.prepare('SELECT revision,config_sha256 AS digest,created_at AS createdAt FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=? ORDER BY revision DESC LIMIT 100').bind(tid,id).all();
-   return json({version,latestRevision:h.results[0].revision,history:h.results});
+   const draftEditable=admin||!!await db.prepare("SELECT 1 AS ok FROM ai_behavior_versions v WHERE v.tenant_id=? AND v.agent_id=? AND v.revision=? AND v.created_by=? AND NOT EXISTS(SELECT 1 FROM ai_behavior_reviews r WHERE r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.decision='approved')").bind(tid,id,h.results[0].revision,user.id).first();
+   return json({version:{...version,draftEditable},latestRevision:h.results[0].revision,history:h.results});
   }
   if(rehearse){
    if(!exact(d,['tenantId','revision','answers'])||!revision(d.revision))return error('invalid_behavior_rehearsal');
@@ -93,6 +103,10 @@ export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
   if(!id&&!exact(d,['tenantId','config'])||id&&(!exact(d,['tenantId','baseRevision','config'])||!revision(d.baseRevision)))
    return error('invalid_behavior_save');
   const config=validateBehaviorConfig(d.config),configJson=JSON.stringify(config);
+  if(config.propertyFollowup){
+   const t=await db.prepare("SELECT id FROM tenants WHERE id=? AND status IN('active','trial') AND storage_mode='shared'").bind(tid).first();
+   if(!t||!await currentPropertyFollowup(env.CRM_DB,tid,config.propertyFollowup))return error('behavior_property_followup_changed',409);
+  }
   if(config.voice.consentCompany!==undefined){
    const tenant=await db.prepare("SELECT display_name FROM tenants WHERE id=? AND status IN('active','trial')").bind(tid).first();
    if(typeof tenant?.display_name!=='string'||tenant.display_name.normalize('NFC').trim()!==config.voice.consentCompany)return error('invalid_behavior_consent_company',409);
@@ -103,12 +117,20 @@ export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
   const hash=await digest(tid,agentId,next,configJson);
   const values=[tid,agentId,next,configJson,hash,user.id,stamp];
   const sql='INSERT INTO ai_behavior_versions(tenant_id,agent_id,revision,config_json,config_sha256,created_by,created_at) SELECT ?,?,?,?,?,?,? WHERE ';
-  const insert=id?db.prepare(sql+'(SELECT MAX(revision) FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=?)=?').bind(...values,tid,id,d.baseRevision):
-   db.prepare(sql+'(SELECT COUNT(DISTINCT agent_id) FROM ai_behavior_versions WHERE tenant_id=?)<25').bind(...values,tid);
+  // Keep an approved agent immutable from the client workspace. A client
+  // can create a separate draft from it; this cannot invalidate queued calls.
+  // Recheck membership/session, latest author and absence of approval IN
+  // the insertion statement, including a concurrent Super Admin review.
+  const clientGuard=admin?'':" AND EXISTS(SELECT 1 FROM tenant_memberships m JOIN tenants t ON t.id=m.tenant_id JOIN human_users u ON u.id=m.user_id JOIN human_sessions s ON s.user_id=u.id WHERE m.tenant_id=? AND m.user_id=? AND m.role='client_admin' AND m.status='active' AND t.status IN('active','trial') AND u.status='active' AND s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?)";
+  const draftGuard=admin||!id?'':" AND EXISTS(SELECT 1 FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=? AND revision=? AND created_by=?) AND NOT EXISTS(SELECT 1 FROM ai_behavior_reviews WHERE tenant_id=? AND agent_id=? AND decision='approved')";
+  const authArgs=admin?[]:[tid,user.id,user.token_hash,now];
+  const draftArgs=admin||!id?[]:[tid,id,d.baseRevision,user.id,tid,id];
+  const insert=id?db.prepare(sql+'(SELECT MAX(revision) FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=?)=?'+clientGuard+draftGuard).bind(...values,tid,id,d.baseRevision,...authArgs,...draftArgs):
+   db.prepare(sql+'(SELECT COUNT(DISTINCT agent_id) FROM ai_behavior_versions WHERE tenant_id=?)<25'+clientGuard).bind(...values,tid,...authArgs);
   const audit=db.prepare("INSERT INTO tenant_audit_events(id,tenant_id,actor,action,target_id,detail_json,created_at) SELECT ?,?,?,?,?,?,? WHERE changes()=1")
    .bind(crypto.randomUUID(),tid,'human:'+user.id,id?'ai_behavior.version_saved':'ai_behavior.created',agentId,JSON.stringify({revision:next,digest:hash}),stamp);
   const results=await db.batch([insert,audit]);
-  if(Number(results[0]?.meta?.changes)!==1)return error(id?'behavior_changed_refresh_first':'behavior_agent_limit_reached',409);
+  if(Number(results[0]?.meta?.changes)!==1)return error(!admin&&id?'behavior_draft_locked_or_changed':id?'behavior_changed_refresh_first':admin?'behavior_agent_limit_reached':'behavior_agent_limit_reached_or_access_changed',409);
   if(Number(results[1]?.meta?.changes)!==1)return error('behavior_save_unconfirmed_refresh',503);
   return json({saved:true,version:{id:agentId,revision:next,digest:hash,createdAt:stamp,config,callable:false,published:false}},id?200:201);
  }catch(e){

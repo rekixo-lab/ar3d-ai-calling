@@ -606,6 +606,10 @@ test('actual funded realtime job consent upgrade connects one provider, interrup
   const diag=await inspectCustomEvidence(async(db,sql,params)=>(db==='crm'?f.r.db:f.c.db).prepare(sql).all(...params));
   assert.equal(diag.totalReviewedJobs,1);assert.equal(diag.settledCdrJobs,1);assert.equal(diag.signedSessionMatched,1);assert.equal(diag.streamFinished,1);
   assert.equal(diag.streamWithPlaybackAck,1);assert.equal(diag.streamWithMeasuredReply,1);assert.equal(diag.streamUsageVerified,1);assert.equal(diag.clientWalletMatched,1);
+  const {readAllCallingReport}=await import('../src/operations-report-routes.mjs');
+  const report=await readAllCallingReport(f.env.CRM_DB,tid,{queued:0,reserved:0,submitted:0,completed:0,failed:0,blocked:0,unknown:0});
+  assert.equal(report.byEngine.custom.settled,1);assert.equal(report.totals.closedRecords,1);assert.equal(report.openCustomFollowups,1);
+  assert.equal(JSON.stringify(report).includes('Model A'),false);
   assert.equal(diag.plivoExpenseReconciled,1);assert.equal(diag.sarvamExpenseReconciled,0);assert.equal(diag.bothExpensesReconciled,0);assert.equal(diag.handsetQualityVerified,false);
   assert.equal(JSON.stringify(diag).includes(callUuid),false);
  }finally{f.close()}
@@ -858,6 +862,8 @@ test('Super Admin sees configuration readiness reasons without exposing credenti
   const key=f.env.SARVAM_API_KEY;delete f.env.SARVAM_API_KEY;
   const noKey=await get();assert.equal(noKey.carrierReady,false);assert.equal(noKey.readiness.reason,'custom_call_configuration_required');
   f.env.SARVAM_API_KEY=key;
+  const binding=f.env.CALLING_DND_SERVICE;delete f.env.CALLING_DND_SERVICE;
+  const noDnd=await get();assert.equal(noDnd.carrierReady,false);assert.equal(noDnd.readiness.reason,'suppression_service_required');f.env.CALLING_DND_SERVICE=binding;
   f.env.AR3D_REALTIME_REVIEWED_STREAM_SLOTS='10';f.env.AR3D_REALTIME_EXTENDED_APPROVED='approved';f.env.AR3D_DISPATCH_QUERY_BUDGET='400';
   const configured=await get();assert.equal(configured.readiness.realtimeMaxSeconds,600);assert.equal(configured.readiness.configuredSharedSlots,10);assert.equal(configured.readiness.providerAccountLiveVerified,false);
   assert.equal(JSON.stringify(configured.readiness).includes(key),false);
