@@ -2,7 +2,7 @@ export const aiBehaviorJs=String.raw`// Custom AI behavior editor and immutable-
 function customBehaviorPanel(tenantId,content){
  const endpoint='/v1/human/ai-behaviors',query='?tenantId='+encodeURIComponent(tenantId);
  const card=div('card custom-behavior-panel',title('Custom AI behavior','h3'),
-  node('p',{class:'note',text:'Create an AI for any business category. Configure information, questions, answer rules and voice preferences. Custom versions are saved drafts; live voice and calling are not connected yet.'}));
+  node('p',{class:'note',text:'Create an AI for any business category. Configure information, questions, answer rules and voice preferences. Custom versions require independent script and audio review before the separate Custom AI calling campaigns workspace can authorize static recorded calls.'}));
  content.append(card);
  const status=node('p',{class:'note',role:'status',text:'Loading custom agents…'}),list=node('select',{class:'field','aria-label':'Saved custom agents'});
  const history=node('select',{class:'field','aria-label':'Custom behavior version'});
@@ -205,7 +205,7 @@ function customBehaviorPanel(tenantId,content){
   lab('Custom AI greeting',greeting),lab('Information to speak',information),
   title('Questions — up to 20','h4'),node('p',{class:'muted',text:'Give each answer a unique field name. Conditions may refer only to an earlier question. Never request PINs, OTPs, passwords or private account details.'}),
   questions,addQuestion,title('Approved questions and answers','h4'),faqs,addFaq,lab('Custom AI closing',closing),
-  title('Voice preferences','h4'),node('p',{class:'note',text:'These preferences are versioned. Open saved voice and review to upload or generate static MP3 clips with the selected speaker. Live interruption support is still separate.'}),
+  title('Voice preferences','h4'),node('p',{class:'note',text:'These preferences are versioned. Open saved voice and review to upload or generate static MP3 clips with the selected speaker. Reviewed static calls use recorded answers; live interruption support is still separate.'}),
   div('formrow',lab('Voice delivery preference',delivery),lab('Voice speaking style',style)),lab('Requested voice identifier',speaker),
   div('formrow',lab('Voice speaking speed',pace),lab('Natural pause milliseconds',pause)),node('label',{class:'row'},[barge,'Allow customer interruptions']));
  preview.append(title('Rehearse an exact saved version','h4'),node('p',{class:'muted',text:'Use fictional answers only, one per line. Use yes/no for yes/no questions, a YYYY-MM-DD date for dates, skip for optional questions, and done after conversational FAQs.'}),lab('Fictional custom conversation answers',replies),rehearse,result);

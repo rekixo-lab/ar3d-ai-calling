@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fixture,tid,at,now,admin,client} from './helpers/calling-fixture.mjs';
+import {fixture,tid,at,now,admin,client,lead,configureScriptedCampaign} from './helpers/calling-fixture.mjs';
+import {createHmac} from 'node:crypto';
+import {handleBehaviorCallJobs} from '../src/ai-behavior-jobs-routes.mjs';
+import {fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
+import {handleScriptedPhoneCallback} from '../src/scripted-phone-pilot.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
 import {handleAiBehaviorVoiceRequest,readApprovedBehaviorPack,readPinnedBehaviorPrompt} from '../src/ai-behavior-voice-routes.mjs';
 import {behaviorVoicePlan,sarvamSpeechRequest} from '../src/ai-behavior-voice-plan.mjs';
@@ -20,7 +24,8 @@ function setup(f){
  const objects=new Map();
  f.env.RECORDINGS={
   async put(key,data,opts){if(!objects.has(key))objects.set(key,{bytes:new Uint8Array(data),httpMetadata:opts.httpMetadata})},
-  async get(key){const a=objects.get(key);return a?{body:new Response(a.bytes).body,size:a.bytes.length,httpMetadata:a.httpMetadata}:null}
+  async get(key){const a=objects.get(key);return a?{body:new Response(a.bytes).body,size:a.bytes.length,httpMetadata:a.httpMetadata}:null},
+  async head(key){const a=objects.get(key);return a?{size:a.bytes.length,httpMetadata:a.httpMetadata}:null}
  };
  return objects;
 }
@@ -171,5 +176,150 @@ test('approved behavior package is complete, tenant scoped, digest pinned and pl
   const obj=[...objects.entries()].find(([key])=>key.includes('/greeting/'))[1];
   obj.bytes[6]^=255;
   await assert.rejects(readPinnedBehaviorPrompt(f.env,pin,'greeting'),/behavior_audio_integrity/);
+ }finally{f.close()}
+});
+
+const clientActor={...client,token_hash:'d'.repeat(64)};
+function setupCallFixture(f){
+ configureScriptedCampaign(f);const objects=setup(f);
+ f.env.AR3D_AUTO_CDR_SETTLEMENT='approved';
+ f.c.db.prepare('INSERT INTO human_sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)').run(clientActor.token_hash,clientActor.id,at,now+86400000);
+ return objects;
+}
+const question=(field,text,type='text',extra={})=>({field,text,type,choices:[],when:null,rules:[],retries:1,optional:false,...extra});
+const interactiveConfig={...config,mode:'conditional',information:'',questions:[
+ question('interest','Interested in a test drive?','yes_no',{rules:[{equals:'no',reply:'Understood.',action:'not_interested'}]}),
+ question('model','Which model is convenient?','text',{when:{field:'interest',equals:'yes'},rules:[{equals:'Model A',reply:'Thank you for your interest.',action:'callback'}]})
+]};
+async function approvePack(f,c=interactiveConfig){
+ const v=await create(f,c),s=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
+ for(const p of s.prompts){
+  const prepared=await expect(await call(f,v,'/prompts/'+p.id+'/upload','POST',bytes,admin,{headers:{'x-behavior-digest':v.digest}}),201);
+  await expect(await call(f,v,'/prompts/'+p.id+'/review','POST',listened(prepared.prompts.find(x=>x.id===p.id).asset),reviewer),200);
+ }
+ const pack=await readApprovedBehaviorPack(f.env,{tenantId:tid,agentId:v.id,revision:v.revision});
+ return {v,pack};
+}
+const jobReq=(f,data,user=admin,time=now)=>handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs','POST',{tenantId:tid,...data}),f.env,user,{now:time});
+const reviewData=(v,pack,extra={})=>({action:'review',agentId:v.id,revision:v.revision,configDigest:v.digest,manifestDigest:pack.manifestSha256,purposeCode:'automobile_enquiry',
+ maxSeconds:180,leadIds:[lead],consentReference:'fictional-consent-ref',dndReference:'fictional-dnd-ref',providerReference:'fictional-carrier-approval',reviewExpiresAt:now+3600000,confirmReviewedPublicPurpose:true,...extra});
+async function reviewJob(f,v,pack){
+ const d=await expect(await jobReq(f,reviewData(v,pack)),201);
+ assert.equal(d.callsStarted,0);assert.equal(d.reviewed,1);return d.jobIds[0];
+}
+function jobRow(f,id){return f.r.db.prepare('SELECT * FROM ai_behavior_call_jobs WHERE id=?').get(id)}
+const callUuid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',requestUuid='synthetic-behavior-request';
+function signed(f,j,step,extra={}){
+ const u=new URL(origin+'/v1/provider/plivo/scripted-pilot/'+j.session_id+'/'+step);
+ for(const [k,v] of Object.entries({CallUUID:callUuid,RequestUUID:requestUuid,Direction:'outbound',From:'918000000000',To:'919000000001',...extra}))u.searchParams.set(k,v);
+ const nonce='synthetic-behavior-nonce',pairs=[...u.searchParams].sort(([a],[b])=>a<b?-1:a>b?1:0);
+ const sig=createHmac('sha256',f.env.PLIVO_AUTH_TOKEN).update(u.origin+u.pathname+'?'+pairs.map(([k,v])=>k+'='+v).join('&')+'.'+nonce).digest('base64');
+ return new Request(u,{headers:{'X-Plivo-Signature-V3':sig,'X-Plivo-Signature-V3-Nonce':nonce}});
+}
+const clipURLs=xml=>[...xml.matchAll(/<Play>([^<]+)<\/Play>/g)].map(m=>m[1].replaceAll('&amp;','&'));
+async function releaseJob(f,id,time=now+1000){
+ const r=await expect(await jobReq(f,{action:'start',jobIds:[id],confirmDialing:true},clientActor,time),202);
+ assert.equal(r.authorized,1);assert.equal(r.callsStarted,0);
+}
+const syntheticCdr=async()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'});
+test('approved custom client campaign funds, submits one Plivo call, plays exact audio, advances signed Sarvam turns and settles verified CRM outcome',async()=>{
+ const f=fixture();try{
+  setupCallFixture(f);const {v,pack}=await approvePack(f);
+  const p=await expect(await jobReq(f,{action:'pack',agentId:v.id,revision:v.revision}),200);
+  assert.equal(p.manifestDigest,pack.manifestSha256);
+  assert.equal((await jobReq(f,reviewData(v,pack,{manifestDigest:'0'.repeat(64)}))).status,409);
+  assert.equal((await jobReq(f,reviewData(v,pack),clientActor)).status,403);
+  const id=await reviewJob(f,v,pack);
+  assert.equal((await jobReq(f,{action:'start',jobIds:[id],confirmDialing:false},clientActor)).status,400);
+  assert.throws(()=>f.r.db.prepare("UPDATE ai_behavior_call_jobs SET state='funded' WHERE id=?").run(id),/immutable/);
+  assert.throws(()=>f.r.db.prepare("UPDATE ai_behavior_call_jobs SET purpose_code='other' WHERE id=?").run(id),/immutable/);
+  await releaseJob(f,id);
+  const env=await resolveFundingEnv(f.env);
+  let funded=await runBehaviorCallTick(env,{now:now+2000,lane:'fund',maxQueries:40,apiFetch:async()=>assert.fail('fund must not dial')});
+  assert.equal(funded?.state,'funded',JSON.stringify(funded));assert.ok(funded.queriesUsed<=40);
+  const h=f.c.db.prepare('SELECT state,reserved_seconds FROM tenant_minute_holds WHERE job_id=?').get(id);assert.equal(h.state,'held');assert.equal(h.reserved_seconds,180);
+  let posts=0,dndChecks=0;
+  f.env.CALLING_DND_SERVICE={async fetch(req){const d=await req.json();dndChecks++;assert.equal(d.purpose,'automobile_enquiry');assert.equal(d.tenantId,tid);return Response.json({...d,decision:'allowed',expiresAt:Date.now()+30000})}};
+  const dialEnv=await resolveFundingEnv(f.env);
+  const dial=await runBehaviorCallTick(dialEnv,{now:now+3000,lane:'dial',maxQueries:40,apiFetch:async(url,opts)=>{
+   posts++;assert.match(url,/\/Call\/$/);const body=JSON.parse(opts.body);assert.equal(body.to,'+919000000001');assert.equal(body.time_limit,180);
+   return Response.json({request_uuid:requestUuid},{status:202});
+  }});
+  assert.equal(dial?.state,'submitted',JSON.stringify(dial));assert.ok(dial.queriesUsed<=40);assert.equal(posts,1);assert.equal(dndChecks,1);
+  const j=jobRow(f,id);
+  assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+4000,fetcher:async()=>assert.fail('duplicate POST')})).state,'release_unavailable');
+  const noSig=await handleScriptedPhoneCallback(new Request(signed(f,j,'answer').url),f.env,{now:now+4000});assert.equal(noSig.status,403);
+  const answer=await handleScriptedPhoneCallback(signed(f,j,'answer'),f.env,{now:now+4000});
+  assert.match(await answer.text(),/GetDigits.*behavior-consent/);
+  const consent=await handleScriptedPhoneCallback(signed(f,j,'behavior-consent',{Digits:'1'}),f.env,{now:now+5000}),xml=await consent.text();
+  assert.match(xml,/playBeep="false"/);assert.match(xml,/behavior-turn\/0/);assert.equal(clipURLs(xml).length,2);
+  assert.match(clipURLs(xml)[0],/greeting\.mp3/);assert.match(clipURLs(xml)[1],/question_1\.mp3/);
+  const audio=await handleScriptedPhoneCallback(new Request(clipURLs(xml)[1]),f.env,{now:now+6000});
+  assert.equal(audio.status,200);assert.deepEqual(new Uint8Array(await audio.arrayBuffer()),bytes);
+  const wrong=new URL(clipURLs(xml)[1]);wrong.pathname=wrong.pathname.replace('question_1.mp3','question_2.mp3');
+  assert.equal((await handleScriptedPhoneCallback(new Request(wrong),f.env,{now:now+6000})).status,404);
+  // A new saved draft cannot change this already placed call's pinned package.
+  await expect(await handleAiBehaviorRequest(req('/v1/human/ai-behaviors/'+v.id,'PATCH',{tenantId:tid,baseRevision:1,config:{...interactiveConfig,greeting:'New version greeting.'}}),f.env,admin,{now:now+6500}),200);
+  let stt=0;
+  const speechFetch=(record,text)=>async(url,opts)=>{
+   if(url==='https://api.sarvam.ai/speech-to-text'){stt++;return Response.json({transcript:text})}
+   if(url.includes('api.plivo.com')&&url.endsWith('/Recording/'+record+'/'))return Response.json({recording_id:record,call_uuid:callUuid,recording_format:'mp3',recording_duration_ms:1400,recording_url:'https://media.plivo.com/v1/Account/'+f.env.PLIVO_AUTH_ID+'/Recording/'+record+'.mp3'});
+   if(url.includes('media.plivo.com')&&url.endsWith(record+'.mp3'))return new Response(bytes,{headers:{'content-type':'audio/mpeg'}});
+   assert.fail('unexpected request '+url);
+  };
+  const turn1=await handleScriptedPhoneCallback(signed(f,j,'behavior-turn/0',{RecordingID:'synthetic-record-one'}),f.env,{now:now+10000,fetcher:speechFetch('synthetic-record-one','हाँ।')});
+  const x1=await turn1.text();assert.match(x1,/question_2\.mp3/);assert.match(x1,/behavior-turn\/1/);assert.equal(stt,1);
+  const oldMedia=await handleScriptedPhoneCallback(new Request(clipURLs(xml)[1]),f.env,{now:now+11000});assert.equal(oldMedia.status,404);
+  const replay=await handleScriptedPhoneCallback(signed(f,j,'behavior-turn/0',{RecordingID:'synthetic-record-one'}),f.env,{now:now+11000,fetcher:async()=>assert.fail('replayed STT')});
+  assert.doesNotMatch(await replay.text(),/<Record/);
+  const turn2=await handleScriptedPhoneCallback(signed(f,j,'behavior-turn/1',{RecordingID:'synthetic-record-two'}),f.env,{now:now+20000,fetcher:speechFetch('synthetic-record-two','Model A')});
+  const x2=await turn2.text();assert.match(x2,/question_2_reply_1\.mp3/);assert.match(x2,/closing\.mp3/);assert.doesNotMatch(x2,/<Record/);assert.equal(stt,2);
+  const ended=await handleScriptedPhoneCallback(signed(f,j,'hangup',{Duration:'35'}),f.env,{now:now+40000});assert.equal(ended.status,204);
+  const settled=await runBehaviorCallTick(await resolveFundingEnv(f.env),{now:now+110000,lane:'recover',maxQueries:40,cdrFetch:syntheticCdr});
+  assert.equal(settled?.state,'settled',JSON.stringify(settled));
+  const done=jobRow(f,id);assert.equal(done.result,'callback_requested');assert.deepEqual(JSON.parse(done.result_json).fields,{interest:'yes',model:'Model A'});
+  assert.deepEqual(JSON.parse(done.result_json).effects,['request_callback']);
+  assert.equal(done.billed_seconds,60);
+  assert.equal(f.c.db.prepare('SELECT charged_seconds FROM tenant_minute_holds WHERE job_id=?').get(id).charged_seconds,60);
+  const result=await expect(await handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs?tenantId='+tid),f.env,clientActor,{now:now+111000}),200);
+  assert.equal(result.jobs[0].resultDetails.status,'callback_requested');
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM calling_jobs').get().n,0);
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM industry_notice_jobs').get().n,0);
+ }finally{f.close()}
+});
+test('custom job respects live provider DND, no duplicate hold/POST and releases a proven no-submission',async()=>{
+ const f=fixture();try{
+  setupCallFixture(f);const {v,pack}=await approvePack(f,config),id=await reviewJob(f,v,pack);
+  await releaseJob(f,id);
+  assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
+  f.env.CALLING_DND_SERVICE={async fetch(req){return Response.json({...await req.json(),decision:'blocked',expiresAt:Date.now()+30000})}};
+  const r=await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async()=>assert.fail('DND denied but provider dial attempted')});
+  assert.equal(r.state,'not_submitted',JSON.stringify(r));
+  assert.equal(f.c.db.prepare('SELECT state FROM tenant_minute_holds WHERE job_id=?').get(id).state,'released');
+  assert.equal(jobRow(f,id).state,'not_submitted');
+ }finally{f.close()}
+});
+test('custom reviewed calls share capacity, opt-out persists even after revocation, no private script or stale pack can start',async()=>{
+ const f=fixture();try{
+  setupCallFixture(f);const {v,pack}=await approvePack(f,config),id=await reviewJob(f,v,pack);
+  await releaseJob(f,id);
+  assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
+  assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async()=>Response.json({request_uuid:requestUuid},{status:202})})).state,'submitted');
+  const j=jobRow(f,id);
+  await handleScriptedPhoneCallback(signed(f,j,'answer'),f.env,{now:now+4000});
+  await expect(await jobReq(f,{action:'revoke',jobId:id},clientActor,now+4500),200);
+  const stop=await handleScriptedPhoneCallback(signed(f,j,'behavior-consent',{Digits:'2'}),f.env,{now:now+5000});
+  assert.match(await stop.text(),/<Hangup/);
+  const l=f.r.db.prepare('SELECT consent_status,dnd_status FROM leads WHERE id=?').get(lead);
+  assert.equal(l.consent_status,'denied');assert.equal(l.dnd_status,'blocked');
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM lead_opt_out_events WHERE lead_id=?').get(lead).n,1);
+  await handleScriptedPhoneCallback(signed(f,j,'hangup',{Duration:'10'}),f.env,{now:now+15000});
+  const r=await recoverBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+90000,fetcher:syntheticCdr});
+  assert.equal(r.state,'settled');assert.equal(jobRow(f,id).result,'opted_out');
+  assert.equal((await jobReq(f,reviewData(v,pack))).status,409);
+  const privateAgent=await approvePack(f,{...config,information:'Your account is {{account_number}}.'});
+  assert.equal((await jobReq(f,{action:'pack',agentId:privateAgent.v.id,revision:1})).status,409);
+  await expect(await handleAiBehaviorRequest(req('/v1/human/ai-behaviors/'+v.id,'PATCH',{tenantId:tid,baseRevision:1,config}),f.env,admin,{now}),200);
+  assert.equal((await jobReq(f,{action:'pack',agentId:v.id,revision:1})).status,409);
  }finally{f.close()}
 });

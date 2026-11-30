@@ -553,6 +553,7 @@ try{
  await custom.getByText('Script review: awaiting independent review',{exact:true}).waitFor();
  await custom.getByText('A different MFA-enabled Super Admin must review this saved script before audio preparation.',{exact:true}).waitFor();
  await custom.getByLabel('Saved voice prompt',{exact:true}).selectOption('question_1');
+ // Custom calling workspace is separate from draft/audio review and never dials on open.
  await custom.getByText('Interested in a test drive?',{exact:true}).last().waitFor();
  assert.equal(await custom.getByRole('button',{name:/Generate Sarvam MP3/}).count(),0);
 
