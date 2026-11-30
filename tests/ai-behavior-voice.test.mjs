@@ -233,6 +233,7 @@ test('approved custom client campaign funds, submits one Plivo call, plays exact
   assert.equal((await jobReq(f,{action:'start',jobIds:[id],confirmDialing:false},clientActor)).status,400);
   assert.throws(()=>f.r.db.prepare("UPDATE ai_behavior_call_jobs SET state='funded' WHERE id=?").run(id),/immutable/);
   assert.throws(()=>f.r.db.prepare("UPDATE ai_behavior_call_jobs SET purpose_code='other' WHERE id=?").run(id),/immutable/);
+  assert.throws(()=>f.r.db.prepare("INSERT INTO customer_erasure_receipts(tenant_id,lead_id,mobile_e164,case_ref,actor,erased_at) VALUES(?,?,?,?,?,?)").run(tid,lead,'+919000000001','synthetic-case','admin',at),/retained or unresolved delivery history/);
   await releaseJob(f,id);
   const env=await resolveFundingEnv(f.env);
   let funded=await runBehaviorCallTick(env,{now:now+2000,lane:'fund',maxQueries:40,apiFetch:async()=>assert.fail('fund must not dial')});
