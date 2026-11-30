@@ -54,3 +54,10 @@ test('opt-in bounded knowledge retrieval accepts reordered equivalent interrogat
  assert.equal(matchBehaviorKnowledge([...faq,{question:'showroom where',answer:'Other.'}],'please showroom where'),-1);
  assert.equal(matchBehaviorKnowledge(faq,'Where is your showroom?'),0);
 });
+
+ test('unmatched questions without punctuation are never treated as new free-text lead answers',()=>{
+ for(const speech of ['showroom kab khulta hai','आपका शोरूम कहाँ है','plot kitna bada hai','क्या','showroom का पता बताइए','which plots are available','do you have parking','please tell me your location','price kya hai','fees कितनी है','parking hai?'])assert.equal(normalizeBehaviorAnswer(q('text'),speech),null,speech);
+ for(const speech of ['Bhilai','Durg city','Metro City','Sector 6','Three bedroom flat','मुझे भिलाई में प्लॉट चाहिए','कल आ सकता हूँ','Kanha Nagar'])assert.equal(normalizeBehaviorAnswer(q('text'),speech),speech,speech);
+ assert.equal(normalizeBehaviorAnswer(q('number'),'पंद्रह लाख रुपये'),'1500000');
+ assert.equal(normalizeBehaviorAnswer(q('yes_no'),'हाँ जी'),'yes');
+ });
