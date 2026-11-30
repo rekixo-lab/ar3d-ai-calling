@@ -116,3 +116,26 @@ test('raw Razorpay payment IDs cannot bypass gateway verification through manual
  assert.equal(count(f),0);
  }finally{f.close()}
 });
+
+test('post-payment review is MFA admin only, bounded and leaves the immutable wallet unchanged',async()=>{
+ const f=fixture(),v=provider();try{setup(f);await quote(f);assert.equal((await go(f,v)).status,201);
+ v.paid();assert.equal((await hook(f,v)).status,200);
+ let reads=0;
+ const api=async(url,opts)=>{
+  assert.equal(opts.method,'GET');reads++;
+  if(url.endsWith('/payments/'+payId))return Response.json({...v.payment,amount_refunded:2345,refund_status:'partial'});
+  if(url.endsWith('/payments/'+payId+'/refunds?count=20&skip=0'))return Response.json({entity:'collection',count:1,items:[{entity:'refund',id:'rfnd_Synthetic123',payment_id:payId,currency:'INR',amount:2345,status:'processed'}]});
+  if(url.endsWith('/disputes?count=20&skip=0'))return Response.json({entity:'collection',count:2,items:[{entity:'dispute',id:'disp_Synthetic123',payment_id:payId,currency:'INR',amount:1000,amount_deducted:0,status:'open',phase:'chargeback'},{entity:'dispute',id:'disp_Other123',payment_id:'pay_Other123'}]});
+  throw Error('unexpected review request');
+ };
+ const review={api};
+ assert.equal((await go(f,review,'reconcile',actor,now+8000)).status,403);assert.equal(reads,0);
+ const res=await go(f,review,'reconcile',admin,now+8000);assert.equal(res.status,200);const d=await res.json();
+ assert.equal(d.refundedPaise,2345);assert.equal(d.refunds.length,1);assert.equal(d.disputes.length,1);assert.equal(d.disputes[0].id,'disp_Synthetic123');assert.equal(d.disputeCoverage,'bounded_account_page');
+ assert.equal(d.walletChanged,false);assert.equal(d.settlementVerified,false);assert.equal(reads,3);assert.equal(count(f),1);assert.equal(balance(f),6000);
+ const unavailable={api:async(url,opts)=>url.includes('/disputes?')?new Response('',{status:503}):api(url,opts)};
+ const partial=await go(f,unavailable,'reconcile',admin,now+9000);assert.equal(partial.status,200);assert.equal((await partial.json()).disputes,null);
+ const mismatch={api:async()=>Response.json({...v.payment,amount:1})};
+ assert.equal((await go(f,mismatch,'reconcile',admin,now+10000)).status,503);assert.equal(count(f),1);assert.equal(balance(f),6000);
+ }finally{f.close()}
+});
