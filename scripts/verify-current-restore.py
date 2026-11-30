@@ -50,14 +50,17 @@ def schema(db):
 
 
 def current_schema(kind):
-    with connect() as db:
-        try:
-            db.execute("PRAGMA foreign_keys=ON")
-            for path in sorted((ROOT / "migrations" / kind).glob("*.sql")):
-                db.executescript(path.read_text(encoding="utf-8"))
-            return schema(db)
-        finally:
-            db.close()
+    # sqlite3.Connection.__exit__ commits/rolls back but does not close.
+    # Use explicit ownership so the finally block closes exactly once and
+    # never lets __exit__ touch an already-closed in-memory connection.
+    db = connect()
+    try:
+        db.execute("PRAGMA foreign_keys=ON")
+        for path in sorted((ROOT / "migrations" / kind).glob("*.sql")):
+            db.executescript(path.read_text(encoding="utf-8"))
+        return schema(db)
+    finally:
+        db.close()
 
 
 def load_dump(kind, sql):
