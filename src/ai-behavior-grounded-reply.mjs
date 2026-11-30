@@ -33,7 +33,7 @@ export function groundedReplyRequest(config,transcript){
  if(!matches.length||matches.length>4)return null;
  const candidates=matches.map(({index,question})=>({index,question,answer:config.faq[index].answer}));
  const allowed=new Set([...candidates.flatMap(c=>words(c.question+' '+c.answer)),...stopWords,
-  ...('location address directions reach nearest map can you tell show get find where what when which who how please is are the metro city showroom located place site रास्ता पता लोकेशन जगह कहाँ कहां कौन कैसे कितना कितनी कितने क्या बताइए बताइये दिखाइए दिखाएं'.split(/\s+/u))]);
+  ...('location address directions reach nearest map can you explain tell show get find where what when which who how please is are the metro city showroom located place site रास्ता पता लोकेशन जगह कहाँ कहां कौन कैसे कितना कितनी कितने क्या बताइए बताइये दिखाइए दिखाएं'.split(/\s+/u))]);
  const queryWords=words(transcript);
  if(!queryWords.length||privateText.test(transcript)||personalQuestion.test(transcript)||queryWords.some(w=>!allowed.has(w)))return null;
  const body=JSON.stringify({model:MODEL,max_tokens:100,temperature:0.1,response_format:{type:'json_object'},messages:[
