@@ -76,6 +76,16 @@ test('MFA Super Admin sees nonsecret configuration checks and honest launch bloc
   assert.ok(data.audioPacks.every(pack=>pack.scope==='internal_pilot'));
   assert.ok(audioHeads.every(key=>key.startsWith('scripted-phone-pilot/')));
   assert.ok(data.engineering.some(x=>x.id==='open_conversation'&&x.ready===false));
+  for(const id of ['carrier_dnd','industry_notice_issuers','semantic_faq','razorpay_live','gst_irp_live',
+    'backup_restore','custom_ai_acceptance','live_staff_transfer','independent_security_review'])
+   assert.ok(data.setupActions.some(x=>x.id===id),id+' readiness action missing');
+  assert.equal(data.setupActions.find(x=>x.id==='carrier_dnd').ready,true,'private DND binding presence is visible, not carrier health');
+  assert.equal(data.setupActions.find(x=>x.id==='razorpay_live').ready,false);
+  assert.equal(data.setupActions.find(x=>x.id==='gst_irp_live').ready,false);
+  assert.equal(data.setupActions.find(x=>x.id==='backup_restore').ready,false);
+  assert.equal(data.setupActions.find(x=>x.id==='custom_ai_acceptance').ready,false);
+  assert.equal(data.commercialControls.carrierDndBindingConfigured,true);
+  assert.equal(data.commercialControls.privateIssuerKeyRegistryPresent,false);
   assert.ok(data.external.some(x=>x.id==='india_kyc'&&x.verified===false));
   const text=JSON.stringify(data);
   for(const secret of [env.SARVAM_API_KEY,env.AR3D_FUNDED_CUMULATIVE_SECONDS,env.PLIVO_AUTH_ID,env.PLIVO_AUTH_TOKEN,env.AR3D_PLIVO_CALLER_NUMBER,
