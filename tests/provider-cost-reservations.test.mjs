@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {fixture,tid,at,now,setup,accepted} from './helpers/calling-fixture.mjs';
 import {moneyBudgetConfig,manualCostRows,providerBudgetPosition,reserveBudgetedMinutes} from '../src/provider-cost-reservations.mjs';
 import {closeMinuteHold,minutePosition} from '../src/minute-holds.mjs';
+import {MANUAL_CALLING_COSTS} from '../src/manual-calling-costs.mjs';
 import {tickScriptedTenant,scriptedCampaignConfiguration} from '../src/scripted-campaign-dispatch.mjs';
 import {approvedCampaignPhone} from '../src/scripted-phone-pilot.mjs';
 import {syncManualBalance} from '../src/manual-provider-balances.mjs';
@@ -168,8 +169,8 @@ test('manual Sarvam reconciliation includes exact semantic LLM token cost and re
  const rows=manualCostRows({fundingGuard:{plivoSequence:11,sarvamSequence:12}});
  assert.match(rows.sql,/llmInputTokens/);
  assert.match(rows.sql,/llmOutputTokens/);
- assert.match(rows.sql,/llmInputTokenMicros/);
- assert.match(rows.sql,/llmOutputTokenMicros/);
+ assert.ok(rows.sql.includes(`'$.phoneMeta.llmInputTokens')*${MANUAL_CALLING_COSTS.llmInputTokenMicros}`));
+ assert.ok(rows.sql.includes(`'$.phoneMeta.llmOutputTokens')*${MANUAL_CALLING_COSTS.llmOutputTokenMicros}`));
  assert.match(rows.sql,/llmUsageUnknown/);
  assert.match(rows.sql,/llmRequests/);
  assert.match(rows.sql,/llmInputTokens.*>0 AND .*llmOutputTokens.*>0/s);
