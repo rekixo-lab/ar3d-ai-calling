@@ -81,6 +81,18 @@ function dateValue(s){
  const d=new Date(iso+'T00:00:00Z');
  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===iso?iso:null;
 }
+// STT often omits question marks and Hindi/Hinglish interrogatives can
+// occur anywhere in a sentence. Reject only bounded, whole-token patterns
+// for new free-text answers. The historical event validator stays unchanged.
+const interrogatives=new Set('क्या क्यों कब कहाँ कहां किधर कैसे कैसा कैसी कैसे कितना कितनी कितने कौन किसका किसकी किसके किसको kis kisko kiska kiski kiske kya kyun kyon kyu kab kaha kahan kidhar kaise kaisa kaisi kitna kitni kitne kaun kon'.split(' '));
+function questionLikeText(s){
+ if(/[?？]/u.test(s))return true;
+ const n=behaviorSpokenKey(s).replace(/[,.!?।;:]+/gu,' ').trim();
+ const tokens=n.split(/\s+/u);
+ if(tokens.some(t=>interrogatives.has(t)))return true;
+ return /^(?:what|when|where|why|how|which|who|whose|whom|can you|could you|would you|do you|does it|do they|is there|are there|is it|will you|will it|tell me|please tell|please share|please explain)(?:\s|$)/u.test(n)||
+  /(?:^|\s)(?:बताइए|बताएं|बताओ|बता दीजिए|bataye|batayiye|bataiye|batao|bata dijiye)(?:\s|$)/u.test(n);
+}
 export function normalizeBehaviorAnswer(q,s){
  if(!valid(s)||behaviorStopRequested(s)||behaviorEndRequested(s)||behaviorRepeatRequested(s)||behaviorSkipRequested(s))return null;
  const n=behaviorSpokenKey(s);
@@ -91,7 +103,7 @@ export function normalizeBehaviorAnswer(q,s){
  }
  if(q.type==='number')return numberValue(n);
  if(q.type==='date')return dateValue(n);
- if(q.type!=='text'||privateValue.test(s)||/[?？]/u.test(s)||/^(?:what|when|where|why|how|can you|could you|क्या|क्यों|कब|कहाँ|कहां|कैसे)\s/iu.test(s.trim()))return null;
+ if(q.type!=='text'||privateValue.test(s)||questionLikeText(s))return null;
  return s.normalize('NFC').trim();
 }
 // This is exact approved-intent matching, not open-ended semantic search.

@@ -125,3 +125,15 @@ test('FAQ-only conversation reprompts with approved audio and accepts natural ne
  const stop=await advanceBehaviorCall(p,saved,input(3,'Please do not call me again','e'));
  assert.equal(stop.status,'opted_out');assert.deepEqual(stop.effects,['record_opt_out']);
 });
+
+ test('unapproved customer questions do not populate CRM fields and historical pinned answers remain readable',async()=>{
+ const p=await pack(config({mode:'conversational',questions:[q('location','Which location?','text',{retries:2})],faq:[{question:'showroom kab khulta hai',answer:'Ten to six.'}]}));
+ let r=await beginBehaviorCall(p);
+ // Historical progress may contain a text answer accepted before the guard.
+ const legacy={...r.state,events:[{recordingSha256:'f'.repeat(64),kind:'answer',value:'parking kaha hai'}]};
+ assert.equal((await inspectBehaviorCall(p,legacy)).fields.location,'parking kaha hai');
+ r=await advanceBehaviorCall(p,r.state,input(0,'plot kitna bada hai'));
+ assert.deepEqual(r.fields,{});assert.deepEqual(r.play,['system_retry','question_1']);assert.equal(r.state.events[0].value,null);
+ r=await advanceBehaviorCall(p,r.state,input(1,'showroom kab khulta hai','b'));assert.deepEqual(r.fields,{});assert.deepEqual(r.play,['faq_1','question_1']);
+ r=await advanceBehaviorCall(p,r.state,input(2,'Bhilai','c'));assert.deepEqual(r.fields,{location:'Bhilai'});assert.equal(r.expectedField,'faq');
+ });
