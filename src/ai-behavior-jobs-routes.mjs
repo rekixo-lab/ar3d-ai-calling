@@ -111,7 +111,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
     if(!packages.has(key)){if(packages.size>=5)return err('release_at_most_five_distinct_agent_versions',409);const p=await currentBehaviorPack(env,j,{latest:true});await assertCurrentPropertyKnowledge(db,tid,p.config);packages.set(key,realtimeBehaviorPack(p))}
     if(packages.get(key)){
      if(!realtimeDurationAllowed(env,j.max_seconds))return err('behavior_realtime_duration_exceeds_reviewed_capacity',409);
-     if(!realtimeBudgetOkay(moneyBudgetConfig(ready.env)))return err('behavior_realtime_funding_rate_required',409);
+     if(!realtimeBudgetOkay(moneyBudgetConfig(ready.env),p))return err('behavior_realtime_funding_rate_required',409);
     }
    }
    if(!await currentIndustryDispatchAuthorizer(c,user,tid,clock()))return err('forbidden',403);
