@@ -62,6 +62,22 @@ export function isBehaviorCallSession(row){
  try{return JSON.parse(row.survey_json).phoneMeta?.mode===BEHAVIOR_CALL_MODE}catch{return false}
 }
 const meters=['sttRoundedSeconds','sttFailedRequests','sttAudioMs','sttDurationUnknown','llmRequests','llmInputTokens','llmOutputTokens','llmUsageUnknown'];
+export function recordBehaviorStreamMetrics(doc,metrics){
+ const m=doc?.phoneMeta;
+ if(!m||!['llmRequests','llmInputTokens','llmOutputTokens','llmUsageUnknown'].every(k=>Number.isSafeInteger(m[k])&&m[k]>=0&&m[k]<=1000000000))
+  throw Error('behavior_stream_meter_scope_invalid');
+ if(metrics?.version!==1||!['llmRequests','llmInputTokens','llmOutputTokens','llmUsageUnknown'].every(k=>Number.isSafeInteger(metrics[k])&&metrics[k]>=0&&metrics[k]<=1000000000)){
+  if(m.llmRequests>0)m.llmUsageUnknown=1;
+  return false;
+ }
+ if(metrics.llmRequests>0&&(metrics.llmInputTokens<1||metrics.llmOutputTokens<1)&&metrics.llmUsageUnknown===0){
+  m.llmRequests=metrics.llmRequests;m.llmInputTokens=metrics.llmInputTokens;m.llmOutputTokens=metrics.llmOutputTokens;m.llmUsageUnknown=1;
+  return false;
+ }
+ m.llmRequests=metrics.llmRequests;m.llmInputTokens=metrics.llmInputTokens;
+ m.llmOutputTokens=metrics.llmOutputTokens;m.llmUsageUnknown=metrics.llmUsageUnknown;
+ return true;
+}
 export function parseBehaviorSession(j,row){
  if(!j||!row||row.id!==j.session_id||row.job_id!==j.id||row.tenant_id!==j.tenant_id||row.lead_id!==j.lead_id||
   row.destination!==j.destination||row.lead_updated_at!==j.lead_updated_at||row.actor_id!==j.actor_id||row.language!==j.language||
