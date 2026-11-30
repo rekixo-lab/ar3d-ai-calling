@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,chmodSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createBackupBundle,verifyBackupBundle,r2ArchiveTag} from '../scripts/backup-production.mjs';
+
+const evidence=()=>({passed:true,control:{passed:true,requiredObjects:10},crm:{passed:true,requiredObjects:20},paired:{
+ passed:true,sharedScopeMismatches:0,settledHoldsChecked:2,mismatchedReceipts:0,
+ brokenLedgerLinks:0,overcommittedWallets:0,erasureEvidenceMismatches:0,reactivatedContacts:0
+}});
+function fixture(){
+ const root=mkdtempSync(join(tmpdir(),'ar3d-backup-test-')),work=join(root,'work'),bundle=join(root,'bundle');
+ mkdirSync(work,{mode:0o700});mkdirSync(bundle,{mode:0o700});
+ writeFileSync(join(work,'control.sql'),'CREATE TABLE synthetic_control(id INTEGER);',{mode:0o600});
+ writeFileSync(join(work,'crm.sql'),'CREATE TABLE synthetic_crm(id INTEGER);',{mode:0o600});
+ const snapshot=join(work,'r2-'+'a'.repeat(32)),objects=join(snapshot,'objects');
+ mkdirSync(snapshot,{mode:0o700});mkdirSync(objects,{mode:0o700});
+ writeFileSync(join(objects,'encrypted-object-1'),'synthetic encrypted recording bytes',{mode:0o600});
+ writeFileSync(join(objects,'nested-encrypted-object'),'synthetic second encrypted object',{mode:0o600});
+ const key=Buffer.alloc(32,7);
+ return {root,work,bundle,snapshot,objects,key,cleanup:()=>{key.fill(0);rmSync(root,{recursive:true,force:true})}};
+}
+async function prepare(f){
+ const tag=await r2ArchiveTag(f.objects,f.key);
+ writeFileSync(join(f.snapshot,'archive.hmac'),tag+'\n',{mode:0o600});
+}
+test('production bundle encrypts paired D1 exports and authenticates the encrypted R2 snapshot',async()=>{
+ const f=fixture();try{
+  await prepare(f);
+  const created=await createBackupBundle({workDirectory:f.work,bundleDirectory:f.bundle,key:f.key,now:Date.UTC(2026,10,30),verifyPair:evidence});
+  assert.equal(created.r2Objects,2);assert.equal(created.restoreEvidence.controlSchemaObjects,10);
+  assert.deepEqual((await verifyBackupBundle({bundleDirectory:f.bundle,key:f.key,verifyPair:evidence})).restoreVerified,true);
+  assert.equal(readFileSync(join(f.bundle,'backup-manifest.json'),'utf8').includes('synthetic'),false);
+  assert.equal(readFileSync(join(f.bundle,'calling-d1-pair.enc')).includes(Buffer.from('CREATE TABLE')),false);
+  assert.equal(readFileSync(join(f.bundle,'r2-'+'a'.repeat(32),'objects','encrypted-object-1'),'utf8'),'synthetic encrypted recording bytes');
+ }finally{f.cleanup()}
+});
+test('bundle verifier detects D1 archive tampering',async()=>{
+ const f=fixture();try{
+  await prepare(f);await createBackupBundle({workDirectory:f.work,bundleDirectory:f.bundle,key:f.key,verifyPair:evidence});
+  const path=join(f.bundle,'calling-d1-pair.enc'),bytes=readFileSync(path);bytes[bytes.length-1]^=1;writeFileSync(path,bytes,{mode:0o600});
+  await assert.rejects(()=>verifyBackupBundle({bundleDirectory:f.bundle,key:f.key,verifyPair:evidence}),/backup_d1_checksum_mismatch/);
+ }finally{f.cleanup()}
+});
+test('bundle verifier detects R2 object tampering after upload/download',async()=>{
+ const f=fixture();try{
+  await prepare(f);await createBackupBundle({workDirectory:f.work,bundleDirectory:f.bundle,key:f.key,verifyPair:evidence});
+  writeFileSync(join(f.bundle,'r2-'+'a'.repeat(32),'objects','encrypted-object-1'),'tampered',{mode:0o600});
+  await assert.rejects(()=>verifyBackupBundle({bundleDirectory:f.bundle,key:f.key,verifyPair:evidence}),/backup_r2_authentication_failed/);
+ }finally{f.cleanup()}
+});
+test('backup refuses invalid R2 HMAC, symlinks and unexpected bundle entries',async()=>{
+ const f=fixture();try{
+  writeFileSync(join(f.snapshot,'archive.hmac'),'0'.repeat(64)+'\n',{mode:0o600});
+  await assert.rejects(()=>createBackupBundle({workDirectory:f.work,bundleDirectory:f.bundle,key:f.key,verifyPair:evidence}),/r2_snapshot_authentication_failed/);
+ }finally{f.cleanup()}
+ const g=fixture();try{
+  await prepare(g);writeFileSync(join(g.bundle,'unexpected'),'no',{mode:0o600});
+  await assert.rejects(()=>createBackupBundle({workDirectory:g.work,bundleDirectory:g.bundle,key:g.key,verifyPair:evidence}),/backup_bundle_directory_not_empty/);
+ }finally{g.cleanup()}
+});
+test('R2 archive tag rejects symlinked objects',async()=>{
+ const f=fixture();try{
+  await prepare(f);
+  const {symlinkSync}=await import('node:fs');
+  symlinkSync(join(f.objects,'nested-encrypted-object'),join(f.objects,'linked-object'));
+  await assert.rejects(()=>r2ArchiveTag(f.objects,f.key),/backup_symlink_rejected/);
+ }finally{f.cleanup()}
+});
