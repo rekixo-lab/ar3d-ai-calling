@@ -134,3 +134,19 @@ test('wrong MFA code increments challenge attempts and does not mint a session',
   assert.ok(statements.some(s=>s.includes('SET attempts=attempts+1')));
   assert.ok(!statements.some(s=>s.includes('INSERT INTO human_sessions')));
 });
+
+
+test('Super Admin without MFA is restricted to enrollment and receives an MFA status marker',async()=>{
+  const statements=[];
+  const db={prepare(sql){statements.push(sql);return {bind(){return {
+    async first(){if(sql.includes('FROM human_sessions'))return {token_hash:'a'.repeat(64),id:'admin',email:'admin@example.com',globalRole:'super_admin'};if(sql.includes('SELECT enabled_at FROM human_mfa_settings'))return null;return null;},
+    async all(){return {results:[]}},async run(){return {meta:{changes:1}}}
+  }}}}};
+  const cookie='ar3d_calling_session='+ 'b'.repeat(64);
+  const runtime={CONTROL_DB:db};
+  const blocked=await worker.fetch(new Request('https://example.test/v1/human/tenants',{headers:{cookie}}),runtime);
+  assert.equal(blocked.status,403);
+  const me=await worker.fetch(new Request('https://example.test/v1/human/me',{headers:{cookie}}),runtime);
+  assert.equal(me.status,200);
+  const summary=await me.json();assert.equal(summary.securitySetupRequired,true);assert.equal(summary.mfaEnabled,false);
+});
