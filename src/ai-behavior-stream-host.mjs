@@ -1,7 +1,7 @@
 // Consent-bound one-use WebSocket gateway. No public dialer or reconnect.
 // The existing durable job/hold owns the call, and unknown speech billing is
 // retained at the full reservation. Only already reviewed static audio plays.
-import {behaviorJob,parseBehaviorSession,exactBehaviorSession,currentBehaviorJob,behaviorEligibility,behaviorCallsEnabled,realtimeBehaviorPack,behaviorRealtimePolicy,realtimeDurationAllowed,REALTIME_CALL_SECONDS,uuid,digest} from './ai-behavior-jobs-common.mjs';
+import {behaviorJob,parseBehaviorSession,exactBehaviorSession,currentBehaviorJob,behaviorEligibility,behaviorCallsEnabled,realtimeBehaviorPack,behaviorRealtimePolicy,realtimeDurationAllowed,REALTIME_CALL_SECONDS,uuid,digest,recordBehaviorStreamMetrics} from './ai-behavior-jobs-common.mjs';
 import {verifiedPlivoGet} from './plivo-signature.mjs';
 import {readBehaviorPackPrompt} from './ai-behavior-voice-routes.mjs';
 import {createBehaviorRealtimeBridge,behaviorRealtimeRecognitionURL} from './ai-behavior-realtime-bridge.mjs';
@@ -139,6 +139,7 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
    d.phoneMeta.sttRoundedSeconds=verified?Math.ceil(outcome.billedAudioSeconds):0;
    d.phoneMeta.sttAudioMs=verified?Math.ceil(outcome.billedAudioSeconds*1000):0;
    d.phoneMeta.streamInterruptions=outcome.interruptions||0;
+   recordBehaviorStreamMetrics(d,outcome.metrics);
    if(outcome.metrics)d.phoneMeta.streamMetrics=outcome.metrics;
    d.phoneMeta.streamResult=String(outcome.reason||'needs_review').slice(0,80);
    const phase=s.phase==='suppressing'||s.phase==='declined'?s.phase:outcome.reason==='ended'?'ended':

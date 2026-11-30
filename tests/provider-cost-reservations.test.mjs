@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture,tid,at,now,setup,accepted} from './helpers/calling-fixture.mjs';
-import {moneyBudgetConfig,providerBudgetPosition,reserveBudgetedMinutes} from '../src/provider-cost-reservations.mjs';
+import {moneyBudgetConfig,manualCostRows,providerBudgetPosition,reserveBudgetedMinutes} from '../src/provider-cost-reservations.mjs';
 import {closeMinuteHold,minutePosition} from '../src/minute-holds.mjs';
+import {MANUAL_CALLING_COSTS} from '../src/manual-calling-costs.mjs';
 import {tickScriptedTenant,scriptedCampaignConfiguration} from '../src/scripted-campaign-dispatch.mjs';
 import {approvedCampaignPhone} from '../src/scripted-phone-pilot.mjs';
 import {syncManualBalance} from '../src/manual-provider-balances.mjs';
@@ -161,4 +162,17 @@ test('synthetic burst across 32 tenants cannot exceed shared funding; duplicate 
   // No monetary release is inferred from shorter billed time before exact provider reconciliation.
   assert.equal((await providerBudgetPosition(f.env.CONTROL_DB,cfg)).remainingSeconds,0);
  }finally{f.close()}
+});
+
+
+test('manual Sarvam reconciliation includes exact semantic LLM token cost and rejects unknown usage',()=>{
+ const rows=manualCostRows({fundingGuard:{plivoSequence:11,sarvamSequence:12}});
+ assert.match(rows.sql,/llmInputTokens/);
+ assert.match(rows.sql,/llmOutputTokens/);
+ assert.ok(rows.sql.includes(`'$.phoneMeta.llmInputTokens')*${MANUAL_CALLING_COSTS.llmInputTokenMicros}`));
+ assert.ok(rows.sql.includes(`'$.phoneMeta.llmOutputTokens')*${MANUAL_CALLING_COSTS.llmOutputTokenMicros}`));
+ assert.match(rows.sql,/llmUsageUnknown/);
+ assert.match(rows.sql,/llmRequests/);
+ assert.match(rows.sql,/llmInputTokens.*>0 AND .*llmOutputTokens.*>0/s);
+ assert.deepEqual(rows.values,[11,12,12]);
 });

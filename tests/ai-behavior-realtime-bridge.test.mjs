@@ -8,17 +8,17 @@ const tenantId='11111111-1111-4111-8111-111111111111',agentId='22222222-2222-422
 const callId='33333333-3333-4333-8333-333333333333',streamId='44444444-4444-4444-8444-444444444444',accountId='synthetic-account';
 const raw=Uint8Array.from({length:800},(_,i)=>i%2?206:78);
 const q={field:'interest',text:'Interested?',type:'yes_no',choices:[],when:null,rules:[],retries:1,optional:false};
-async function makePack(bargeIn=true,conversational=false){
- const config=validateBehaviorConfig({schemaVersion:1,category:'Automobile',purpose:'Enquiry',name:'AI',mode:conversational?'conversational':'interactive',language:'hi-en',greeting:'Hello.',information:'',questions:[q],faq:conversational?[{question:'What are your hours?',answer:'Ten to six.'}]:[],closing:'Thank you.',
- voice:{delivery:'live',speaker:'default',style:'friendly',pace:.95,pauseMs:450,bargeIn,streamAudio:'mulaw8k'}});
+async function makePack(bargeIn=true,conversational=false,semantic=false){
+ const config=validateBehaviorConfig({schemaVersion:1,category:'Automobile',purpose:'Enquiry',name:'AI',mode:conversational?'conversational':'interactive',language:'hi-en',greeting:'Hello.',information:'',questions:[q],faq:conversational?[{question:semantic?'Where is the Metro City showroom?':'What are your hours?',answer:semantic?'The showroom is at 10 Market Road.':'Ten to six.',...(semantic?{retrievalVersion:3}:{})}]:[],closing:'Thank you.',
+ voice:{delivery:'live',speaker:'default',style:'friendly',pace:.95,pauseMs:450,bargeIn,streamAudio:'mulaw8k',...(semantic?{streamConsentVersion:1,semanticVersion:1,consentCompany:'Synthetic Company'}:{})}});
  const plan=await behaviorVoicePlan(config),configDigest=await sha256hex('ar3d:behavior:v1:'+JSON.stringify([tenantId,agentId,1,JSON.stringify(config)]));
  const audioSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');
  const manifest={schemaVersion:1,tenantId,agentId,revision:1,configDigest,entries:plan.prompts.map(p=>({promptId:p.id,speechSha256:p.speechSha256,audioSha256,bytes:raw.length}))};
  return {config,manifest,manifestSha256:await sha256hex('ar3d:behavior-pack:v1:'+JSON.stringify(manifest))};
 }
-async function fixture({bargeIn=true,allow=true,corrupt=false,conversational=false}={}){
+async function fixture({bargeIn=true,allow=true,corrupt=false,conversational=false,semantic=false,selectSemanticFaq=async()=>null}={}){
  let t=1000,sequenceNumber=0,permission=allow,stops=0;const p=[],s=[],commits=[],finished=[],clips=[];
- const bridge=await createBehaviorRealtimeBridge({pack:await makePack(bargeIn,conversational),callId,accountId,maxSeconds:90,now:()=>t,
+ const bridge=await createBehaviorRealtimeBridge({pack:await makePack(bargeIn,conversational,semantic),callId,accountId,maxSeconds:90,now:()=>t,selectSemanticFaq,
   authorize:async()=>permission,readClip:async id=>{clips.push(id);return corrupt?new Uint8Array(800).fill(255):raw},
   commitTurn:async(prev,next)=>{commits.push({prev,next});return true},
   recordOptOut:async()=>{stops++},sendPlivo:x=>p.push(JSON.parse(x)),sendSarvam:x=>s.push(JSON.parse(x)),onFinish:async x=>finished.push(x)});
@@ -142,4 +142,30 @@ test('explicit human handoff during greeting is committed without answering an u
  await f.played();assert.equal(f.s.at(-1).event,'end');
  await f.sarvam('session.end',{request_id:'synthetic-stt',audio_duration_s:0});
  assert.equal(f.finished[0].status,'transfer_requested');assert.equal(f.stops(),0);
+});
+
+
+test('semantic FAQ request and token usage are retained in live stream cost metrics',async()=>{
+ const f=await fixture({conversational:true,semantic:true,selectSemanticFaq:async()=>({
+  index:0,requestCount:1,inputTokens:12,outputTokens:4,usageUnknown:0
+ })});
+ await f.start();await f.begin();await f.played();await f.played();
+ await f.final(0,'Where can someone find the Metro City showroom?');
+ assert.equal(f.commits.length,1);
+ assert.equal(f.commits[0].next.events.at(-1).kind,'faq');
+ assert.equal(f.bridge.snapshot().metrics.llmRequests,1);
+ assert.equal(f.bridge.snapshot().metrics.llmInputTokens,12);
+ assert.equal(f.bridge.snapshot().metrics.llmOutputTokens,4);
+ assert.equal(f.bridge.snapshot().metrics.llmUsageUnknown,0);
+});
+test('semantic model usage uncertainty is metered conservatively for reserved provider cost',async()=>{
+ const f=await fixture({conversational:true,semantic:true,selectSemanticFaq:async()=>({
+  index:null,requestCount:1,inputTokens:0,outputTokens:0,usageUnknown:1
+ })});
+ await f.start();await f.begin();await f.played();await f.played();
+ await f.final(0,'When is the Metro City showroom open?');
+ assert.equal(f.bridge.snapshot().metrics.llmRequests,1);
+ assert.equal(f.bridge.snapshot().metrics.llmInputTokens,0);
+ assert.equal(f.bridge.snapshot().metrics.llmOutputTokens,0);
+ assert.equal(f.bridge.snapshot().metrics.llmUsageUnknown,1);
 });
