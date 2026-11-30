@@ -4,6 +4,7 @@ import {currentSuperAdminMfa,mutationOriginAllowed} from './human-auth.mjs';
 import {readBoundedBytes} from './scripted-speech.mjs';
 import {readRecordedCreditPurchase} from './credit-receipts.mjs';
 import {minutePosition} from './minute-holds.mjs';
+import {enqueueRefundReconciliation} from './razorpay-reconcile-work.mjs';
 const BASE='/v1/human/credits/refund-recovery';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const id=(v,p)=>typeof v==='string'&&v.length<=80&&new RegExp('^'+p+'[A-Za-z0-9]+$').test(v);
@@ -52,9 +53,9 @@ async function verify(db,p,c,vendor,fetcher,now){
  return {total,target,row};
 }
 async function position(db,p,v,env){
- const rec=await db.prepare("SELECT COALESCE(SUM(applied_delta_seconds),0) AS n FROM razorpay_refund_recoveries WHERE purchase_id=? AND state='applied'").bind(p.id).first();
- const pos=await minutePosition(db,p.tenant_id),due=Math.max(0,v.target-rec.n);
- return {purchaseId:p.id,paymentId:p.payment_id,paidPaise:p.paid_paise,refundedPaise:v.total,targetSeconds:v.target,recoveredSeconds:rec.n,pendingSeconds:due,uncommittedSeconds:pos.uncommittedSeconds,canRecover:pos.uncommittedSeconds>=due,automaticEnabled:autoEnabled(env),policy:'proportional_pooled_uncommitted_only',walletChanged:false};
+ const recovered=await recoveredSeconds(db,p.id);
+ const pos=await minutePosition(db,p.tenant_id),due=Math.max(0,v.target-recovered);
+ return {purchaseId:p.id,paymentId:p.payment_id,paidPaise:p.paid_paise,refundedPaise:v.total,targetSeconds:v.target,recoveredSeconds:recovered,pendingSeconds:due,uncommittedSeconds:pos.uncommittedSeconds,canRecover:pos.uncommittedSeconds>=due,automaticEnabled:autoEnabled(env),policy:'proportional_pooled_uncommitted_only',walletChanged:false};
 }
 async function apply(db,p,v,actor,env,now){
  const before=await position(db,p,v,env);
@@ -63,7 +64,7 @@ async function apply(db,p,v,actor,env,now){
  // hold or recovery can never create a negative or overcommitted balance.
  let changed=false;
  try{
-  const q=await db.prepare("UPDATE razorpay_refund_recoveries SET state='applied',applied_delta_seconds=MAX(0,target_seconds-COALESCE((SELECT SUM(r.applied_delta_seconds) FROM razorpay_refund_recoveries r WHERE r.purchase_id=? AND r.state='applied'),0)),applied_by=?,applied_at=? WHERE id=? AND state='verified' AND tenant_id=?").bind(p.id,actor,iso(now),v.row.id,p.tenant_id).run();
+  const q=await db.prepare("UPDATE razorpay_refund_recoveries SET state='applied',applied_delta_seconds=MAX(0,target_seconds-COALESCE((SELECT SUM(r.applied_delta_seconds) FROM razorpay_refund_recoveries r WHERE r.purchase_id=? AND r.state='applied'),0)-COALESCE((SELECT SUM(c.applied_delta_seconds) FROM razorpay_chargeback_recoveries c WHERE c.purchase_id=?),0)),applied_by=?,applied_at=? WHERE id=? AND state='verified' AND tenant_id=?").bind(p.id,p.id,actor,iso(now),v.row.id,p.tenant_id).run();
   if(q.meta.changes===1){const row=await db.prepare('SELECT applied_delta_seconds FROM razorpay_refund_recoveries WHERE id=? AND tenant_id=?').bind(v.row.id,p.tenant_id).first();changed=(row?.applied_delta_seconds||0)>0;}
  }catch{/* Keep verified evidence pending if credits are committed. */}
  return {...await position(db,p,v,env),walletChanged:changed};
@@ -89,14 +90,72 @@ export async function handleRefundRecovery(req,env,user,{now,fetcher,c,vendor}){
  }catch{console.error('Processed refund recovery verification pending');return fail('Refund evidence unavailable or incomplete; no automatic recovery confirmed.',503)}
 }
 export async function automaticRefundRecovery(db,env,c,event,{now,fetcher,vendor}){
- if(!autoEnabled(env)||event.event!=='refund.processed')return null;
+ if(event.event!=='refund.processed')return null;
  const e=event.payload?.refund?.entity;
  if(e?.entity!=='refund'||!id(e.id,'rfnd_')||!id(e.payment_id,'pay_')||e.currency!=='INR'||!Number.isSafeInteger(e.amount)||e.amount<1)return null;
  const row=await db.prepare("SELECT id,tenant_id FROM tenant_credit_purchases WHERE receipt_ref=? AND actor='system:razorpay'").bind('RAZORPAY:'+e.payment_id.toUpperCase()).first();
  if(!row)return null;
  const p=await source(db,row.tenant_id,row.id);
  if(!p||p.payment_id!==e.payment_id||p.account_id!==c.account)return null;
+ // Even if automatic application is not enabled yet, retain a durable retry.
+ await enqueueRefundReconciliation(db,p,now);
+ if(!autoEnabled(env))return null;
  const v=await verify(db,p,c,vendor,fetcher,now);
  if(v.total<e.amount)throw Error('processed refund not confirmed');
  return apply(db,p,v,'system:razorpay',env,now);
+}
+
+export async function reconcileRefundJob(db,env,c,job,{now,fetcher,vendor}){
+ if(!autoEnabled(env))return {outcome:'waiting',delay:3600000};
+ const p=await source(db,job.tenant_id,job.object_id);
+ if(!p||p.account_id!==c.account||job.account_id!==c.account)throw Error('refund job scope mismatch');
+ const v=await verify(db,p,c,vendor,fetcher,now);
+ if(v.total===0)throw Error('signed processed refund not yet confirmed');
+ const result=await apply(db,p,v,'system:razorpay',env,now);
+ return result.pendingSeconds>0?{outcome:'pending_credits',delay:3600000}:{outcome:'recovered',delay:null};
+}
+
+async function recoveredSeconds(db,purchaseId){
+ const r=await db.prepare("SELECT COALESCE((SELECT SUM(applied_delta_seconds) FROM razorpay_refund_recoveries WHERE purchase_id=? AND state='applied'),0)+COALESCE((SELECT SUM(applied_delta_seconds) FROM razorpay_chargeback_recoveries WHERE purchase_id=?),0) AS n").bind(purchaseId,purchaseId).first();
+ return r.n;
+}
+const safeReference=v=>typeof v==='string'&&v.length>=8&&v.length<=160&&v.trim()===v&&!/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(v);
+const mfaSql="EXISTS(SELECT 1 FROM human_users u JOIN human_sessions s ON s.user_id=u.id JOIN human_mfa_settings m ON m.user_id=u.id WHERE u.id=? AND u.global_role='super_admin' AND u.status='active' AND s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND m.enabled_at IS NOT NULL AND s.created_at>=m.enabled_at)";
+export async function handleChargebackRecovery(req,env,user,{now,fetcher,c,vendor}){
+ const u=new URL(req.url);if(u.pathname!=='/v1/human/credits/chargeback-recovery')return null;
+ if(req.method!=='POST')return fail('method not allowed',405);
+ if(u.search||!mutationOriginAllowed(req))return fail('same origin required',403);
+ const db=env.CONTROL_DB;if(!db||!c)return fail('gateway unavailable',503);
+ if(user?.globalRole!=='super_admin'||!user.id||!await currentSuperAdminMfa(db,user,now))return fail('current Super Admin MFA required',403);
+ try{
+  let d;try{if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return fail('invalid request');d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,4096)))}catch{return fail('invalid request')}
+  if(typeof d?.tenantId!=='string'||!UUID.test(d.tenantId)||typeof d.purchaseId!=='string'||!UUID.test(d.purchaseId)||!['verify','recover'].includes(d.action)||!Array.isArray(d.disputeIds)||d.disputeIds.length<1||d.disputeIds.length>5||d.disputeIds.some(x=>!id(x,'disp_'))||new Set(d.disputeIds).size!==d.disputeIds.length)return fail('invalid chargeback review');
+  const baseKeys=['tenantId','purchaseId','action','disputeIds'];
+  if(d.action==='verify'?!exact(d,baseKeys):!exact(d,[...baseKeys,'recoveryId','netLossPaise','expectedEvidenceDigest','expectedRefundedPaise','settlementReference','confirmed'])||typeof d.recoveryId!=='string'||!UUID.test(d.recoveryId)||!Number.isSafeInteger(d.netLossPaise)||!Number.isSafeInteger(d.expectedRefundedPaise)||typeof d.expectedEvidenceDigest!=='string'||!/^[a-f0-9]{64}$/.test(d.expectedEvidenceDigest)||!safeReference(d.settlementReference)||d.confirmed!==true)return fail('reviewed net settlement confirmation required');
+  const p=await source(db,d.tenantId,d.purchaseId);
+  if(!p||p.account_id!==c.account)return fail('verified gateway purchase not found',404);
+  const v=await verify(db,p,c,vendor,fetcher,now),evidence=[];
+  for(const disputeId of [...d.disputeIds].sort()){
+   const x=await vendor(c,'disputes/'+disputeId,{fetcher});
+   if(x?.id!==disputeId||x.entity!=='dispute'||x.payment_id!==p.payment_id||x.currency!=='INR'||x.status!=='lost'||!['chargeback','pre_arbitration','arbitration'].includes(x.phase)||!Number.isSafeInteger(x.amount)||x.amount<1||x.amount>p.paid_paise||!Number.isSafeInteger(x.amount_deducted)||x.amount_deducted<1||x.amount_deducted>x.amount)return fail('Only matching lost disputes with positive provider-reported deductions are eligible',409);
+   evidence.push({id:x.id,phase:x.phase,status:x.status,amountPaise:x.amount,deductedPaise:x.amount_deducted});
+  }
+  const encoded=JSON.stringify(evidence),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(encoded))),x=>x.toString(16).padStart(2,'0')).join('');
+  const deducted=evidence.reduce((a,x)=>a+x.deductedPaise,0),maximum=Math.min(p.paid_paise,v.total+deducted),minimum=Math.max(v.total,Math.min(p.paid_paise,Math.max(...evidence.map(x=>x.deductedPaise))));
+  const recovered=await recoveredSeconds(db,p.id),pos=await minutePosition(db,p.tenant_id);
+  const details={purchaseId:p.id,paymentId:p.payment_id,paidPaise:p.paid_paise,processedRefundPaise:v.total,providerDeductedPaise:deducted,minimumNetLossPaise:minimum,maximumNetLossPaise:maximum,evidenceDigest:digest,disputes:evidence,recoveredSeconds:recovered,uncommittedSeconds:pos.uncommittedSeconds,bankSettlementAutomaticallyVerified:false,walletChanged:false};
+  if(d.action==='verify')return json(details);
+  if(d.expectedRefundedPaise!==v.total||d.expectedEvidenceDigest!==digest||d.netLossPaise<minimum||d.netLossPaise>maximum)return fail('provider evidence or reviewed cumulative net loss changed',409);
+  const prior=await db.prepare('SELECT * FROM razorpay_chargeback_recoveries WHERE id=?').bind(d.recoveryId).first();
+  if(prior){
+   if(prior.purchase_id!==p.id||prior.tenant_id!==p.tenant_id||prior.actor!==user.id||prior.net_loss_paise!==d.netLossPaise||prior.evidence_digest!==digest||prior.settlement_ref!==d.settlementReference||prior.refunded_paise!==v.total)return fail('recovery request changed',409);
+   return json({...details,recoveryId:prior.id,appliedDeltaSeconds:prior.applied_delta_seconds,replayed:true});
+  }
+  const target=Number(BigInt(p.purchased_seconds)*BigInt(d.netLossPaise)/BigInt(p.paid_paise)),delta=target-recovered;
+  if(delta<0)return fail('Reviewed net loss is below earlier recoveries; use separate accountant-approved restoration review',409);
+  if(delta>pos.uncommittedSeconds)return fail('Insufficient uncommitted minutes; no wallet recovery applied',409);
+  const saved=await db.prepare("INSERT INTO razorpay_chargeback_recoveries(id,purchase_id,tenant_id,account_id,payment_id,refunded_paise,deducted_paise,net_loss_paise,target_seconds,applied_delta_seconds,evidence_json,evidence_digest,settlement_ref,actor,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE "+mfaSql+" ON CONFLICT DO NOTHING RETURNING id").bind(d.recoveryId,p.id,p.tenant_id,c.account,p.payment_id,v.total,deducted,d.netLossPaise,target,delta,encoded,digest,d.settlementReference,user.id,iso(now),user.id,user.token_hash,now).first();
+  if(!saved)return fail('recovery already recorded or authorization changed; refresh',409);
+  return json({...details,recoveryId:saved.id,reviewedNetLossPaise:d.netLossPaise,appliedDeltaSeconds:delta,recoveredSeconds:target,walletChanged:delta>0},201);
+ }catch{console.error('Reviewed chargeback reconciliation pending');return fail('Chargeback settlement not confirmed; refresh and review before retrying',503)}
 }

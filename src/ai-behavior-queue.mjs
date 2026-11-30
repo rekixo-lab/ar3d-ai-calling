@@ -5,8 +5,9 @@ import {CAMPAIGN_CRON,dispatchSettings,inCallingWindow} from './scripted-campaig
 import {behaviorQueueSelection,runBehaviorCallTick} from './ai-behavior-dispatch.mjs';
 import {behaviorCallsEnabled,uuid} from './ai-behavior-jobs-common.mjs';
 import {sharedCapacityCount} from './commercial-capacity.mjs';
+import {razorpayRecoveryConfigured,runRazorpayRecoveryTick} from './razorpay-topups.mjs';
 export const BEHAVIOR_TICK_QUEUE='ar3d-calling-behavior';
-const TICK='ar3d.behavior.tick',JOB='ar3d.behavior.job',MINUTE=60000,MAX_AGE=180000,MAX_NEW=8,MAX_RECOVER=8,MAX_PLANNED=20;
+const BILLING='ar3d.billing.reconcile',TICK='ar3d.behavior.tick',JOB='ar3d.behavior.job',MINUTE=60000,MAX_AGE=180000,MAX_NEW=8,MAX_RECOVER=8,MAX_PLANNED=20;
 const slotOf=n=>Math.floor(n/MINUTE)*MINUTE;
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const timestamp=n=>Number.isSafeInteger(n)&&n>=0;
@@ -15,7 +16,7 @@ const jobMessage=(slot,lane,row)=>({version:1,type:JOB,slotStartMs:slot,lane,ten
 const tickMessage=slot=>({version:1,type:TICK,slotStartMs:slot});
 function valid(body,now){
  if(!body||body.version!==1||!timestamp(body.slotStartMs)||body.slotStartMs%MINUTE!==0||body.slotStartMs>now||now-body.slotStartMs>=MAX_AGE)return false;
- return body.type===TICK?exact(body,['version','type','slotStartMs']):
+ return [TICK,BILLING].includes(body.type)?exact(body,['version','type','slotStartMs']):
   body.type===JOB&&exact(body,['version','type','slotStartMs','lane','tenantId','jobId'])&&lanes.includes(body.lane)&&uuid(body.tenantId)&&uuid(body.jobId);
 }
 const configured=env=>typeof env.BEHAVIOR_TICKS?.send==='function'&&typeof env.BEHAVIOR_TICKS?.sendBatch==='function';
@@ -79,7 +80,13 @@ export async function planBehaviorTick(env,{now,slot}){
  if(messages.length)await env.BEHAVIOR_TICKS.sendBatch(messages.map(body=>({body,contentType:'json'})));
  return {planned:messages.length};
 }
-export async function handleBehaviorQueue(batch,env,{now=Date.now(),apiFetch=fetch,cdrFetch=fetch,run=runBehaviorCallTick,plan=planBehaviorTick}={}){
+export async function enqueueRazorpayRecoveryTick(controller,env){
+ const at=controller?.scheduledTime;
+ if(controller?.cron!==CAMPAIGN_CRON||!timestamp(at)||Math.floor(at/MINUTE)%5!==0||!configured(env)||!razorpayRecoveryConfigured(env))return {queued:false};
+ try{await env.BEHAVIOR_TICKS.send({version:1,type:BILLING,slotStartMs:slotOf(at)},{contentType:'json'});return {queued:true}}
+ catch{return {queued:false}}
+}
+export async function handleBehaviorQueue(batch,env,{now=Date.now(),apiFetch=fetch,cdrFetch=fetch,run=runBehaviorCallTick,plan=planBehaviorTick,billing=runRazorpayRecoveryTick}={}){
  if(batch?.queue!==BEHAVIOR_TICK_QUEUE||!Array.isArray(batch.messages)||!timestamp(now))throw Error('unexpected behavior queue');
  let attempted=false,processed=0,discarded=0,retried=0,planned=0,failed=0;
  for(const message of batch.messages){
@@ -88,7 +95,8 @@ export async function handleBehaviorQueue(batch,env,{now=Date.now(),apiFetch=fet
   if(attempted){message.retry({delaySeconds:5});retried++;continue}
   attempted=true;
   try{
-   if(d.type===TICK){planned=(await plan(env,{now,slot:d.slotStartMs})).planned||0}
+   if(d.type===BILLING){await billing(env,{now,fetcher:apiFetch})}
+   else if(d.type===TICK){planned=(await plan(env,{now,slot:d.slotStartMs})).planned||0}
    else{
     const settings=await dispatchSettings(env);
     if(settings.queryBudget>=40){

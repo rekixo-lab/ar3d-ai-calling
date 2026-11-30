@@ -158,3 +158,29 @@ export async function subscriptionWebhook(db,c,event,{now,fetcher,vendor}){
  }
  return json({received:true,creditsAllocated:false});
 }
+
+// At most one outstanding invoice per queue invocation. No POST, no new
+// mandate, and no allocation until the same existing invoice checks pass.
+export async function reconcileSubscriptionJob(db,c,job,{now,fetcher,vendor}){
+ const s=await read(db,job.object_id,job.tenant_id);
+ if(!s||s.account_id!==c.account||job.account_id!==c.account||!s.provider_id)throw Error('subscription job scope mismatch');
+ const {row,v}=await fetchSubscription(db,s,c,vendor,fetcher,now);
+ const known=(await db.prepare("SELECT invoice_id,state FROM razorpay_subscription_charges WHERE subscription_id=? AND tenant_id=? LIMIT 13").bind(row.id,row.tenant_id).all()).results;
+ if(known.length>v.paid_count||known.length>row.total_count)throw Error('recurring paid count regressed');
+ const credited=new Set(known.filter(x=>x.state==='credited').map(x=>x.invoice_id));
+ if(credited.size===v.paid_count)return terminal(v.status)?{outcome:'recovered',delay:null}:{outcome:'waiting',delay:21600000};
+ const list=await vendor(c,'invoices?subscription_id='+row.provider_id,{fetcher});
+ if(list?.entity!=='collection'||!Array.isArray(list.items)||list.count!==list.items.length||list.items.length>40)throw Error('subscription invoice list unavailable');
+ const paid=list.items.filter(x=>x?.status==='paid'),seen=new Set();
+ if(paid.length>v.paid_count)throw Error('subscription invoice count mismatch');
+ for(const x of paid){
+  if(!id(x.id,'inv_')||x.subscription_id!==row.provider_id||seen.has(x.id))throw Error('subscription invoice identity mismatch');
+  seen.add(x.id);
+ }
+ // Prefer durable captured records even when a listing omits older pages.
+ const next=known.find(x=>x.state==='captured')?.invoice_id||paid.find(x=>!credited.has(x.id))?.id;
+ if(!next)throw Error('paid recurring invoice not found');
+ const charge=await settleInvoice(db,row,v,c,vendor,fetcher,now,next);
+ if(charge.state!=='credited')return {outcome:'pending_credits',delay:3600000};
+ return credited.size+1===v.paid_count?(terminal(v.status)?{outcome:'recovered',delay:null}:{outcome:'waiting',delay:21600000}):{outcome:'recovered',delay:60000};
+}
