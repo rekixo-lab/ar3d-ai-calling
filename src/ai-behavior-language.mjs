@@ -96,10 +96,48 @@ export function normalizeBehaviorAnswer(q,s){
 }
 // This is exact approved-intent matching, not open-ended semantic search.
 // Colliding historical keys are ambiguous and never arbitrarily choose a reply.
+// Versioned conservative phrase retrieval: no new facts, provider calls,
+// embeddings, edit-distance guesses, or answer text from customer input.
+// Only whole-token signatures and explicitly enumerated interchangeable
+// question words are used. Never drop negation, amounts, product names or dates.
+const intentWords=new Map(Object.entries({
+ 'where':'@where','कहाँ':'@where','कहां':'@where','kahan':'@where','kaha':'@where','kidhar':'@where','किधर':'@where',
+ 'when':'@when','कब':'@when','kab':'@when',
+ 'how much':'@amount','कितना':'@amount','कितनी':'@amount','कितने':'@amount','kitna':'@amount','kitni':'@amount','kitne':'@amount',
+ 'how many':'@count',
+ 'cost':'@price','price':'@price','कीमत':'@price','दाम':'@price','kimat':'@price','keemat':'@price','daam':'@price',
+ 'location':'@location','address':'@location','पता':'@location','लोकेशन':'@location','pata':'@location',
+ 'hours':'@hours','timings':'@hours','समय':'@hours','टाइमिंग':'@hours','timing':'@hours','samay':'@hours',
+ 'open':'@open','opens':'@open','opening':'@open','खुलता':'@open','खुलती':'@open','khulta':'@open','khulti':'@open',
+ 'close':'@close','closes':'@close','closing':'@close','बंद':'@close','band':'@close'
+}));
+const filler=new Set(['please','kindly','जी','कृपया','बताइए','बताएं','बताओ','bataye','batayiye','bataiye','batao','ji']);
+const glue=new Set(['is','are','the','your','है','हैं','का','की','के','hai','hain','ka','ki','ke','आपका','आपकी','aapka','aapki','aapke','आपके']);
+const uncertain=/\b(?:not|no|never|without|except|instead|or|but|if|maybe|versus|vs|compare|cheaper|more|less|before|after|another|different)\b|(?:^|\s)(?:नहीं|नही|मत|बिना|या|लेकिन|अगर|कम|ज्यादा|पहले|बाद|nahi|nahin|mat|bina|ya|lekin|agar|kam|zyada|pehle|baad)(?=\s|$)/iu;
+const safeRetrieval=s=>valid(s)&&!privateValue.test(s)&&!behaviorReservedPhrase(s)&&!uncertain.test(s)&&!/[0-9०-९₹$€£%]/u.test(s)&&!/[;:/\\]/u.test(s);
+function knowledgeSignature(s){
+ if(!safeRetrieval(s))return null;
+ let n=behaviorSpokenKey(s).replace(/[,.!?।]+/gu,' ').replace(/\s+/g,' ').trim();
+ // Match only short interrogatives, not arbitrary statements or commands.
+ if(!n||n.split(' ').length>18)return null;
+ n=n.replace(/\bhow much\b/g,'@amount').replace(/\bhow many\b/g,'@count');
+ const tokens=n.split(' ').map(w=>intentWords.get(w)??w).filter(w=>!filler.has(w)&&!glue.has(w));
+ if(tokens.length<2||tokens.length>10||!tokens.some(w=>/^@(where|when|amount|count)$/.test(w)))return null;
+ // Reordering is accepted only for a single unambiguous interrogative.
+ if(tokens.filter(w=>/^@(where|when|amount|count)$/.test(w)).length!==1||tokens.some(w=>!/^(?:@?[a-z][a-z0-9_]*|[\p{L}\p{M}]+)$/u.test(w)))return null;
+ return tokens.sort().join(' ');
+}
 export function matchBehaviorKnowledge(faq,s){
  if(!valid(s)||behaviorReservedPhrase(s)||privateValue.test(s))return -1;
  const n=behaviorSpokenKey(s),matches=[];
  for(const [i,f] of faq.entries())if([f.question,...(f.aliases||[])].some(v=>behaviorSpokenKey(v)===n))matches.push(i);
- return matches.length===1?matches[0]:-1;
+ if(matches.length)return matches.length===1?matches[0]:-1;
+ const signature=knowledgeSignature(s);
+ if(!signature)return -1;
+ // All configured entries participate in ambiguity checks, even those
+ // whose owner has not enabled approximate matching.
+ const candidates=[];
+ for(const [i,f] of faq.entries())if([f.question,...(f.aliases||[])].some(v=>knowledgeSignature(v)===signature))candidates.push(i);
+ return candidates.length===1&&faq[candidates[0]].retrievalVersion===1?candidates[0]:-1;
 }
 export const safeBehaviorKnowledgeAlias=s=>valid(s)&&!privateValue.test(s)&&!behaviorReservedPhrase(s)&&!!behaviorSpokenKey(s);

@@ -85,17 +85,17 @@ export function validateBehaviorConfig(v){
   !Array.isArray(v.questions)||v.questions.length>20||!Array.isArray(v.faq)||v.faq.length>20)fail('config');
  const previous=new Map(),questions=v.questions.map(q=>validateQuestion(q,previous)),faqKeys=new Set();
  const faq=v.faq.map(f=>{
-  const hasAliases=Object.hasOwn(f||{},'aliases');
-  if(!exact(f,hasAliases?['question','answer','aliases']:['question','answer']))fail('faq');
+  const hasAliases=Object.hasOwn(f||{},'aliases'),retrieval=Object.hasOwn(f||{},'retrievalVersion');
+  if(!exact(f,['question','answer',...(hasAliases?['aliases']:[]),...(retrieval?['retrievalVersion']:[])])||retrieval&&f.retrievalVersion!==1)fail('faq');
   const question=text(f.question,250,'faq_question'),answer=text(f.answer,450,'faq_answer');
   if(faqKeys.has(key(question))||stop.has(key(question))||done.has(key(question))||skip.has(key(question)))fail('faq_question');
   faqKeys.add(key(question));
   // Preserve byte-for-byte canonical JSON for saved versions with no aliases.
-  if(!hasAliases)return {question,answer};
+  if(!hasAliases)return {question,answer,...(retrieval?{retrievalVersion:1}:{})};
   if(!Array.isArray(f.aliases)||f.aliases.length<1||f.aliases.length>12)fail('faq_aliases');
   const aliases=f.aliases.map(a=>text(a,160,'faq_alias'));
   if(aliases.some(a=>!safeBehaviorKnowledgeAlias(a)))fail('faq_alias');
-  return {question,answer,aliases};
+  return {question,answer,aliases,...(retrieval?{retrievalVersion:1}:{})};
  });
  if(faq.some(f=>f.aliases)){
   const spoken=new Set();

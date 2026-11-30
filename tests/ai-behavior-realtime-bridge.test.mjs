@@ -78,3 +78,21 @@ test('wrong carrier account, corrupt cached bytes and revoked permission cannot 
  const c=await fixture();await c.start();await c.begin();c.permission(false);await c.bridge.tick();
  assert.equal(c.s.at(-1).event,'end');c.advance(5000);await c.bridge.tick();assert.equal(c.finished[0].billedAudioSeconds,null);
 });
+
+test('late finalized STOP and DTMF opt-out override graceful close even when billing is unknown',async()=>{
+ const f=await fixture();await f.start();await f.begin();await f.played();
+ await f.final(0,'yes');await f.plivo('clearedAudio');await f.played();
+ assert.equal(f.s.at(-1).event,'end');
+ await f.final(1,'Please do not call me again');
+ await f.plivo('dtmf',{dtmf:{track:'inbound',digit:'2'}});
+ assert.equal(f.stops(),1);assert.equal(f.commits.length,1);
+ await f.sarvam('session.end',{request_id:'wrong',audio_duration_s:0});
+ assert.equal(f.finished[0].status,'opted_out');assert.equal(f.finished[0].providerBillingVerified,false);
+});
+test('all legacy recorded opt-out phrases are also enforced by the live bridge',async()=>{
+ const f=await fixture();await f.start();await f.begin();await f.played();
+ await f.final(0,'कॉल मत');
+ assert.equal(f.stops(),1);assert.equal(f.commits.length,0);
+ await f.sarvam('session.end',{request_id:'synthetic-stt',audio_duration_s:0});
+ assert.equal(f.finished[0].status,'opted_out');
+});
