@@ -74,6 +74,9 @@ jobs:
           else
             echo "::error::Unsupported operation"; exit 1
           fi
+      - name: Install independent custom behavior review and private audio assets (no calling activation)
+        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_ai_behavior_voice_upgrade'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0044_ai_behavior_voice.sql
       - name: Install immutable custom AI behavior versions (no calling activation)
         if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_ai_behavior_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0043_ai_behavior_versions.sql
@@ -249,6 +252,7 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0038_school_audio_preparation.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0039_whatsapp_platform.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0043_ai_behavior_versions.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0044_ai_behavior_voice.sql
       - name: Initialize NEW AR3D Calling Shared CRM D1 database
         if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: |

@@ -6,7 +6,8 @@ function customBehaviorPanel(tenantId,content){
  content.append(card);
  const status=node('p',{class:'note',role:'status',text:'Loading custom agents…'}),list=node('select',{class:'field','aria-label':'Saved custom agents'});
  const history=node('select',{class:'field','aria-label':'Custom behavior version'});
- const editor=div('stack'),form=div('stack'),result=div('card'),preview=div('stack');
+ const editor=div('stack'),form=div('stack'),result=div('card'),preview=div('stack'),voiceBox=div('stack');
+ let savedVersion=null;
  const modeHelp=node('p',{class:'muted'}),historyNote=node('p',{class:'muted'});
  const options=(label,entries)=>node('select',{class:'field','aria-label':label},entries.map(([value,label])=>node('option',{value,text:label})));
  const field=(label,max,placeholder='')=>node('input',{class:'field',type:'text','aria-label':label,maxlength:String(max),placeholder});
@@ -26,14 +27,14 @@ function customBehaviorPanel(tenantId,content){
  let agents=[],activeId='',selectedRevision=0,latestRevision=0,copyMode=false,dirty=false,busy=false,hasEditor=false,questionRows=[],faqRows=[];
  const connected=()=>card.isConnected&&content.isConnected;
  const readOnly=()=>selectedRevision>0&&selectedRevision!==latestRevision&&!copyMode;
- function dirtyEdit(){dirty=true;result.replaceChildren();syncControls()}
+ function dirtyEdit(){dirty=true;result.replaceChildren();voiceBox.replaceChildren();syncControls()}
  function canDiscard(){return !dirty||confirm('Discard unsaved custom AI behavior changes?')}
  function work(task){
   if(busy||!connected())return;
   busy=true;syncControls();
   return Promise.resolve().then(task).catch(e=>{if(connected())status.textContent='Could not complete action: '+e.message}).finally(()=>{busy=false;if(connected())syncControls()});
  }
- const create=btn('Create custom behavior',()=>{if(busy||!canDiscard())return;activeId='';selectedRevision=0;latestRevision=0;copyMode=false;list.value='';history.replaceChildren();show(defaultConfig());dirty=true;status.textContent='Enter your business category and purpose, then save the new draft.';syncControls()},true);
+ const create=btn('Create custom behavior',()=>{if(busy||!canDiscard())return;activeId='';selectedRevision=0;latestRevision=0;copyMode=false;savedVersion=null;list.value='';history.replaceChildren();show(defaultConfig());dirty=true;status.textContent='Enter your business category and purpose, then save the new draft.';syncControls()},true);
  const refresh=btn('Refresh custom agents',()=>{if(!canDiscard())return;return work(async()=>{await loadAgents();if(!connected())return;if(activeId&&agents.some(x=>x.id===activeId))await loadVersion(activeId);else clearEditor()})},true);
  const save=btn('Save custom behavior version',()=>work(async()=>{
   if(!hasEditor||readOnly())return;
@@ -58,6 +59,10 @@ function customBehaviorPanel(tenantId,content){
  const addFaq=btn('Add approved FAQ',()=>{
   if(busy||readOnly()||faqRows.length>=20)return;
   appendFaq({question:'',answer:''});renderFaqs();dirtyEdit();
+ },true);
+ const openVoice=btn('Open saved voice and review',()=>{
+  if(!savedVersion||dirty||busy)return;
+  voiceBox.replaceChildren();customBehaviorVoicePanel(tenantId,savedVersion,voiceBox);
  },true);
  const rehearse=btn('Rehearse saved custom version',()=>work(async()=>{
   if(!activeId||!selectedRevision||dirty)return;
@@ -151,6 +156,7 @@ function customBehaviorPanel(tenantId,content){
   addFaq.disabled=locked||faqRows.length>=20||mode.value!=='conversational';
   questionRows.forEach((r,i)=>{r.up.disabled=locked||i===0;r.down.disabled=locked||i===questionRows.length-1;r.addRule.disabled=locked||r.rules.length>=12});
   rehearse.disabled=busy||!activeId||!selectedRevision||dirty;replies.disabled=busy||!selectedRevision||dirty;
+  openVoice.disabled=busy||dirty||!savedVersion;voiceBox.hidden=dirty||!savedVersion;
   modeHelp.textContent=mode.value==='announcement'?'Information is required. Remove all questions and FAQs.':
    mode.value==='conditional'?'Add at least one condition or answer-specific reply/action.':
    mode.value==='conversational'?'Add questions and/or approved FAQs. Rehearsal matches FAQs exactly; no unrestricted model or phone call is used.':
@@ -162,9 +168,9 @@ function customBehaviorPanel(tenantId,content){
   greeting.value=c.greeting;information.value=c.information;closing.value=c.closing;
   delivery.value=c.voice.delivery;style.value=c.voice.style;speaker.value=c.voice.speaker;pace.value=String(c.voice.pace);pause.value=String(c.voice.pauseMs);barge.checked=c.voice.bargeIn;
   c.questions.forEach(appendQuestion);c.faq.forEach(appendFaq);renderQuestions();renderFaqs();
-  replies.value='';result.replaceChildren();dirty=false;syncControls();
+  replies.value='';result.replaceChildren();voiceBox.replaceChildren();dirty=false;syncControls();
  }
- function clearEditor(){activeId='';selectedRevision=0;latestRevision=0;copyMode=false;dirty=false;hasEditor=false;history.replaceChildren();list.value='';syncControls()}
+ function clearEditor(){savedVersion=null;voiceBox.replaceChildren();activeId='';selectedRevision=0;latestRevision=0;copyMode=false;dirty=false;hasEditor=false;history.replaceChildren();list.value='';syncControls()}
  async function loadAgents(){
   const r=await api(endpoint+query);if(!connected())return;
   agents=r.agents;list.replaceChildren(node('option',{value:'',text:'Select a saved custom agent'}),...agents.map(a=>node('option',{value:a.id,text:a.name+' · '+a.category+' · r'+a.revision})));
@@ -178,7 +184,7 @@ function customBehaviorPanel(tenantId,content){
   list.value=id;history.replaceChildren(...r.history.map(v=>node('option',{value:String(v.revision),text:'Version '+v.revision+' · '+v.digest.slice(0,10)})));
   history.value=String(selectedRevision);
   historyNote.textContent=selectedRevision===latestRevision?'Latest saved draft version '+selectedRevision+'. Changes create a new immutable version.':'Historical version '+selectedRevision+' (read only).';
-  show(r.version.config);
+  savedVersion=r.version;show(r.version.config);
  }
  list.addEventListener('change',()=>{
   const id=list.value;
@@ -199,11 +205,11 @@ function customBehaviorPanel(tenantId,content){
   lab('Custom AI greeting',greeting),lab('Information to speak',information),
   title('Questions — up to 20','h4'),node('p',{class:'muted',text:'Give each answer a unique field name. Conditions may refer only to an earlier question. Never request PINs, OTPs, passwords or private account details.'}),
   questions,addQuestion,title('Approved questions and answers','h4'),faqs,addFaq,lab('Custom AI closing',closing),
-  title('Voice preferences','h4'),node('p',{class:'note',text:'These preferences are stored and versioned. Actual Sarvam voice generation, compatible speaker selection and live interruption support require the separate voice integration.'}),
+  title('Voice preferences','h4'),node('p',{class:'note',text:'These preferences are versioned. Open saved voice and review to upload or generate static MP3 clips with the selected speaker. Live interruption support is still separate.'}),
   div('formrow',lab('Voice delivery preference',delivery),lab('Voice speaking style',style)),lab('Requested voice identifier',speaker),
   div('formrow',lab('Voice speaking speed',pace),lab('Natural pause milliseconds',pause)),node('label',{class:'row'},[barge,'Allow customer interruptions']));
  preview.append(title('Rehearse an exact saved version','h4'),node('p',{class:'muted',text:'Use fictional answers only, one per line. Use yes/no for yes/no questions, a YYYY-MM-DD date for dates, skip for optional questions, and done after conversational FAQs.'}),lab('Fictional custom conversation answers',replies),rehearse,result);
- editor.append(div('formrow',lab('Custom behavior version',history),copy),historyNote,form,save,preview);
+ editor.append(div('formrow',lab('Custom behavior version',history),copy),historyNote,form,save,preview,openVoice,voiceBox);
  card.append(div('formrow',lab('Saved custom agents',list),create,refresh),status,editor);
  syncControls();work(loadAgents);
 }
