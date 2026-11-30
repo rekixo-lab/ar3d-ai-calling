@@ -28,12 +28,15 @@ CREATE TABLE IF NOT EXISTS razorpay_subscription_charges (
  invoice_id TEXT UNIQUE NOT NULL CHECK(substr(invoice_id,1,4)='inv_'),
  payment_id TEXT UNIQUE COLLATE NOCASE NOT NULL CHECK(substr(payment_id,1,4)='pay_'),
  order_id TEXT UNIQUE NOT NULL CHECK(substr(order_id,1,6)='order_'),
+ billing_start INTEGER NOT NULL CHECK(typeof(billing_start)='integer' AND billing_start>0),
+ billing_end INTEGER NOT NULL CHECK(typeof(billing_end)='integer' AND billing_end>billing_start),
  amount_paise INTEGER NOT NULL CHECK(typeof(amount_paise)='integer' AND amount_paise BETWEEN 100 AND 1000000000),
  purchased_seconds INTEGER NOT NULL CHECK(typeof(purchased_seconds)='integer' AND purchased_seconds BETWEEN 60 AND 6000000 AND purchased_seconds%60=0),
  paid_at TEXT NOT NULL,
  verified_at TEXT NOT NULL CHECK(verified_at>=paid_at),
  state TEXT NOT NULL DEFAULT 'captured' CHECK(state IN('captured','credited')),
  credited_at TEXT,
+ UNIQUE(subscription_id,billing_start),
  CHECK((state='captured' AND credited_at IS NULL) OR (state='credited' AND credited_at IS NOT NULL AND credited_at>=verified_at))
 );
 CREATE INDEX IF NOT EXISTS idx_razorpay_subscription_charge_history ON razorpay_subscription_charges(tenant_id,subscription_id,paid_at DESC,id);
@@ -59,7 +62,7 @@ CREATE TRIGGER IF NOT EXISTS trg_razorpay_subscription_charge_insert BEFORE INSE
  OR EXISTS(SELECT 1 FROM tenant_credit_purchases p WHERE p.id=NEW.id OR p.receipt_ref IN(NEW.payment_id,'RAZORPAY:'||upper(NEW.payment_id)))
  BEGIN SELECT RAISE(ABORT,'invalid recurring charge evidence'); END;
 CREATE TRIGGER IF NOT EXISTS trg_razorpay_subscription_charge_update BEFORE UPDATE ON razorpay_subscription_charges
- WHEN OLD.state<>'captured' OR NEW.state<>'credited' OR NEW.id<>OLD.id OR NEW.subscription_id<>OLD.subscription_id OR NEW.tenant_id<>OLD.tenant_id OR NEW.invoice_id<>OLD.invoice_id OR NEW.payment_id<>OLD.payment_id OR NEW.order_id<>OLD.order_id OR NEW.amount_paise<>OLD.amount_paise OR NEW.purchased_seconds<>OLD.purchased_seconds OR NEW.paid_at<>OLD.paid_at OR NEW.verified_at<>OLD.verified_at
+ WHEN OLD.state<>'captured' OR NEW.state<>'credited' OR NEW.id<>OLD.id OR NEW.subscription_id<>OLD.subscription_id OR NEW.tenant_id<>OLD.tenant_id OR NEW.invoice_id<>OLD.invoice_id OR NEW.payment_id<>OLD.payment_id OR NEW.order_id<>OLD.order_id OR NEW.billing_start<>OLD.billing_start OR NEW.billing_end<>OLD.billing_end OR NEW.amount_paise<>OLD.amount_paise OR NEW.purchased_seconds<>OLD.purchased_seconds OR NEW.paid_at<>OLD.paid_at OR NEW.verified_at<>OLD.verified_at
  BEGIN SELECT RAISE(ABORT,'immutable recurring charge evidence'); END;
 CREATE TRIGGER IF NOT EXISTS trg_razorpay_subscription_charge_delete BEFORE DELETE ON razorpay_subscription_charges
  BEGIN SELECT RAISE(ABORT,'immutable recurring charge evidence'); END;

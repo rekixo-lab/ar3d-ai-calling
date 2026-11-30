@@ -51,14 +51,14 @@ async function settleInvoice(db,s,v,c,vendor,fetcher,now,invoiceId,paymentId=nul
  if(existing&&(existing.subscription_id!==s.id||existing.tenant_id!==s.tenant_id||(paymentId&&existing.payment_id!==paymentId)))throw Error('subscription invoice conflict');
  if(existing?.state==='credited')return existing;
  const i=await vendor(c,'invoices/'+invoiceId,{fetcher});
- if(i?.id!==invoiceId||i.entity!=='invoice'||i.subscription_id!==s.provider_id||i.status!=='paid'||i.type!=='invoice'||!id(i.payment_id,'pay_')||(paymentId&&i.payment_id!==paymentId)||!id(i.order_id,'order_')||i.amount!==s.amount_paise||i.amount_paid!==s.amount_paise||i.amount_due!==0||i.currency!=='INR'||!Number.isSafeInteger(i.paid_at)||i.paid_at<Math.floor(Date.parse(s.created_at)/1000)||i.paid_at>Math.floor(now/1000)||!Number.isSafeInteger(i.billing_start)||!Number.isSafeInteger(i.billing_end)||i.billing_start>=i.billing_end||v.paid_count<1)throw Error('paid recurring invoice mismatch');
+ if(i?.id!==invoiceId||i.entity!=='invoice'||i.subscription_id!==s.provider_id||i.status!=='paid'||i.type!=='invoice'||!id(i.payment_id,'pay_')||(paymentId&&i.payment_id!==paymentId)||!id(i.order_id,'order_')||i.amount!==s.amount_paise||i.amount_paid!==s.amount_paise||i.amount_due!==0||i.currency!=='INR'||!Number.isSafeInteger(i.paid_at)||i.paid_at<Math.floor(Date.parse(s.created_at)/1000)||i.paid_at>Math.floor(now/1000)||!Number.isSafeInteger(i.billing_start)||!Number.isSafeInteger(i.billing_end)||i.billing_start<Math.floor(Date.parse(s.created_at)/1000)||i.billing_start>=i.billing_end||v.paid_count<1)throw Error('paid recurring invoice mismatch');
  const p=await vendor(c,'payments/'+i.payment_id,{fetcher});
  if(p?.id!==i.payment_id||p.invoice_id!==i.id||p.order_id!==i.order_id||p.status!=='captured'||p.captured!==true||p.currency!=='INR'||p.amount!==s.amount_paise||p.amount_refunded!==0||p.refund_status!==null||!Number.isSafeInteger(p.created_at)||p.created_at<Math.floor(Date.parse(s.created_at)/1000)||p.created_at>i.paid_at)throw Error('recurring capture mismatch');
  if(!existing){
-  await db.prepare("INSERT INTO razorpay_subscription_charges(id,subscription_id,tenant_id,invoice_id,payment_id,order_id,amount_paise,purchased_seconds,paid_at,verified_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM razorpay_subscription_charges WHERE subscription_id=?)<? AND NOT EXISTS(SELECT 1 FROM razorpay_subscription_charges WHERE invoice_id=?) ON CONFLICT DO NOTHING").bind(crypto.randomUUID(),s.id,s.tenant_id,i.id,p.id,i.order_id,s.amount_paise,s.purchased_seconds,iso(i.paid_at*1000),iso(now),s.id,v.paid_count,i.id).run();
+  await db.prepare("INSERT INTO razorpay_subscription_charges(id,subscription_id,tenant_id,invoice_id,payment_id,order_id,billing_start,billing_end,amount_paise,purchased_seconds,paid_at,verified_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM razorpay_subscription_charges WHERE subscription_id=?)<? AND NOT EXISTS(SELECT 1 FROM razorpay_subscription_charges WHERE invoice_id=?) ON CONFLICT DO NOTHING").bind(crypto.randomUUID(),s.id,s.tenant_id,i.id,p.id,i.order_id,i.billing_start,i.billing_end,s.amount_paise,s.purchased_seconds,iso(i.paid_at*1000),iso(now),s.id,v.paid_count,i.id).run();
  }
  let charge=await db.prepare('SELECT * FROM razorpay_subscription_charges WHERE invoice_id=?').bind(i.id).first();
- if(!charge||charge.subscription_id!==s.id||charge.tenant_id!==s.tenant_id||charge.payment_id!==p.id||charge.order_id!==i.order_id||charge.amount_paise!==s.amount_paise||charge.purchased_seconds!==s.purchased_seconds||charge.paid_at!==iso(i.paid_at*1000))throw Error('recurring charge conflict');
+ if(!charge||charge.subscription_id!==s.id||charge.tenant_id!==s.tenant_id||charge.payment_id!==p.id||charge.order_id!==i.order_id||charge.billing_start!==i.billing_start||charge.billing_end!==i.billing_end||charge.amount_paise!==s.amount_paise||charge.purchased_seconds!==s.purchased_seconds||charge.paid_at!==iso(i.paid_at*1000))throw Error('recurring charge conflict');
  if(charge.state==='captured'){
   try{await db.prepare("UPDATE razorpay_subscription_charges SET state='credited',credited_at=? WHERE id=? AND state='captured'").bind(iso(now),charge.id).run()}catch{/* Persist verified capture for later recovery. */}
  }
@@ -135,7 +135,7 @@ export async function handleSubscriptions(req,env,user,{now,fetcher,c,vendor}){
   if(d.action==='cancel'&&!terminal(x.row.status)&&!x.row.cancel_requested_at){
    const claimed=await db.prepare("UPDATE razorpay_subscriptions SET cancel_requested_at=? WHERE id=? AND tenant_id=? AND cancel_requested_at IS NULL AND status NOT IN('cancelled','completed','expired') AND "+clientSession+" RETURNING id").bind(stamp,s.id,s.tenant_id,s.tenant_id,user.id,user.token_hash,now).first();
    if(claimed){
-    await vendor(c,'subscriptions/'+s.provider_id+'/cancel',{fetcher,body:{cancel_at_cycle_end:0}});
+    await vendor(c,'subscriptions/'+s.provider_id+'/cancel',{fetcher,body:{cancel_at_cycle_end:false}});
     x=await fetchSubscription(db,await readRow(),c,vendor,fetcher,now);
    }
   }

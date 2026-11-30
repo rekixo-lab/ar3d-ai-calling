@@ -72,7 +72,7 @@ export const REQUIRED_COLUMNS = Object.freeze({
     provider_cost_reservations: Object.freeze(['tenant_id','job_id','reserved_seconds','plivo_currency','plivo_micros','sarvam_currency','sarvam_micros','created_at']),
     provider_safety_events: Object.freeze(['sequence','provider','kind','code','evidence_ref','actor','created_at']),
     razorpay_subscriptions: Object.freeze(['id','tenant_id','plan_id','account_id','provider_plan_id','amount_paise','purchased_seconds','total_count','created_by','created_at','expires_at','provider_id','checkout_url','status','cancel_requested_at','checked_at']),
-    razorpay_subscription_charges: Object.freeze(['id','subscription_id','tenant_id','invoice_id','payment_id','order_id','amount_paise','purchased_seconds','paid_at','verified_at','state','credited_at']),
+    razorpay_subscription_charges: Object.freeze(['id','subscription_id','tenant_id','invoice_id','payment_id','order_id','billing_start','billing_end','amount_paise','purchased_seconds','paid_at','verified_at','state','credited_at']),
     razorpay_monthly_plans: Object.freeze(['id','account_id','provider_plan_id','name','amount_paise','purchased_seconds','total_count','verified_at','created_by','state','retired_by','retired_at']),
     razorpay_adjustment_events: Object.freeze(['account_id','event_digest','topup_id','tenant_id','payment_id','object_id','kind','amount_paise','provider_created_at','received_at']),
     credit_packages: Object.freeze(['id','name','amount_paise','purchased_seconds','published_by','published_at','state','retired_by','retired_at']),
