@@ -67,7 +67,11 @@ export function recordBehaviorStreamMetrics(doc,metrics){
  if(!m||!['llmRequests','llmInputTokens','llmOutputTokens','llmUsageUnknown'].every(k=>Number.isSafeInteger(m[k])&&m[k]>=0&&m[k]<=1000000000))
   throw Error('behavior_stream_meter_scope_invalid');
  if(metrics?.version!==1||!['llmRequests','llmInputTokens','llmOutputTokens','llmUsageUnknown'].every(k=>Number.isSafeInteger(metrics[k])&&metrics[k]>=0&&metrics[k]<=1000000000)){
-  if(m.llmRequests>0)m.llmUsageUnknown=1;
+  if(metrics||m.llmRequests>0)m.llmUsageUnknown=1;
+  return false;
+ }
+ if(metrics.llmRequests===0&&(metrics.llmInputTokens>0||metrics.llmOutputTokens>0||metrics.llmUsageUnknown>0)){
+  m.llmRequests=0;m.llmInputTokens=metrics.llmInputTokens;m.llmOutputTokens=metrics.llmOutputTokens;m.llmUsageUnknown=1;
   return false;
  }
  if(metrics.llmRequests>0&&(metrics.llmInputTokens<1||metrics.llmOutputTokens<1)&&metrics.llmUsageUnknown===0){
