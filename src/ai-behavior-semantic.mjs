@@ -55,7 +55,7 @@ export async function selectSemanticQuestion({env,config,transcript,scope,author
       return usage?{index:null,requestCount:1,...usage,usageUnknown:0}:unknownUsage();
      const x=JSON.parse(d.choices[0].message.content);
      const index=x&&typeof x==='object'&&Object.keys(x).length===1&&Number.isInteger(x.index)&&request.candidates.some(c=>c.index===x.index)?x.index:null;
-     return usage?{index,requestCount:1,...usage,usageUnknown:0}:unknownUsage();
+     return usage?{index,requestCount:1,...usage,usageUnknown:0}:{...unknownUsage(),index};
     })(),
     new Promise(resolve=>{timeout=setTimeout(()=>{controller.abort();resolve(unknownUsage())},900)})
    ]);
