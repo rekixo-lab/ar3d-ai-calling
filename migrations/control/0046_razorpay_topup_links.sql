@@ -60,13 +60,13 @@ CREATE TRIGGER IF NOT EXISTS trg_razorpay_link_delete BEFORE DELETE ON razorpay_
 -- terminal link can be cancelled. The paid transition belongs to the system.
 CREATE TRIGGER IF NOT EXISTS trg_razorpay_topup_guard BEFORE UPDATE ON tenant_credit_topups
  WHEN OLD.state='quoted' AND (
- (NEW.state='submitted' AND (NEW.receipt_ref LIKE 'RAZORPAY:%' OR EXISTS(SELECT 1 FROM razorpay_topup_links p WHERE p.topup_id=OLD.id))
+ (NEW.state='submitted' AND (NEW.receipt_ref LIKE 'RAZORPAY:%' OR upper(substr(NEW.receipt_ref,1,4))='PAY_' OR EXISTS(SELECT 1 FROM razorpay_topup_links p WHERE p.topup_id=OLD.id))
  AND NOT EXISTS(SELECT 1 FROM razorpay_topup_links p WHERE p.topup_id=OLD.id AND p.tenant_id=OLD.tenant_id AND p.state='credited'
  AND NEW.submitted_by='system:razorpay' AND NEW.receipt_ref='RAZORPAY:'||upper(p.payment_id) AND NEW.submitted_at=p.paid_at))
  OR (NEW.state='cancelled' AND EXISTS(SELECT 1 FROM razorpay_topup_links p WHERE p.topup_id=OLD.id AND p.state<>'closed')))
  BEGIN SELECT RAISE(ABORT,'Razorpay checkout owns this quote'); END;
 CREATE TRIGGER IF NOT EXISTS trg_razorpay_purchase_guard BEFORE INSERT ON tenant_credit_purchases
- WHEN (NEW.receipt_ref LIKE 'RAZORPAY:%' OR NEW.actor='system:razorpay' OR EXISTS(SELECT 1 FROM razorpay_topup_links p WHERE p.topup_id=NEW.id))
+ WHEN (NEW.receipt_ref LIKE 'RAZORPAY:%' OR upper(substr(NEW.receipt_ref,1,4))='PAY_' OR NEW.actor='system:razorpay' OR EXISTS(SELECT 1 FROM razorpay_topup_links p WHERE p.topup_id=NEW.id))
  AND NOT EXISTS(SELECT 1 FROM razorpay_topup_links p WHERE p.topup_id=NEW.id AND p.tenant_id=NEW.tenant_id AND p.state='credited'
  AND NEW.actor='system:razorpay' AND NEW.receipt_ref='RAZORPAY:'||upper(p.payment_id) AND NEW.paid_paise=p.amount_paise
  AND NEW.purchased_seconds=p.purchased_seconds AND NEW.created_at=p.credited_at)
@@ -78,6 +78,8 @@ CREATE TRIGGER IF NOT EXISTS trg_razorpay_credit AFTER UPDATE ON razorpay_topup_
  WHEN OLD.state='captured' AND NEW.state='credited'
  BEGIN
  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM human_users WHERE id='system:razorpay' AND status='disabled' AND global_role='user') THEN RAISE(ABORT,'payment audit identity unavailable') END;
+ -- An earlier externally recorded payment may use the raw gateway ID.
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM tenant_credit_purchases WHERE receipt_ref=upper(NEW.payment_id)) THEN RAISE(ABORT,'legacy Razorpay receipt requires reconciliation') END;
  UPDATE tenant_credit_topups SET state='submitted',receipt_ref='RAZORPAY:'||upper(NEW.payment_id),submitted_by='system:razorpay',submitted_at=NEW.paid_at
  WHERE id=NEW.topup_id AND tenant_id=NEW.tenant_id AND state='quoted' AND quoted_paise=NEW.amount_paise AND requested_seconds=NEW.purchased_seconds;
  SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Razorpay quote changed') END;

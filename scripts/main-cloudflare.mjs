@@ -329,8 +329,8 @@ export const REQUIRED_RAZORPAY_TRIGGERS=Object.freeze({
  trg_razorpay_link_transition:['before update on razorpay_topup_links','new.amount_paise<>old.amount_paise',"old.state='captured' and new.state='credited'",'raise(abort'],
  trg_razorpay_link_delete:['before delete on razorpay_topup_links','raise(abort'],
  trg_razorpay_topup_guard:['before update on tenant_credit_topups',"new.submitted_by='system:razorpay'","p.state<>'closed'",'raise(abort'],
- trg_razorpay_purchase_guard:['before insert on tenant_credit_purchases',"p.state='credited'",'new.paid_paise=p.amount_paise','raise(abort'],
- trg_razorpay_credit:['after update on razorpay_topup_links',"old.state='captured' and new.state='credited'",'insert into tenant_credit_purchases','raise(abort']
+ trg_razorpay_purchase_guard:['before insert on tenant_credit_purchases',"p.state='credited'",'new.paid_paise=p.amount_paise',"upper(substr(new.receipt_ref,1,4))='pay_'",'raise(abort'],
+ trg_razorpay_credit:['after update on razorpay_topup_links',"old.state='captured' and new.state='credited'",'insert into tenant_credit_purchases','receipt_ref=upper(new.payment_id)','raise(abort']
 });
 export function checkRazorpayTriggers(records){
  const map=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\s+/g,' ')]));

@@ -176,6 +176,9 @@ export default {
     const landing=await publicLanding(req,env);
     if(landing)return landing;
     const path=new URL(req.url).pathname;
+    // Ignore all untrusted checkout return parameters. The signed webhook and
+    // independent provider reads are the only payment evidence.
+    if(path==='/app/razorpay-return'&&isGet(req))return new Response(null,{status:303,headers:{Location:'/app#wallet','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
     if(path==='/health'&&isGet(req))return json({service:'AR3D AI Calling',status:'foundation'});
     const propertyMedia=await handlePublicPropertyMedia(req,env);
     if(propertyMedia)return propertyMedia;

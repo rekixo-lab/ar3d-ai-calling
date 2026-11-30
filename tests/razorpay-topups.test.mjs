@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
+import worker from '../src/index.mjs';
 import {fixture,tid,now,at,admin,client} from './helpers/calling-fixture.mjs';
 import {handleCreditTopups} from '../src/credit-topup-routes.mjs';
 import {handleRazorpayTopup,handleRazorpayWebhook,razorpayCheckoutAvailable} from '../src/razorpay-topups.mjs';
@@ -23,9 +24,11 @@ function provider({createFailure=false}={}){
  const api=async(url,opts)=>{
   assert.equal(opts.headers.Authorization,'Basic '+btoa('rzp_live_Synthetic123:synthetic-key-secret-only'));
   assert.ok(url.startsWith('https://api.razorpay.com/v1/'));
+  assert.equal(opts.redirect,'manual');
   if(opts.method==='POST'){
    posts++;assert.equal(url,'https://api.razorpay.com/v1/payment_links');
    const body=JSON.parse(opts.body);assert.equal(body.amount,12345);assert.equal(body.currency,'INR');assert.equal(body.reference_id,id);assert.equal(body.accept_partial,false);
+   assert.equal(body.callback_url,'https://aicalling.ar3dstudio.in/app/razorpay-return');
    assert.deepEqual(body.notify,{sms:false,email:false,whatsapp:false});assert.equal(body.reminder_enable,false);assert.equal(Object.hasOwn(body,'customer'),false);
    link={id:linkId,reference_id:id,amount:body.amount,currency:'INR',accept_partial:false,expire_by:body.expire_by,short_url:'https://rzp.io/rzp/Synthetic123',status:'created',amount_paid:0,payments:null};
    if(createFailure)throw Error('synthetic ambiguous timeout');
@@ -66,6 +69,9 @@ test('one hosted link, verified provider capture and replay-safe atomic wallet c
  const purchase=f.c.db.prepare('SELECT * FROM tenant_credit_purchases').get();assert.equal(purchase.actor,'system:razorpay');assert.equal(purchase.paid_paise,12345);
  assert.equal(f.c.db.prepare('SELECT state FROM razorpay_topup_links').get().state,'credited');
  assert.equal((await go(f,v,'refresh',actor,now+7000)).status,200);assert.equal(count(f),1);
+ const wrong=event();wrong.payload.payment.entity.id='pay_Other123';assert.equal((await hook(f,v,wrong)).status,409);
+ const returned=await worker.fetch(new Request(origin+'/app/razorpay-return?razorpay_payment_id=pay_Fake&razorpay_signature=fake'),f.env);
+ assert.equal(returned.status,303);assert.equal(returned.headers.get('Location'),'/app#wallet');assert.equal(count(f),1);
  assert.throws(()=>f.c.db.prepare("UPDATE human_users SET status='active' WHERE id='system:razorpay'").run(),/immutable/);
  assert.throws(()=>f.c.db.exec('DELETE FROM razorpay_topup_links'),/immutable/);
  }finally{f.close()}
@@ -99,5 +105,14 @@ test('unconfigured/test credentials never create live links, other tenants and d
  f.c.db.prepare("UPDATE human_sessions SET revoked_at=? WHERE user_id='client'").run(at);
  assert.equal((await go(f,v)).status,403);assert.equal(v.posts,0);assert.equal(count(f),0);
  assert.throws(()=>f.c.db.prepare("INSERT INTO tenant_credit_purchases(id,tenant_id,receipt_ref,paid_paise,purchased_seconds,previous_seconds,actor,created_at) VALUES(?,?,'RAZORPAY:PAY_FAKE',12345,6000,0,'admin',?)").run(other,tid,at),/unverified Razorpay purchase/);
+ }finally{f.close()}
+});
+
+test('raw Razorpay payment IDs cannot bypass gateway verification through manual receipts',async()=>{
+ const f=fixture(),v=provider();try{setup(f);await quote(f);
+ assert.equal((await topup(f,actor,'submit',{quotedPaise:12345,receiptRef:payId},now+1500)).status,409);
+ assert.equal((await go(f,v)).status,201);
+ for(const ref of [payId,'RAZORPAY:'+payId])assert.throws(()=>f.c.db.prepare("INSERT INTO tenant_credit_purchases(id,tenant_id,receipt_ref,paid_paise,purchased_seconds,previous_seconds,actor,created_at) VALUES(?,?,?,12345,6000,0,'admin',?)").run(other,tid,ref,at),/unverified Razorpay purchase/);
+ assert.equal(count(f),0);
  }finally{f.close()}
 });

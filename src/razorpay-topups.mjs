@@ -26,7 +26,7 @@ const report=(row,c)=>({state:row.state,checkoutUrl:row.state==='ready'&&c.enabl
 async function vendor(c,path,{body,fetcher}){
  // Only fixed Razorpay API paths, bounded read, no redirects or raw vendor
  // errors in logs. Never automatically repeat a create POST.
- const response=await fetcher('https://api.razorpay.com/v1/'+path,{method:body?'POST':'GET',headers:{Authorization:'Basic '+btoa(c.key+':'+c.pass),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(8000)});
+ const response=await fetcher('https://api.razorpay.com/v1/'+path,{method:body?'POST':'GET',headers:{Authorization:'Basic '+btoa(c.key+':'+c.pass),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual',signal:AbortSignal.timeout(8000)});
  if(!response.ok)throw Error('razorpay_api_unavailable');
  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(response,131072)));
 }
@@ -127,7 +127,7 @@ export async function handleRazorpayTopup(req,env,user,{now=Date.now(),fetcher=f
   if(!result)return json(report(row,c));
   // Unique reference_id, one writer. No customer contact details or
   // automated notifications. Provider owns card/UPI input and capture.
-  const l=await vendor(c,'payment_links',{fetcher,body:{amount:row.amount_paise,currency:'INR',accept_partial:false,upi_link:false,expire_by:row.expires_at,reference_id:row.topup_id,description:'AR3D AI Calling - '+row.purchased_seconds/60+' prepaid calling minutes',notify:{sms:false,email:false,whatsapp:false},reminder_enable:false,callback_url:'https://aicalling.ar3dstudio.in/app#credits',callback_method:'get'}});
+  const l=await vendor(c,'payment_links',{fetcher,body:{amount:row.amount_paise,currency:'INR',accept_partial:false,upi_link:false,expire_by:row.expires_at,reference_id:row.topup_id,description:'AR3D AI Calling - '+row.purchased_seconds/60+' prepaid calling minutes',notify:{sms:false,email:false,whatsapp:false},reminder_enable:false,callback_url:'https://aicalling.ar3dstudio.in/app/razorpay-return',callback_method:'get'}});
   row=await rememberLink(db,row,l);return json(report(row,c),201);
  }catch(e){
   console.error('Razorpay checkout requires reconciliation',String(e?.name||'error'));
@@ -159,7 +159,10 @@ export async function handleRazorpayWebhook(req,env,{now=Date.now(),fetcher=fetc
  try{
   const row=await read(db,l.reference_id);if(!row)return json({ignored:true});
   if(row.account_id!==c.account||row.link_id&&row.link_id!==l.id)return err('link mismatch',409);
-  if(row.state==='credited')return json({received:true,creditsAllocated:true});
+  if(row.state==='credited'){
+   if(event.event==='payment_link.paid'&&row.payment_id!==p.id)return err('payment mismatch',409);
+   return json({received:true,creditsAllocated:true});
+  }
   const next=await refreshLink(db,row,c,{now,fetcher,webhookLink:l.id,webhookPayment:event.event==='payment_link.paid'?p.id:null});
   if(event.event==='payment_link.paid'&&next.state!=='credited'&&next.state!=='captured')return err('payment verification pending',503);
   // Captured is durably recorded even if wallet allocation requires repair.
