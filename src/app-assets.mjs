@@ -330,6 +330,7 @@ function dashboard(){
   ['overview','Dashboard','grid','Client portfolio and calling credit position.'],
   ['clients','Clients','users','Client companies and sign-in invitations.'],
   ['calling','Calling Setup','phone','Internal testing and client calling approval.'],
+  ['behavior','AI Behavior','spark','Configure and review each client’s AI scripts, question flow and purpose.'],
   ['wallet','Minutes & Wallet','wallet','Review exact call seconds, reconciliation and credit transactions.'],
   ['properties','My Properties','building','Manage each client’s property catalogue and campaign selections.'],
   ['whatsapp','WhatsApp','mail','Connect client WhatsApp accounts and review follow-ups.'],
@@ -362,7 +363,7 @@ function dashboard(){
  const brand=div('brand',div('brand-mark',icon('phone')),div('',node('strong',{text:'AR3D'}),node('small',{text:'AI Calling'})));
  root.append(div('layout',node('aside',{class:'sidebar'},[brand,nav,account]),main));
  let selectedCompany=null;
- const companyTabs=['calling','wallet','company','properties','whatsapp'];
+ const companyTabs=['calling','behavior','wallet','company','properties','whatsapp'];
  function chooseCompany(company,key){
   selectedCompany=company;
   for(const tab of companyTabs){
@@ -394,6 +395,7 @@ function dashboard(){
      overview:()=>adminDashboard(area,(tab,options)=>selectedCompany&&companyTabs.includes(tab)?chooseCompany(null,tab):openView(tab,options)),
      clients:()=>superAdmin(area,chooseCompany),
      calling:()=>callingAdminPanel(area,client),
+     behavior:()=>adminBehaviorPanel(area,client),
      wallet:()=>adminMinuteWallet(area,client),
      company:()=>companyAdminPanel(area,client),
      properties:()=>propertyWhatsAppAdminPanel(area,client,'properties'),
@@ -1427,7 +1429,7 @@ async function superAdmin(main,chooseCompany){
  function showClient(client){
   const jump=(key,label)=>btn(label,()=>chooseCompany(client,key),true);
   clientActions.replaceChildren(title(client.display_name,'h3'),div('formrow',jump('calling','Calling Setup'),jump('wallet','Minutes & Wallet'),
-   ...(['active','trial'].includes(client.status)?[jump('properties','My Properties'),jump('whatsapp','WhatsApp'),jump('company','Company details')]:[])));
+   ...(['active','trial'].includes(client.status)?[jump('behavior','AI Behavior'),jump('properties','My Properties'),jump('whatsapp','WhatsApp'),jump('company','Company details')]:[])));
   clientActions.hidden=false;clientActions.scrollIntoView({block:'nearest'});
   clientActions.querySelector('button').focus();
  }
@@ -2827,7 +2829,7 @@ async function adminIndustryLaunchPanel(content,tenantId){
   status.textContent='Loading School launch requests…';
   const out=await api('/v1/human/industry-launch-requests?tenantId='+encodeURIComponent(tenantId));
   if(!card.isConnected)return;
-  status.textContent=out.requests.length+' request(s). School dispatch is not connected.';
+  status.textContent=out.requests.length+' request(s). Configuration review alone does not authorize calling.';
   area.replaceChildren(...out.requests.map(r=>{
    const c=r.config||{},reference=node('textarea',{class:'field',rows:'2',maxlength:'300','aria-label':'Production review reference'}),ack=node('input',{type:'checkbox'});
    const item=div('card',title(c.name||'School Admission','h3'),node('p',{class:'muted',text:r.state.replaceAll('_',' ')+' · '+r.digest.slice(0,12)}),

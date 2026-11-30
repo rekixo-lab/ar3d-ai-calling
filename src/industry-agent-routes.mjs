@@ -1,6 +1,5 @@
-// Client-only, purpose-unapproved Multi-Industry AI Agent drafts.
-// Do not wire to calling_scripts, caller policy, campaigns, Plivo or WhatsApp.
-import {requireMembership} from './human-auth.mjs';
+// Tenant-scoped Multi-Industry AI Agent drafts. Saving a draft never enables calling.
+import {industryEditorDenied} from './industry-editor-access.mjs';
 import {INDUSTRY_NOTICE_CONTRACTS} from './industry-verified-notice.mjs';
 import {industryNoticeConnectorStatus} from './industry-notice-connectors.mjs';
 import {INDUSTRY_CODES,INDUSTRY_DRAFT_VERSION,INDUSTRY_TEMPLATES,getIndustryTemplate,
@@ -49,8 +48,8 @@ export async function handleIndustryAgentRequest(req,env,user,{now=Date.now()}={
   const data=method==='GET'?null:await jsonBody(req);
   const q=new URL(req.url).searchParams;
   const tenantId=method==='GET'?q.get('tenantId'):data.tenantId;
-  const member=await requireMembership(env.CONTROL_DB,user,tenantId,method!=='GET');
-  if(!member)return bad('forbidden',403);
+  const denied=await industryEditorDenied(env.CONTROL_DB,user,tenantId,{write:method!=='GET',now});
+  if(denied)return bad(denied.code,denied.status);
   const db=env.CONTROL_DB,at=date(now);
   if(isTemplates)return reply({
    version:INDUSTRY_DRAFT_VERSION,
