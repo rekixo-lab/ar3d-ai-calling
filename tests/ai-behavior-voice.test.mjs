@@ -4,6 +4,7 @@ import {fixture,tid,at,now,admin,client,lead,configureScriptedCampaign} from './
 import {createHmac} from 'node:crypto';
 import {handleBehaviorCallJobs} from '../src/ai-behavior-jobs-routes.mjs';
 import {fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
+import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE} from '../src/ai-behavior-queue.mjs';
 import {handleScriptedPhoneCallback,finishCampaignOptOut} from '../src/scripted-phone-pilot.mjs';
 import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
@@ -591,5 +592,64 @@ test('realtime STOP persists after revocation; missing matching provider duratio
   assert.equal((await recoverBehaviorJob(f.env,{tenantId:tid,jobId:s.id,now:now+110000,fetcher:syntheticCdr})).state,'settled');
   assert.equal(jobRow(f,s.id).result,'opted_out');
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_followups WHERE job_id=?').get(s.id).n,0);
+ }finally{f.close()}
+});
+
+test('dedicated behavior queue funds, dials and recovers one exact reviewed job with replay-safe holds',async()=>{
+ const f=fixture();try{
+  setupCallFixture(f);const {v,pack}=await approvePack(f),id=await reviewJob(f,v,pack);
+  const sent=[],consume=async(body,time,opts={})=>{
+   let ack=0,retry=0;
+   const out=await handleBehaviorQueue({queue:BEHAVIOR_TICK_QUEUE,messages:[{body,ack(){ack++},retry(){retry++}}]},f.env,{now:time,...opts});
+   assert.equal(ack,1);assert.equal(retry,0);assert.equal(out.behaviorQueue.failed,0);return out.behaviorQueue;
+  };
+  const controller=time=>({cron:'* * * * *',scheduledTime:time});
+  const network=async()=>assert.fail('unexpected provider request');
+  assert.equal((await enqueueBehaviorTick(controller(now),f.env)).queriesUsed,0);
+  f.env.BEHAVIOR_TICKS={async send(body){sent.push(body)},async sendBatch(messages){sent.push(...messages.map(m=>m.body))}};
+  assert.equal((await enqueueBehaviorTick(controller(now),f.env)).reason,'empty');
+  assert.equal(sent.length,0);
+  await releaseJob(f,id);
+  const t=now+60000;
+  assert.deepEqual(await enqueueBehaviorTick(controller(t),f.env),{queued:true,queriesUsed:1});
+  const tick=sent.shift();
+  assert.equal((await consume(tick,t,{apiFetch:network,cdrFetch:network})).planned,1);
+  const fund=sent.shift();
+  assert.deepEqual(fund,{version:1,type:'ar3d.behavior.job',slotStartMs:t,lane:'fund',tenantId:tid,jobId:id});
+  await consume(fund,t+1000,{apiFetch:network,cdrFetch:network});
+  assert.equal(jobRow(f,id).state,'funded');
+  const dial=sent.shift();assert.equal(dial.lane,'dial');assert.equal(dial.jobId,id);
+  await consume(fund,t+1500,{apiFetch:network,cdrFetch:network});
+  assert.equal(sent.length,0);assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM tenant_minute_holds WHERE job_id=?').get(id).n,1);
+  let posts=0;
+  const apiFetch=async(url,opts)=>{posts++;assert.match(url,/\/Call\/$/);assert.equal(JSON.parse(opts.body).time_limit,180);return Response.json({request_uuid:requestUuid},{status:202})};
+  await consume(dial,t+2000,{apiFetch,cdrFetch:network});
+  assert.equal(jobRow(f,id).state,'submitted');
+  await consume(dial,t+2500,{apiFetch,cdrFetch:network});assert.equal(posts,1);
+  const j=jobRow(f,id);
+  assert.equal((await handleScriptedPhoneCallback(signed(f,j,'answer'),f.env,{now:t+3000})).status,200);
+  assert.equal((await handleScriptedPhoneCallback(signed(f,j,'hangup',{Duration:'35'}),f.env,{now:t+4000})).status,204);
+  const end=t+120000;
+  assert.equal((await enqueueBehaviorTick(controller(end),f.env)).queued,true);
+  assert.equal((await consume(sent.shift(),end,{apiFetch:network,cdrFetch:network})).planned,1);
+  const recovery=sent.shift();assert.equal(recovery.lane,'recover');assert.equal(recovery.jobId,id);
+  await consume(recovery,end+1000,{apiFetch:network,cdrFetch:syntheticCdr});
+  assert.equal(jobRow(f,id).state,'settled');
+  await consume(recovery,end+2000,{apiFetch:network,cdrFetch:network});
+  assert.equal((await consume(dial,t+180000,{apiFetch:network,cdrFetch:network})).discarded,1);
+  assert.equal((await consume({...dial,extra:'not allowed'},t+3000,{apiFetch:network,cdrFetch:network})).discarded,1);
+  assert.equal((await enqueueBehaviorTick(controller(end+60000),f.env)).reason,'empty');
+  assert.equal(sent.length,0);assert.equal(posts,1);
+ }finally{f.close()}
+});
+test('behavior queue rejects foreign queues and bounds consumption of valid batched messages',async()=>{
+ const f=fixture();try{
+  setupCallFixture(f);
+  await assert.rejects(handleBehaviorQueue({queue:'ar3d-calling-whatsapp',messages:[]},f.env,{now}),/unexpected behavior queue/);
+  const body={version:1,type:'ar3d.behavior.job',slotStartMs:now,lane:'recover',tenantId:tid,jobId:crypto.randomUUID()};
+  let acks=0,retries=0,called=0;
+  const messages=Array.from({length:3},()=>({body,ack(){acks++},retry(options){assert.equal(options.delaySeconds,5);retries++}}));
+  const result=await handleBehaviorQueue({queue:BEHAVIOR_TICK_QUEUE,messages},f.env,{now,run:async(env,opts)=>{called++;assert.deepEqual(opts.jobScope,{tenantId:tid,jobId:body.jobId});assert.ok(opts.maxQueries<=40);return {state:'pending'}}});
+  assert.equal(called,1);assert.equal(acks,1);assert.equal(retries,2);assert.equal(result.behaviorQueue.retried,2);
  }finally{f.close()}
 });

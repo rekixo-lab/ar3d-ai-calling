@@ -56,6 +56,8 @@ export async function planBehaviorTick(env,{now,slot}){
  const settings=await dispatchSettings(env);
  if(settings.queryBudget<40)return {planned:0};
  const db=env.CRM_DB,available=allowedLanes(env,now),messages=[];
+ // Recover old receipts before admitting further jobs into shared capacity.
+ for(const r of await pick(db,'recover',now,MAX_RECOVER))messages.push(jobMessage(slot,'recover',r));
  if(available.includes('dial')){
   const occupied=(await db.prepare('SELECT '+sharedCapacityCount+' AS n').first())?.n;
   if(!Number.isSafeInteger(occupied)||occupied<0)throw Error('behavior_queue_capacity_invalid');
@@ -65,7 +67,6 @@ export async function planBehaviorTick(env,{now,slot}){
   for(const r of await pick(db,'dial',now,limit))messages.push(jobMessage(slot,'dial',r));
   for(const r of await pick(db,'fund',now,Math.max(0,Math.min(limit,settings.maxConcurrent-occupied))))messages.push(jobMessage(slot,'fund',r));
  }
- for(const r of await pick(db,'recover',now,MAX_RECOVER))messages.push(jobMessage(slot,'recover',r));
  if(messages.length)await env.BEHAVIOR_TICKS.sendBatch(messages.map(body=>({body,contentType:'json'})));
  return {planned:messages.length};
 }

@@ -745,3 +745,13 @@ test('automatic custom follow-ups are a guarded additive CRM upgrade',async()=>{
  await assert.rejects(inspectCloudflare({credentials:getCredentials(env),mode:'ready',template,apiFetch:cloudflareMock({controlTables:REQUIRED_TABLES.CONTROL_DB,crmTables:REQUIRED_TABLES.CRM_DB,triggers:mockTriggers.filter(t=>t.name!=='trg_behavior_followup_settled')})}),/Behavior followup safety trigger/);
  assert.equal(readFileSync('.github/workflows/deploy-production.yml','utf8').split('migrations/crm/0034_ai_behavior_followups.sql').length-1,2);
 });
+
+test('production queue configuration allows only the two approved isolated queues and bounded consumers',()=>{
+ assert.deepEqual(makeMainConfig(template,getCredentials(env)).queues,template.queues);
+ for(const mutation of [
+  q=>q.producers[1].queue='foreign-queue',
+  q=>q.consumers[1].max_concurrency=100,
+  q=>q.consumers.push({...q.consumers[1],queue:'foreign-queue'}),
+  q=>q.producers.pop(),
+ ]){const queues=structuredClone(template.queues);mutation(queues);assert.throws(()=>makeMainConfig({...template,queues},getCredentials(env)),/Unsafe/)}
+});
