@@ -1,0 +1,165 @@
+name: AR3D AI Calling - encrypted production backup
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ar3d-calling-production-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 60
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CONTROL_DB_ID: ${{ secrets.AR3D_MAIN_CONTROL_DB_ID }}
+      CRM_DB_ID: ${{ secrets.AR3D_MAIN_CRM_DB_ID }}
+      AR3D_BACKUP_ENCRYPTION_KEY_B64: ${{ secrets.AR3D_BACKUP_ENCRYPTION_KEY_B64 }}
+      AR3D_CALLING_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_CALLING_R2_ACCESS_KEY_ID }}
+      AR3D_CALLING_R2_SECRET_ACCESS_KEY: ${{ secrets.AR3D_CALLING_R2_SECRET_ACCESS_KEY }}
+      AR3D_BACKUP_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_BACKUP_R2_ACCESS_KEY_ID }}
+      AR3D_BACKUP_R2_SECRET_ACCESS_KEY: ${{ secrets.AR3D_BACKUP_R2_SECRET_ACCESS_KEY }}
+      AR3D_BACKUP_R2_BUCKET: ${{ vars.AR3D_BACKUP_R2_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check backup vault configuration without exposing secrets
+        id: config
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CONTROL_DB_ID CRM_DB_ID \
+            AR3D_BACKUP_ENCRYPTION_KEY_B64 AR3D_CALLING_R2_ACCESS_KEY_ID \
+            AR3D_CALLING_R2_SECRET_ACCESS_KEY AR3D_BACKUP_R2_ACCESS_KEY_ID \
+            AR3D_BACKUP_R2_SECRET_ACCESS_KEY AR3D_BACKUP_R2_BUCKET; do
+            if [ -z "${!name:-}" ]; then
+              echo "::notice::Production backup is awaiting the required private vault configuration: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -eq 0 ] && [[ "$AR3D_BACKUP_R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            if [ "$missing" -eq 0 ]; then
+              echo "::notice::AR3D_BACKUP_R2_BUCKET must be a valid private R2 bucket name."
+            fi
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install pinned rclone
+        if: steps.config.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSLo /tmp/rclone.zip https://downloads.rclone.org/v1.69.1/rclone-v1.69.1-linux-amd64.zip
+          unzip -q /tmp/rclone.zip -d /tmp/rclone-install
+          install -m 0755 /tmp/rclone-install/rclone-v1.69.1-linux-amd64/rclone /usr/local/bin/rclone
+          rclone version | head -n 1
+      - name: Verify exact production D1 and recordings R2 identities
+        id: schema
+        if: steps.config.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/main-cloudflare.mjs preflight
+          if ! grep -qx 'schema_state=ready' "$GITHUB_OUTPUT"; then
+            echo "::error::Production backup requires both exact Calling D1 databases to be fully migrated."
+            exit 1
+          fi
+      - name: Export the two verified production D1 databases and create encrypted backup
+        id: d1
+        if: steps.schema.outputs.schema_state == 'ready'
+        shell: bash
+        env:
+          WORK_DIR: ${{ runner.temp }}/ar3d-calling-backup-work
+          BUNDLE_DIR: ${{ runner.temp }}/ar3d-calling-backup-bundle
+          KEY_FILE: ${{ runner.temp }}/ar3d-calling-backup.key
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 0700 "$WORK_DIR" "$BUNDLE_DIR"
+          export RCLONE_CONFIG_CALLINGR2_TYPE=s3
+          export RCLONE_CONFIG_CALLINGR2_PROVIDER=Cloudflare
+          export RCLONE_CONFIG_CALLINGR2_ACCESS_KEY_ID="$AR3D_CALLING_R2_ACCESS_KEY_ID"
+          export RCLONE_CONFIG_CALLINGR2_SECRET_ACCESS_KEY="$AR3D_CALLING_R2_SECRET_ACCESS_KEY"
+          export RCLONE_CONFIG_CALLINGR2_ENDPOINT="https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
+          export RCLONE_CONFIG_CALLINGR2_REGION=auto
+          export RCLONE_CONFIG_CALLINGR2_ENV_AUTH=false
+          export RCLONE_CONFIG_BACKUPVAULT_TYPE=s3
+          export RCLONE_CONFIG_BACKUPVAULT_PROVIDER=Cloudflare
+          export RCLONE_CONFIG_BACKUPVAULT_ACCESS_KEY_ID="$AR3D_BACKUP_R2_ACCESS_KEY_ID"
+          export RCLONE_CONFIG_BACKUPVAULT_SECRET_ACCESS_KEY="$AR3D_BACKUP_R2_SECRET_ACCESS_KEY"
+          export RCLONE_CONFIG_BACKUPVAULT_ENDPOINT="https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
+          export RCLONE_CONFIG_BACKUPVAULT_REGION=auto
+          export RCLONE_CONFIG_BACKUPVAULT_ENV_AUTH=false
+          export KEY_FILE
+          python3 - <<'PY'
+          import base64, os
+          raw = base64.b64decode(os.environ["AR3D_BACKUP_ENCRYPTION_KEY_B64"], validate=True)
+          if len(raw) != 32:
+              raise SystemExit("Backup encryption key must decode to exactly 32 bytes.")
+          fd = os.open(os.environ["KEY_FILE"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+          try:
+              os.write(fd, raw)
+          finally:
+              os.close(fd)
+          del raw
+          PY
+          npx --yes wrangler@4.169.0 d1 export ar3d-calling-control --remote --config wrangler.jsonc --output "$WORK_DIR/control.sql"
+          npx --yes wrangler@4.169.0 d1 export ar3d-calling-shared-crm --remote --config wrangler.jsonc --output "$WORK_DIR/crm.sql"
+          python3 scripts/backup-r2-local.py "$WORK_DIR" "$KEY_FILE" >/dev/null
+          node scripts/backup-production.mjs create "$WORK_DIR" "$BUNDLE_DIR" "$KEY_FILE"
+          rm -rf "$WORK_DIR"
+          echo "bundle=$BUNDLE_DIR" >> "$GITHUB_OUTPUT"
+          echo "key_file=$KEY_FILE" >> "$GITHUB_OUTPUT"
+      - name: Upload only authenticated encrypted D1 and R2 backup objects
+        if: steps.d1.outputs.bundle != ''
+        shell: bash
+        env:
+          BUNDLE_DIR: ${{ steps.d1.outputs.bundle }}
+          KEY_FILE: ${{ steps.d1.outputs.key_file }}
+          RCLONE_CONFIG_BACKUPVAULT_TYPE: s3
+          RCLONE_CONFIG_BACKUPVAULT_PROVIDER: Cloudflare
+          RCLONE_CONFIG_BACKUPVAULT_ACCESS_KEY_ID: ${{ secrets.AR3D_BACKUP_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_BACKUPVAULT_SECRET_ACCESS_KEY: ${{ secrets.AR3D_BACKUP_R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_BACKUPVAULT_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_BACKUPVAULT_REGION: auto
+          RCLONE_CONFIG_BACKUPVAULT_ENV_AUTH: 'false'
+        run: |
+          set -euo pipefail
+          umask 077
+          STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+          REMOTE="backupvault:$AR3D_BACKUP_R2_BUCKET/ar3d-ai-calling/$STAMP"
+          rclone copy "$BUNDLE_DIR" "$REMOTE" --immutable --checkers 4 --transfers 4 --log-level ERROR
+          rclone check "$BUNDLE_DIR" "$REMOTE" --download --checkers 4 --log-level ERROR
+          VERIFY_DIR="$RUNNER_TEMP/ar3d-calling-backup-remote-verify"
+          mkdir -m 0700 "$VERIFY_DIR"
+          rclone copy "$REMOTE" "$VERIFY_DIR" --checkers 4 --transfers 4 --log-level ERROR
+          node scripts/backup-production.mjs verify "$VERIFY_DIR" "$KEY_FILE"
+          R2_DIR="$(node -e "const m=JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8'));process.stdout.write(m.r2.directory)" "$VERIFY_DIR/backup-manifest.json")"
+          python3 scripts/backup-r2-local.py "$VERIFY_DIR" "$KEY_FILE" --restore-from "$VERIFY_DIR/$R2_DIR" >/dev/null
+          test -n "$(find "$VERIFY_DIR" -maxdepth 1 -type d -name 'restored-*' -print -quit)"
+          echo "Encrypted D1 pair and encrypted R2 objects were downloaded and independently verified."
+      - name: Remove ephemeral plaintext exports and encryption key
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          rm -rf "${{ runner.temp }}/ar3d-calling-backup-work"
+          rm -rf "${{ runner.temp }}/ar3d-calling-backup-bundle"
+          rm -rf "${{ runner.temp }}/ar3d-calling-backup-remote-verify"
+          rm -f "${{ runner.temp }}/ar3d-calling-backup.key"
+          rm -f /tmp/rclone.zip
