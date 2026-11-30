@@ -200,28 +200,29 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
     const voice=behaviorVoiceSettings(pack.config);
     if(!['bulbul:v3','bulbul:v4-flash'].includes(voice.model))return {...result,kind:'faq'};
     const characters=Array.from(result.answer).length;
-    const ttsMeta={ttsRequestCount:1,ttsCharacters:characters,ttsModel:voice.model,ttsUsageUnknown:0};
     let request;
     try{request=sarvamSpeechRequest({text:result.answer,estimatedMicros:speechEstimateMicros(result.answer,voice.model)},voice)}
-    catch{return {...result,kind:'faq',...ttsMeta,ttsUsageUnknown:1}}
+    catch{return {...result,kind:'faq'}}
+    if(!await authorize(true))return {...result,kind:'faq'};
+    const ttsMeta={ttsRequestCount:1,ttsCharacters:characters,ttsModel:voice.model,ttsUsageUnknown:0};
+    let response;
     try{
-     if(!await authorize(true))return {...result,kind:'faq',...ttsMeta};
-     const response=await fetcher('https://api.sarvam.ai/text-to-speech/stream',{method:'POST',redirect:'manual',
+     response=await fetcher('https://api.sarvam.ai/text-to-speech/stream',{method:'POST',redirect:'manual',
       headers:{'api-subscription-key':env.SARVAM_API_KEY,'Content-Type':'application/json','Accept':'audio/mulaw'},
       body:JSON.stringify(request),signal:AbortSignal.timeout(5000)});
-     const type=response.headers.get('content-type')?.split(';')[0].trim();
-     if(!response.ok||type!=='audio/mulaw'){
-      try{await response.body?.cancel()}catch{}
-      if([401,402,403].includes(response.status))await recordProviderFault(db,'sarvam',response.status,'behavior-grounded-tts:'+row.id,clock());
-      if(response.status===429||response.status===503)await signalProviderThrottle(env,'sarvam',clock());
-      return {...result,kind:'faq',...ttsMeta,ttsUsageUnknown:1};
-     }
-     const audioBytes=await readBoundedBytes(response,TELEPHONY_MAX_BYTES);
-     if(!validTelephonyAudio(audioBytes)||audioBytes.length>80000)return {...result,kind:'faq',...ttsMeta};
-     return {...result,audioBytes,...ttsMeta};
-    }catch{
+    }catch{return {...result,kind:'faq',...ttsMeta,ttsUsageUnknown:1}}
+    const type=response.headers.get('content-type')?.split(';')[0].trim();
+    if(!response.ok||type!=='audio/mulaw'){
+     try{await response.body?.cancel()}catch{}
+     if([401,402,403].includes(response.status))await recordProviderFault(db,'sarvam',response.status,'behavior-grounded-tts:'+row.id,clock());
+     if(response.status===429||response.status===503)await signalProviderThrottle(env,'sarvam',clock());
      return {...result,kind:'faq',...ttsMeta,ttsUsageUnknown:1};
     }
+    let audioBytes;
+    try{audioBytes=await readBoundedBytes(response,TELEPHONY_MAX_BYTES)}
+    catch{return {...result,kind:'faq',...ttsMeta}}
+    if(!validTelephonyAudio(audioBytes)||audioBytes.length>80000)return {...result,kind:'faq',...ttsMeta};
+    return {...result,audioBytes,...ttsMeta};
    },readClip:p=>readBehaviorPackPrompt(env,pack,p),commitTurn,recordOptOut,sendPlivo:x=>local.send(x),sendSarvam:x=>{if(!sarvam)throw Error('provider_not_connected');sarvam.send(x)},onFinish,onProviderSignal});
   local.addEventListener('message',e=>{void bridge.onPlivo(e.data).then(s=>{if(s.carrierStarted&&!connecting&&!closed)void connect()}).catch(fail)});
   local.addEventListener('error',()=>{void fail()});
