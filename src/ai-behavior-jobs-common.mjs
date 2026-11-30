@@ -70,12 +70,12 @@ export function recordBehaviorStreamMetrics(doc,metrics){
  const expected=version===2?2:1;
  if(metrics?.version!==expected||!keys.every(k=>boundedMeter(metrics[k]))){
   if(metrics||m.llmRequests>0)m.llmUsageUnknown=1;
-  if(version===2&&(metrics||m.ttsRequests>0))m.ttsUsageUnknown=1;
+  if(version===2&&(metrics||m.ttsRequests>0)){m.ttsRequests=Math.max(1,m.ttsRequests);m.ttsUsageUnknown=Math.max(1,m.ttsUsageUnknown||0);}
   return false;
  }
  if(metrics.llmRequests===0&&(metrics.llmInputTokens>0||metrics.llmOutputTokens>0||metrics.llmUsageUnknown>0)){
   m.llmRequests=0;m.llmInputTokens=metrics.llmInputTokens;m.llmOutputTokens=metrics.llmOutputTokens;m.llmUsageUnknown=1;
-  if(version===2){m.ttsRequests=metrics.ttsRequests;m.ttsV4FlashCharacters=metrics.ttsV4FlashCharacters;m.ttsV3Characters=metrics.ttsV3Characters;m.ttsUsageUnknown=metrics.ttsUsageUnknown||0}
+  if(version===2){m.ttsRequests=Math.max(metrics.ttsRequests,metrics.ttsUsageUnknown?1:0);m.ttsV4FlashCharacters=metrics.ttsV4FlashCharacters;m.ttsV3Characters=metrics.ttsV3Characters;m.ttsUsageUnknown=metrics.ttsUsageUnknown||0}
   return false;
  }
  if(metrics.llmRequests>0&&(metrics.llmInputTokens<1||metrics.llmOutputTokens<1)&&metrics.llmUsageUnknown===0){
@@ -88,7 +88,7 @@ export function recordBehaviorStreamMetrics(doc,metrics){
   if(metrics.ttsRequests>20||metrics.ttsUsageUnknown>metrics.ttsRequests||
    metrics.ttsRequests===0&&(chars!==0||metrics.ttsUsageUnknown!==0)||
    metrics.ttsRequests>0&&(chars===0||chars>metrics.ttsRequests*260)){
-   m.ttsRequests=metrics.ttsRequests;m.ttsV4FlashCharacters=metrics.ttsV4FlashCharacters;m.ttsV3Characters=metrics.ttsV3Characters;m.ttsUsageUnknown=1;
+   m.ttsRequests=Math.max(1,metrics.ttsRequests);m.ttsV4FlashCharacters=metrics.ttsV4FlashCharacters;m.ttsV3Characters=metrics.ttsV3FlashCharacters;m.ttsUsageUnknown=Math.max(1,metrics.ttsUsageUnknown);
    m.llmRequests=metrics.llmRequests;m.llmInputTokens=metrics.llmInputTokens;m.llmOutputTokens=metrics.llmOutputTokens;m.llmUsageUnknown=metrics.llmUsageUnknown;
    return false;
   }
@@ -109,7 +109,7 @@ export function parseBehaviorSession(j,row){
   !meters.every(k=>boundedMeter(m[k]))||
   m.costMeterVersion===2&&(m.ttsRequests>20||m.ttsUsageUnknown>m.ttsRequests||
    m.ttsRequests===0&&(m.ttsV4FlashCharacters+m.ttsV3Characters!==0||m.ttsUsageUnknown!==0)||
-   m.ttsRequests>0&&(m.ttsV4FlashCharacters+m.ttsV3Characters===0||m.ttsV4FlashCharacters+m.ttsV3Characters>m.ttsRequests*260)))
+   m.ttsRequests>0&&(m.ttsV4FlashCharacters+m.ttsV3Characters>m.ttsRequests*260||m.ttsV4FlashCharacters+m.ttsV3Characters===0&&m.ttsUsageUnknown===0)))
   throw Error('behavior_call_session_mismatch');
  return d;
 }
@@ -182,7 +182,7 @@ export function behaviorVoiceEvidence(j,row){
   const d=m.streamMetrics;
   let timing=null;
   const version=d?.version;
-  const groundedMetrics=version===2&&[d.ttsRequests,d.ttsV4FlashCharacters,d.ttsV3Characters,d.ttsUsageUnknown].every(metricCount)&&d.ttsRequests<=20&&d.ttsUsageUnknown<=d.ttsRequests&&(d.ttsRequests===0?d.ttsV4FlashCharacters+d.ttsV3Characters===0:d.ttsV4FlashCharacters+d.ttsV3Characters>0&&d.ttsV4FlashCharacters+d.ttsV3Characters<=d.ttsRequests*260);
+  const groundedMetrics=version===2&&[d.ttsRequests,d.ttsV4FlashCharacters,d.ttsV3Characters,d.ttsUsageUnknown].every(metricCount)&&d.ttsRequests<=20&&d.ttsUsageUnknown<=d.ttsRequests&&(d.ttsRequests===0?d.ttsV4FlashCharacters+d.ttsV3Characters===0:d.ttsV4FlashCharacters+d.ttsV3Characters<=d.ttsRequests*260&&(d.ttsV4FlashCharacters+d.ttsV3Characters>0||d.ttsUsageUnknown>0));
   if(m.streamState==='finished'&&version===m.costMeterVersion&&(version===1||groundedMetrics)&&
    [d.recognitionReadyMs,d.firstAudioMs].every(v=>v===null||metricMs(v))&&
    [d.playbackAcks,d.responseCount,d.clearAckCount].every(metricCount)&&
