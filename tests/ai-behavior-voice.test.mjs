@@ -891,3 +891,55 @@ test('grounded live reply consent is explicit and dynamic speech uses the same r
  const oldSemantic=await behaviorVoicePlan({...c,voice:legacyVoice});
  assert.match(oldSemantic.prompts[0].text,/selected public questions to find reviewed answers/);
 });
+
+test('funded grounded conversation generates one approved-FAQ paraphrase, synthesizes the selected voice and meters live TTS',async()=>{
+ const f=fixture();try{
+  f.env.SARVAM_CONVERSATION_API_KEY='synthetic-dedicated-model-key';
+  f.env.AR3D_SEMANTIC_DAILY_MAX='10';
+  f.env.AR3D_SEMANTIC_FUNDING_APPROVAL_REFERENCE='Synthetic grounded reply funding approval';
+  f.env.AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL=new Date(now+60000).toISOString();
+  const answer='The showroom is at 10 Market Road.';
+  const customConfig={...liveConfig,mode:'conversational',questions:[],
+   faq:[{question:'Where is the Metro City showroom?',answer:'The Metro City showroom is located at 10 Market Road.',retrievalVersion:3}],
+   voice:{...liveConfig.voice,semanticVersion:1,groundedRepliesVersion:1}};
+  let modelRequests=0,ttsRequests=0;
+  const fetcherOverride=async(url,options,{sarvam})=>{
+   if(url.includes('/speech-to-text-realtime/ws?'))return {status:101,webSocket:sarvam};
+   if(url==='https://api.sarvam.ai/v1/chat/completions'){
+    modelRequests++;assert.equal(options.headers['api-subscription-key'],f.env.SARVAM_CONVERSATION_API_KEY);
+    const body=JSON.parse(options.body);
+    assert.ok(body.messages[1].content.includes('Metro City showroom'));
+    assert.ok(body.messages[1].content.includes('The Metro City showroom is located at 10 Market Road.'));
+    assert.ok(!options.body.includes(tid));
+    return Response.json({model:'sarvam-105b-conversations',usage:{prompt_tokens:44,completion_tokens:13,total_tokens:57},
+     choices:[{finish_reason:'stop',message:{content:JSON.stringify({kind:'answer',index:0,answer})}}]});
+   }
+   if(url==='https://api.sarvam.ai/text-to-speech/stream'){
+    ttsRequests++;assert.equal(options.headers['api-subscription-key'],f.env.SARVAM_API_KEY);
+    const body=JSON.parse(options.body);assert.equal(body.model,'bulbul:v4-flash');
+    assert.equal(body.output_audio_codec,'mulaw');assert.equal(body.speech_sample_rate,8000);assert.equal(body.text,answer);
+    return new Response(syntheticMulaw,{headers:{'content-type':'audio/mulaw'}});
+   }
+   assert.fail('unexpected grounded voice provider request '+url);
+  };
+  const stream=await liveFixture(f,undefined,{maxSeconds:180,customConfig,fetcherOverride});
+  const before=stream.checkpoint();
+  stream.sendSarvam('transcript.final',{utterance_idx:0,text:'Where is the Metro City showroom located?'});
+  await until(()=>stream.checkpoint()!==before,'grounded generated voice checkpoint');
+  assert.equal(modelRequests,1);assert.equal(ttsRequests,1);
+  const generated=stream.plivo.sent.filter(x=>x.event==='playAudio');
+  assert.ok(generated.length>0);
+  assert.equal(generated.at(-1).media.contentType,'audio/x-mulaw');
+  assert.equal(generated.at(-1).media.sampleRate,8000);
+  assert.equal(stream.doc().phoneMeta.costMeterVersion,2);
+  stream.plivo.close();
+  await until(()=>stream.sarvam.sent.some(x=>x.event==='end'),'graceful Sarvam end request');
+  stream.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0});
+  await until(()=>stream.doc().phoneMeta.streamState==='finished','grounded voice usage persisted');
+  const meter=stream.doc().phoneMeta;
+  assert.equal(meter.llmRequests,1);assert.equal(meter.llmInputTokens,44);assert.equal(meter.llmOutputTokens,13);
+  assert.equal(meter.llmUsageUnknown,0);assert.equal(meter.ttsRequests,1);
+  assert.equal(meter.ttsV4FlashCharacters,Array.from(answer).length);
+  assert.equal(meter.ttsV3Characters,0);assert.equal(meter.ttsUsageUnknown,0);
+ }finally{f.close()}
+});
