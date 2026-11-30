@@ -196,7 +196,7 @@ export function behaviorVoiceEvidence(j,row){
   }
   return {mode:'realtime',state:m.streamState,reason:streamReasons.has(m.streamResult)?m.streamResult:null,
    interruptions:metricCount(m.streamInterruptions)?m.streamInterruptions:null,
-   providerBillingVerified:m.streamState==='finished'&&m.sttDurationUnknown===0,
+   providerBillingVerified:m.streamState==='finished'&&m.sttDurationUnknown===0&&m.llmUsageUnknown===0&&(m.costMeterVersion!==2||m.ttsUsageUnknown===0),
    recognizedAudioMs:m.streamState==='finished'&&m.sttDurationUnknown===0&&metricMs(m.sttAudioMs)?m.sttAudioMs:null,timing};
  }catch{return null}
 }
