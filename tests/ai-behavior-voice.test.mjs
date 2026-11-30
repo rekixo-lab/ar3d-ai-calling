@@ -59,12 +59,19 @@ const sarvam=s=>s.budget.accounts.find(a=>a.provider==='sarvam');
 function quote(v,p){return {digest:v.digest,speechSha256:p.speechSha256,expectedMicros:p.estimatedMicros,confirm:'GENERATE_REVIEWED_STATIC_PROMPT_NO_CALLS'}}
 test('speech plan pins the same voice, typed replies, FAQs and system prompts; no customer data synthesis',async()=>{
  const q={field:'interest',text:'Interested?',type:'yes_no',choices:[],when:null,rules:[{equals:'no',reply:'Thank you for your time.',action:'end'}],retries:1,optional:false};
- const c={...config,mode:'conversational',language:'hi-en',questions:[q],faq:[{question:'Hours?',answer:'Ten to six.'}]};
+ const c={...config,mode:'conversational',language:'hi-en',questions:[q],faq:[{question:'Hours?',answer:'Ten to six.'}],voice:{...config.voice,prosodyVersion:1}};
  const p=await behaviorVoicePlan(c);
  assert.equal(p.voice.model,'bulbul:v4-flash');assert.equal(p.voice.speaker,'simran_enhi_customer');
  assert.equal(p.prompts[0].estimatedMicros,p.prompts[0].text.length*2360);
  assert.deepEqual(p.prompts.map(x=>x.id),['greeting','information','question_1','question_1_reply_1','faq_1','closing','system_optout','system_retry','system_unknown','system_more']);
- for(const prompt of p.prompts){const r=sarvamSpeechRequest(prompt,p.voice);assert.equal(r.speaker,p.voice.speaker);assert.equal(r.pace,0.95);assert.equal(r.output_audio_codec,'mp3');assert.equal(r.text,prompt.text)}
+ for(const prompt of p.prompts){const r=sarvamSpeechRequest(prompt,p.voice);assert.equal(r.speaker,p.voice.speaker);assert.equal(r.pace,0.95);assert.equal(r.temperature,0.72);assert.equal(r.output_audio_codec,'mp3');assert.equal(r.text,prompt.text)}
+ const professional=await behaviorVoicePlan({...c,voice:{...c.voice,style:'professional'}});
+ assert.equal(professional.voice.temperature,0.48);assert.notEqual(professional.prompts[0].speechSha256,p.prompts[0].speechSha256);
+ const calm=await behaviorVoicePlan({...c,voice:{...c.voice,style:'calm'}});
+ assert.equal(calm.voice.temperature,0.36);
+ const legacy=await behaviorVoicePlan({...c,voice:{...config.voice}});
+ assert.equal(legacy.voice.temperature,undefined);assert.equal(Object.hasOwn(sarvamSpeechRequest(legacy.prompts[0],legacy.voice),'temperature'),false);
+ assert.notEqual(legacy.prompts[0].speechSha256,p.prompts[0].speechSha256);
  const old=await behaviorVoicePlan({...config,voice:{...config.voice,speaker:'shubh'}});
  assert.equal(old.voice.model,'bulbul:v3');assert.equal(old.prompts[0].estimatedMicros,config.greeting.length*3540);
  assert.notEqual(old.prompts[0].speechSha256,p.prompts[0].speechSha256);
