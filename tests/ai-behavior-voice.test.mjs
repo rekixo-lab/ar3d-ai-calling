@@ -64,7 +64,11 @@ test('speech plan pins the same voice, typed replies, FAQs and system prompts; n
  assert.equal(p.voice.model,'bulbul:v4-flash');assert.equal(p.voice.speaker,'simran_enhi_customer');
  assert.equal(p.prompts[0].estimatedMicros,p.prompts[0].text.length*2360);
  assert.deepEqual(p.prompts.map(x=>x.id),['greeting','information','question_1','question_1_reply_1','faq_1','closing','system_optout','system_retry','system_unknown','system_more']);
- for(const prompt of p.prompts){const r=sarvamSpeechRequest(prompt,p.voice);assert.equal(r.speaker,p.voice.speaker);assert.equal(r.pace,0.95);assert.equal(r.output_audio_codec,'mp3');assert.equal(r.text,prompt.text)}
+ for(const prompt of p.prompts){const r=sarvamSpeechRequest(prompt,p.voice);assert.equal(r.speaker,p.voice.speaker);assert.equal(r.pace,0.95);assert.equal(r.temperature,0.72);assert.equal(r.output_audio_codec,'mp3');assert.equal(r.text,prompt.text)}
+ const professional=await behaviorVoicePlan({...c,voice:{...c.voice,style:'professional'}});
+ assert.equal(professional.voice.temperature,0.48);assert.notEqual(professional.prompts[0].speechSha256,p.prompts[0].speechSha256);
+ const calm=await behaviorVoicePlan({...c,voice:{...c.voice,style:'calm'}});
+ assert.equal(calm.voice.temperature,0.36);
  const old=await behaviorVoicePlan({...config,voice:{...config.voice,speaker:'shubh'}});
  assert.equal(old.voice.model,'bulbul:v3');assert.equal(old.prompts[0].estimatedMicros,config.greeting.length*3540);
  assert.notEqual(old.prompts[0].speechSha256,p.prompts[0].speechSha256);
