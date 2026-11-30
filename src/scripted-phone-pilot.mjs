@@ -3,6 +3,8 @@ import {providerAllowsCall} from './provider-dnd.mjs';
 // Shared phone questionnaire with a separately approved internal pilot and customer campaigns.
 import {signalProviderThrottle} from './capacity-signals.mjs';
 import {isSchoolVoiceSession,serveSchoolVoiceAudio,handleSchoolVoiceCallback} from './industry-school-voice-callback.mjs';
+import {isBehaviorCallSession} from './ai-behavior-jobs-common.mjs';
+import {serveBehaviorVoiceAudio,handleBehaviorVoiceCallback} from './ai-behavior-phone-callback.mjs';
 import {isNoticeSession} from './industry-notice-common.mjs';
 import {handleNoticeVoiceCallback} from './industry-notice-voice.mjs';
 import {resolveCrmDb,parseJsonBody,sha256hex} from './core.mjs';
@@ -887,13 +889,14 @@ export async function handleScriptedPhoneCallback(req,env,{now=Date.now(),fetche
  const control=env.CONTROL_DB;
  try{
   if(step==='industry-audio')return serveSchoolVoiceAudio(req,env,config,id,arg,now);
+  if(step==='behavior-audio')return serveBehaviorVoiceAudio(req,env,config,id,arg,now);
   if(step==='audio'){
    if(!arg?.endsWith('.mp3')||!AUDIO_PROMPTS.has(arg.slice(0,-4))||url.search)return error('not_found',404);
    // Scoped to the random pilot ID; serves prerecorded questions only.
    const row=await control.prepare('SELECT language,tenant_id,job_id,survey_json FROM scripted_phone_pilots WHERE id=? AND expires_at>? AND provider_account_id=? AND hangup_at IS NULL')
     .bind(id,now,config.authId).first();
    if(row?.job_id&&(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||env.AR3D_CAMPAIGN_SARVAM_DISCLOSURE!=='approved'))return error('not_found',404);
-   const audio=row&&!isSchoolVoiceSession(row)&&!isNoticeSession(row)?await env.RECORDINGS.get(promptKey(row.language,arg.slice(0,-4),row.job_id?row.tenant_id:null)):null;
+   const audio=row&&!isSchoolVoiceSession(row)&&!isNoticeSession(row)&&!isBehaviorCallSession(row)?await env.RECORDINGS.get(promptKey(row.language,arg.slice(0,-4),row.job_id?row.tenant_id:null)):null;
    if(!audio||audio.size<1||audio.size>ANSWER_MAX_BYTES)return error('not_found',404);
    return new Response(audio.body,{headers:{...headers,'Content-Type':'audio/mpeg','Content-Length':String(audio.size)}});
   }
@@ -907,6 +910,10 @@ export async function handleScriptedPhoneCallback(req,env,{now=Date.now(),fetche
   if(whatsapp){
    if(step!=='hangup'&&row.caller!==whatsAppSender(env))return end();
   }else if(row.caller!==config.caller)return end();
+  if(isBehaviorCallSession(row)){
+   if(row.expires_at<=now&&(step!=='hangup'||now-row.expires_at>86400000))return end();
+   return await handleBehaviorVoiceCallback(env,config,row,step,arg,params,{now,fetcher,finishOptOut:finishCampaignOptOut});
+  }
   if(isNoticeSession(row)){
    if(row.expires_at<=now&&(step!=='hangup'||now-row.expires_at>86400000))return end();
    return await handleNoticeVoiceCallback(env,config,row,step,arg,params,{now,end,xml,speak:campaignSpeak,actionUrl:(id,s)=>escapeXml(callback(config,id,s)),finishOptOut:(r,t)=>finishCampaignOptOut(env,r,t)});

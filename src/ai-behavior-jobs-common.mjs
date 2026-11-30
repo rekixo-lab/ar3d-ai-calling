@@ -83,7 +83,7 @@ export async function behaviorTerminalOutcome(env,j,row){
  // Billing never depends on current permission, active tenant or audio availability.
  // Missing/changed evidence makes the result review-only, but never drops a hold.
  const d=parseBehaviorSession(j,row);
- if(row.phase==='declined'&&d.behavior.progress.events.at(-1)?.kind==='optout')return {status:'opted_out',fields:{},skipped:[],effects:['record_opt_out']};
+ if(row.phase==='declined'&&(d.phoneMeta.keypadOptOut===true||d.behavior.progress.events.at(-1)?.kind==='optout'))return {status:'opted_out',fields:{},skipped:[],effects:['record_opt_out']};
  if(row.phase==='declined'&&row.turn===0)return {status:'declined',fields:{},skipped:[],effects:[]};
  try{
   const p=await currentBehaviorPack(env,j),r=await inspectBehaviorCall(p,d.behavior.progress);
