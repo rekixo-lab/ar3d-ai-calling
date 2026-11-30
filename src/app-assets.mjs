@@ -1162,7 +1162,7 @@ async function adminMinuteWallet(main,client=null){
   if(client)company.value=client.id;else if(d.tenants.some(t=>t.id===previous))company.value=previous;
   await select();
  };
- async function select(){detail.replaceChildren();if(company.value){const selected=company.value;const credits=div('stack'),costs=div('stack'),minutes=div('stack');detail.append(credits,costs,minutes);manualMinuteLedger(credits,selected,true);creditTopupPanel(credits,selected,true);callCostIntelligence(costs,selected);providerCostReconciliation(costs,selected);await minuteUsagePanel(minutes,selected,true)}}
+ async function select(){detail.replaceChildren();if(company.value){const selected=company.value;const credits=div('stack'),costs=div('stack'),minutes=div('stack');detail.append(credits,costs,minutes);manualMinuteLedger(credits,selected,true);creditTopupPanel(credits,selected,true);recurringSubscriptionsPanel(credits,selected,true);callCostIntelligence(costs,selected);providerCostReconciliation(costs,selected);await minuteUsagePanel(minutes,selected,true)}}
  company.addEventListener('change',()=>select().catch(asError));
  if(!client)card.append(div('formrow',lab('Search clients',search),btn('Find company',()=>find().catch(asError),true)),
   lab('Client company',company));card.append(detail);main.append(card);
@@ -1333,6 +1333,44 @@ function creditGstDraftPanel(tenantId,id){
  });
  box.append(node('p',{class:'note',text:'Domestic regular forward-charge services only. Enter accountant-reviewed details. The draft does not assign an invoice number, save billing information, or issue a tax document.'}),div('formrow',lab('Document type',kind),lab('Supplier name',supplierName),lab('Supplier GSTIN',supplierGstin),lab('Supplier address',supplierAddress),lab('Recipient name',recipientName),lab('Recipient GSTIN',recipientGstin),lab('Recipient address',recipientAddress),lab('Place of supply state code',pos),lab('SAC',sac),lab('GST %',rate)),node('label',{},confirmed,node('span',{text:' I confirm the supplied amount includes GST and the document type, tax rate and place of supply have been reviewed for domestic regular forward-charge services.'})),preview,result);
  return box;
+}
+function recurringSubscriptionsPanel(main,tenantId,admin){
+ const card=div('card',title('Monthly calling subscriptions','h3')),body=div('stack'),status=node('p',{class:'note',role:'status'}),endpoint='/v1/human/credits/subscriptions';
+ let busy=false,offset=0,hasMore=false,pending=null;
+ const cash=p=>'₹'+(p/100).toFixed(2);
+ function lock(){for(const el of card.querySelectorAll('button,input'))el.disabled=busy;prev.disabled=busy||offset===0;next.disabled=busy||!hasMore}
+ function work(fn){if(busy||!card.isConnected)return;busy=true;lock();return Promise.resolve().then(fn).catch(e=>{if(card.isConnected)status.textContent=e.message+'. Refresh before retrying; do not create or pay twice.'}).finally(()=>{busy=false;if(card.isConnected)lock()})}
+ const prev=btn('Previous subscriptions',()=>work(async()=>{offset=Math.max(0,offset-20);await load()}),true),next=btn('More subscriptions',()=>work(async()=>{offset+=20;await load()}),true);
+ async function load(){
+  const d=await api(endpoint+'?'+new URLSearchParams({tenantId,offset:String(offset)}));if(!card.isConnected)return;
+  hasMore=d.hasMore;if(pending&&d.subscriptions.some(s=>s.id===pending.id))pending=null;
+  const open=d.subscriptions.some(s=>!['cancelled','completed','expired'].includes(s.status));
+  const items=[];
+  if(!admin&&offset===0&&d.enabled&&!open)for(const p of d.plans){
+   items.push(div('card',title(p.name,'h4'),node('p',{text:cash(p.amountPaise)+' each month · '+p.purchasedSeconds/60+' minutes · '+p.totalCount+' payments maximum'}),btn('Choose recurring plan',()=>work(async()=>{
+    if(!pending){if(!confirm('Authorize '+cash(p.amountPaise)+' monthly for '+p.totalCount+' cycles maximum? Razorpay requires your separate mandate approval. Purchased credits do not expire when the cycle ends; you can cancel future charges.'))return;pending={tenantId,id:crypto.randomUUID(),action:'create',planId:p.id,amountPaise:p.amountPaise,purchasedSeconds:p.purchasedSeconds,totalCount:p.totalCount,mandateConfirmed:true}}
+    if(pending.planId!==p.id)throw Error('Refresh the earlier subscription request');
+    await api(endpoint,'POST',pending);pending=null;offset=0;await load();
+   }),true)));
+  }
+  for(const s of d.subscriptions){
+   const row=div('card',title('Subscription · '+s.status,'h4'),node('p',{text:cash(s.amountPaise)+' per month · '+s.purchasedSeconds/60+' calling minutes · '+s.totalCount+' cycles'}),node('p',{class:'muted',text:(s.providerId||s.id)+' · '+formatIst(s.createdAt)}));
+   if(s.cancelRequestedAt)row.append(node('p',{class:'note',text:'Cancellation requested. Refresh to confirm Razorpay status; do not assume future debits have stopped until confirmed.'}));
+   if(!admin&&s.checkoutUrl&&s.checkoutUrl.startsWith('https://rzp.io/'))row.append(node('a',{class:'button',href:s.checkoutUrl,target:'_blank',rel:'noopener noreferrer',text:'Authorize on Razorpay'}));
+   if(s.providerId){
+    row.append(btn('Refresh subscription and paid invoices',()=>work(async()=>{const r=await api(endpoint,'POST',{tenantId,id:s.id,action:'refresh'});await load();const x=r.reconciliation;status.textContent=x.failed||x.pending?'Some paid invoices require review or wallet allocation.':'Verified invoice records: '+x.checked+'; provider-reported paid cycles '+(x.reportedPaidCycles??0)+'.'+(x.coverageComplete===false?' Invoice list incomplete.':'')}),true));
+    if(!admin&&!s.cancelRequestedAt&&!['cancelled','completed','expired'].includes(s.status))row.append(btn('Cancel future subscription charges',()=>{if(confirm('Cancel the recurring mandate now? Previously purchased credits remain; refresh to confirm cancellation.'))return work(async()=>{await api(endpoint,'POST',{tenantId,id:s.id,action:'cancel',confirmed:true});await load()})},true));
+   }else if(admin){
+    const pid=node('input',{class:'field',type:'text',maxlength:'80','aria-label':'Verified Razorpay subscription ID'});
+    row.append(div('formrow',lab('Razorpay subscription ID',pid),btn('Recover existing subscription',()=>work(async()=>{await api(endpoint,'POST',{tenantId,id:s.id,action:'recover',providerId:pid.value.trim()});await load()}),true)));
+   }else row.append(node('p',{class:'note',text:'Creation not yet confirmed. Contact billing support instead of creating another mandate.'}));
+   items.push(row);
+  }
+  if(d.charges.length)items.push(title('Recorded monthly payments','h4'),...d.charges.map(c=>div('card',node('p',{text:cash(c.amountPaise)+' · '+c.purchasedSeconds/60+' minutes · '+c.state}),node('p',{class:'muted',text:c.invoiceId+' · '+formatIst(c.paidAt)}),...(c.state==='credited'?[creditReceiptLink(tenantId,'purchase:'+c.id)]:[]))));
+  if(d.hasMoreCharges)items.push(node('p',{class:'note',text:'Latest 50 payment records shown. Older recorded purchases remain in the ledger.'}));
+  body.replaceChildren(...items);status.textContent=d.enabled?'Razorpay recurring checkout available. Authorization alone never grants credits.':'New recurring checkout not activated. Existing subscription records remain visible.';
+ }
+ card.append(node('p',{class:'muted',text:'Each verified monthly payment allocates prepaid, non-expiring calling minutes. No separate card or UPI credentials are stored by AR3D.'}),status,body,div('formrow',btn('Refresh subscriptions',()=>work(load),true),prev,next));main.append(card);work(load);
 }
 function creditTopupPanel(main,tenantId,admin){
  const card=div('card credit-topup-panel',title('Credit purchase requests','h3')),status=node('p',{class:'note',role:'status'}),body=div('stack');
@@ -2136,7 +2174,7 @@ async function renderClient(id,content){
     });
    }
   },
-  wallet:section=>{if(d.role==='client_admin'){manualMinuteLedger(section,id,false,syncCredit,fn=>{walletRefresh=fn});creditTopupPanel(section,id,false);return minuteUsagePanel(section,id,false)}section.append(node('p',{class:'note',text:'Wallet and transaction details require Client Admin access.'}))},
+  wallet:section=>{if(d.role==='client_admin'){manualMinuteLedger(section,id,false,syncCredit,fn=>{walletRefresh=fn});creditTopupPanel(section,id,false);recurringSubscriptionsPanel(section,id,false);return minuteUsagePanel(section,id,false)}section.append(node('p',{class:'note',text:'Wallet and transaction details require Client Admin access.'}))},
   properties:section=>propertyCatalogPanel(id,section,d.role),
   whatsapp:section=>whatsappFollowupPanel(id,section,d.role),
   company:section=>clientCompanySummary(id,section,d.role,d.tenant.name)
