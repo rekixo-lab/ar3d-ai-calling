@@ -5,7 +5,7 @@ import {currentIndustryDispatchAuthorizer} from './industry-dispatch-authority.m
 import {readBoundedBytes} from './scripted-speech.mjs';
 import {approvedCampaignPhone} from './scripted-phone-pilot.mjs';
 import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
-import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,REALTIME_CALL_SECONDS,behaviorVoiceEvidence} from './ai-behavior-jobs-common.mjs';
+import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,behaviorRealtimePolicy,realtimeDurationAllowed,behaviorVoiceEvidence} from './ai-behavior-jobs-common.mjs';
 import {behaviorDispatchConfig} from './ai-behavior-dispatch.mjs';
 import {moneyBudgetConfig} from './provider-cost-reservations.mjs';
 const BASE='/v1/human/ai-behavior-jobs';
@@ -55,7 +55,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    if(!admin||!exact(d,['tenantId','action','agentId','revision'])||!uuid(d.agentId)||!Number.isInteger(d.revision)||d.revision<1||d.revision>100)return err('invalid_behavior_pack_scope');
    const p=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId:tid,agentId:d.agentId,revision:d.revision}));
    return reply({id:p.manifest.agentId,revision:p.manifest.revision,configDigest:p.manifest.configDigest,manifestDigest:p.manifestSha256,
-    category:p.config.category,purpose:p.config.purpose,mode:p.config.mode,language:p.config.language,prompts:p.manifest.entries.length,deliveryMode:realtimeBehaviorPack(p)?'realtime':'recorded',maxSeconds:realtimeBehaviorPack(p)?REALTIME_CALL_SECONDS:600,reviewReady:true,callsStarted:0});
+    category:p.config.category,purpose:p.config.purpose,mode:p.config.mode,language:p.config.language,prompts:p.manifest.entries.length,deliveryMode:realtimeBehaviorPack(p)?'realtime':'recorded',maxSeconds:realtimeBehaviorPack(p)?behaviorRealtimePolicy(env).maxSeconds:600,reviewReady:true,callsStarted:0});
   }
   if(d.action==='review'){
    if(!admin)return err('super_admin_required',403);
@@ -65,7 +65,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    const phoneConfig=await approvedCampaignPhone(env);
    if(!phoneConfig)return err('approved_carrier_setup_required',409);
    const pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId:tid,agentId:d.agentId,revision:d.revision,configDigest:d.configDigest,manifestDigest:d.manifestDigest}));
-   if(realtimeBehaviorPack(pack)&&d.maxSeconds!==REALTIME_CALL_SECONDS)return err('behavior_realtime_duration_must_be_90_seconds',409);
+   if(realtimeBehaviorPack(pack)&&!realtimeDurationAllowed(env,d.maxSeconds))return err('behavior_realtime_duration_exceeds_reviewed_capacity',409);
    const found=await db.prepare("SELECT id,mobile_e164,updated_at FROM leads l WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?)) AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)").bind(tid,JSON.stringify(d.leadIds)).all();
    const recipients=new Map(found.results.map(l=>[l.id,l])),stamp=clock(),rows=[];
    if(recipients.size!==d.leadIds.length||d.reviewExpiresAt<=stamp+d.maxSeconds*1000+30000)return err('recipient_or_review_changed',409);
@@ -85,12 +85,16 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    if(!exact(d,['tenantId','action','jobIds','confirmDialing'])||!ids(d.jobIds)||d.confirmDialing!==true)return err('invalid_behavior_release');
    const ready=await behaviorDispatchConfig(env,{now});if(!ready)return err('provider_funding_or_settlement_required',409);
    const jobIds=JSON.stringify(d.jobIds),rows=await db.prepare("SELECT * FROM ai_behavior_call_jobs WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?))").bind(tid,jobIds).all();
-   const stamp=clock(),end=Math.min(stamp+55*60000,...rows.results.map(j=>j.review_expires_at)),packages=new Set();
+   const stamp=clock(),end=Math.min(stamp+55*60000,...rows.results.map(j=>j.review_expires_at)),packages=new Map();
    if(rows.results.length!==d.jobIds.length||rows.results.some(j=>j.state!=='reviewed'||j.revoked_at!==null||end<=stamp+behaviorDeadline(j)||j.provider_account_id!==ready.config.authId||j.caller!==ready.config.caller))return err('review_or_setup_changed',409);
    for(const j of rows.results){
     if(await behaviorReviewDigest(j)!==j.review_sha256)return err('review_or_setup_changed',409);
     const key=j.agent_id+':'+j.revision+':'+j.config_sha256+':'+j.manifest_sha256;
-    if(!packages.has(key)){if(packages.size>=5)return err('release_at_most_five_distinct_agent_versions',409);const p=await currentBehaviorPack(env,j,{latest:true});if(realtimeBehaviorPack(p)&&!realtimeBudgetOkay(moneyBudgetConfig(ready.env)))return err('behavior_realtime_funding_rate_required',409);packages.add(key)}
+    if(!packages.has(key)){if(packages.size>=5)return err('release_at_most_five_distinct_agent_versions',409);const p=await currentBehaviorPack(env,j,{latest:true});packages.set(key,realtimeBehaviorPack(p))}
+    if(packages.get(key)){
+     if(!realtimeDurationAllowed(env,j.max_seconds))return err('behavior_realtime_duration_exceeds_reviewed_capacity',409);
+     if(!realtimeBudgetOkay(moneyBudgetConfig(ready.env)))return err('behavior_realtime_funding_rate_required',409);
+    }
    }
    if(!await currentIndustryDispatchAuthorizer(c,user,tid,clock()))return err('forbidden',403);
    const guard="tenant_id=? AND state='reviewed' AND revoked_at IS NULL AND review_expires_at>=? AND "+behaviorEligibility+" AND id IN(SELECT value FROM json_each(?))";
