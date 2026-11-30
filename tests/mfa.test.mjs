@@ -153,7 +153,7 @@ test('Super Admin without MFA is restricted to enrollment and receives an MFA st
 
 
 test('enabling MFA replaces the pre-enrollment session with a fresh verified session',async()=>{
-  const secret=new TextEncoder().encode('another RFC6238 test secret 123');
+  const secret=new TextEncoder().encode('12345678901234567890');
   const stored=await encryptSecret(secret,env);
   const code=await totpAt(secret,Math.floor(Date.now()/30000));
   const statements=[];
