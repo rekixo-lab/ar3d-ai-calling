@@ -31,7 +31,7 @@ export const REQUIRED_TABLES = Object.freeze({
     ...CONTROL_WHATSAPP_TABLES,...INDUSTRY_DRAFT_TABLES,...INDUSTRY_SNAPSHOT_TABLES,'ai_behavior_versions','ai_behavior_reviews','ai_behavior_audio_assets','industry_launch_requests','calling_dispatch_pause_events','school_audio_preparations','whatsapp_platform',
     'tenants','tenant_keys','project_links','tenant_numbers','tenant_audit_events',
     'human_users','tenant_memberships','human_sessions','human_invitations',
-    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','tenant_credit_topups','razorpay_topup_links','razorpay_adjustment_events','razorpay_monthly_plans','credit_packages','credit_package_orders','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control'
+    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','tenant_credit_topups','razorpay_topup_links','razorpay_adjustment_events','razorpay_monthly_plans','razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries','credit_packages','credit_package_orders','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control'
   ]),
   CRM_DB: Object.freeze([
     ...PROPERTY_TABLES,...WHATSAPP_TABLES,...INDUSTRY_CAMPAIGN_TABLES,'industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','ai_behavior_call_jobs','ai_behavior_followups',
@@ -71,6 +71,9 @@ export const REQUIRED_COLUMNS = Object.freeze({
     provider_cost_reconciliations: Object.freeze(['tenant_id','job_id','provider','currency','actual_micros','journal_id','evidence_ref','actor','created_at']),
     provider_cost_reservations: Object.freeze(['tenant_id','job_id','reserved_seconds','plivo_currency','plivo_micros','sarvam_currency','sarvam_micros','created_at']),
     provider_safety_events: Object.freeze(['sequence','provider','kind','code','evidence_ref','actor','created_at']),
+    razorpay_refund_recoveries: Object.freeze(['id','purchase_id','tenant_id','account_id','payment_id','refunded_paise','target_seconds','evidence_digest','verified_at','state','applied_delta_seconds','applied_at','applied_by']),
+    razorpay_subscriptions: Object.freeze(['id','tenant_id','plan_id','account_id','provider_plan_id','amount_paise','purchased_seconds','total_count','created_by','created_at','expires_at','provider_id','checkout_url','status','cancel_requested_at','checked_at']),
+    razorpay_subscription_charges: Object.freeze(['id','subscription_id','tenant_id','invoice_id','payment_id','order_id','billing_start','billing_end','amount_paise','purchased_seconds','paid_at','verified_at','state','credited_at']),
     razorpay_monthly_plans: Object.freeze(['id','account_id','provider_plan_id','name','amount_paise','purchased_seconds','total_count','verified_at','created_by','state','retired_by','retired_at']),
     razorpay_adjustment_events: Object.freeze(['account_id','event_digest','topup_id','tenant_id','payment_id','object_id','kind','amount_paise','provider_created_at','received_at']),
     credit_packages: Object.freeze(['id','name','amount_paise','purchased_seconds','published_by','published_at','state','retired_by','retired_at']),
@@ -339,6 +342,24 @@ export function checkCreditPackageTriggers(records){
  const map=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\s+/g,' ')]));
  for(const [name,parts] of Object.entries(REQUIRED_CREDIT_PACKAGE_TRIGGERS))if(parts.some(part=>!map.get(name)?.includes(part)))throw Error('Credit package safety trigger missing or invalid: '+name);
 }
+export const REQUIRED_RAZORPAY_SUBSCRIPTION_TRIGGERS=Object.freeze({
+ trg_razorpay_refund_recovery_insert:['before insert on razorpay_refund_recoveries','new.target_seconds=(p.purchased_seconds*new.refunded_paise)/p.paid_paise','p.tenant_id=new.tenant_id','raise(abort'],
+ trg_razorpay_refund_recovery_update:['before update on razorpay_refund_recoveries',"new.state<>'applied'",'sum(r.applied_delta_seconds)','raise(abort'],
+ trg_razorpay_refund_recovery_delete:['before delete on razorpay_refund_recoveries','raise(abort'],
+ trg_razorpay_refund_recovery_ledger:['after update on razorpay_refund_recoveries','insert into tenant_minute_ledger',"new.applied_delta_seconds>0"],
+ trg_razorpay_subscription_insert:['before insert on razorpay_subscriptions',"new.status<>'creating'","m.role='client_admin'",'raise(abort'],
+ trg_razorpay_subscription_update:['before update on razorpay_subscriptions','new.amount_paise<>old.amount_paise','new.provider_id is not old.provider_id','raise(abort'],
+ trg_razorpay_subscription_delete:['before delete on razorpay_subscriptions','raise(abort'],
+ trg_razorpay_subscription_charge_insert:['before insert on razorpay_subscription_charges','s.tenant_id=new.tenant_id','s.total_count','raise(abort'],
+ trg_razorpay_subscription_charge_update:['before update on razorpay_subscription_charges',"new.state<>'credited'",'new.payment_id<>old.payment_id','raise(abort'],
+ trg_razorpay_subscription_charge_delete:['before delete on razorpay_subscription_charges','raise(abort'],
+ trg_razorpay_subscription_credit:['after update on razorpay_subscription_charges',"old.state='captured' and new.state='credited'",'insert into tenant_credit_purchases','raise(abort']
+});
+export function checkRazorpaySubscriptionTriggers(records){
+ const map=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\s+/g,' ')]));
+ for(const [name,parts] of Object.entries(REQUIRED_RAZORPAY_SUBSCRIPTION_TRIGGERS))if(parts.some(part=>!map.get(name)?.includes(part)))throw Error('Recurring subscription safety trigger missing or invalid: '+name);
+ if(!map.get('trg_razorpay_purchase_guard')?.includes('razorpay_subscription_charges c'))throw Error('Recurring purchase guard missing');
+}
 export const REQUIRED_RAZORPAY_MONTHLY_PLAN_TRIGGERS=Object.freeze({
  trg_razorpay_monthly_plan_insert:['before insert on razorpay_monthly_plans',"new.state<>'prepared'","global_role='super_admin'",'raise(abort'],
  trg_razorpay_monthly_plan_retire:['before update on razorpay_monthly_plans','new.amount_paise<>old.amount_paise','new.total_count<>old.total_count',"new.state<>'retired'",'raise(abort'],
@@ -580,6 +601,7 @@ export function checkTables(tables, binding, mode) {
   const missing = expected.filter(name => !present.has(name));
   if(mode==='preflight'){
     const exact=names=>missing.length===names.length&&names.every(name=>missing.includes(name));
+    if(binding==='CONTROL_DB'&&exact(['razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries']))return 'control_razorpay_subscriptions_upgrade';
     if(binding==='CONTROL_DB'&&exact(['razorpay_monthly_plans']))return 'control_razorpay_monthly_upgrade';
     if(binding==='CONTROL_DB'&&exact(['razorpay_adjustment_events']))return 'control_razorpay_adjustment_upgrade';
     if(binding==='CONTROL_DB'&&exact(['credit_packages','credit_package_orders']))return 'control_credit_packages_upgrade';
@@ -689,7 +711,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
     const names = rows.map(x => x.name);
     const state = checkTables(names, binding, mode);
     modes[binding] = state;
-    if ([...messagingUpgradeStates,'control_razorpay_monthly_upgrade','control_razorpay_adjustment_upgrade','control_credit_packages_upgrade','control_razorpay_upgrade','control_credit_topup_upgrade','control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
+    if ([...messagingUpgradeStates,'control_razorpay_subscriptions_upgrade','control_razorpay_monthly_upgrade','control_razorpay_adjustment_upgrade','control_credit_packages_upgrade','control_razorpay_upgrade','control_credit_topup_upgrade','control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
          'control_script_upgrade','crm_dispatch_upgrade','ready','crm_call_intent_upgrade',
          'crm_scripted_results_upgrade','crm_industry_campaign_upgrade','crm_industry_jobs_upgrade','crm_industry_admission_upgrade','crm_industry_cdr_upgrade','crm_industry_terminal_upgrade','crm_industry_dispatch_upgrade','crm_notice_jobs_upgrade','crm_behavior_call_upgrade','crm_behavior_followup_upgrade','control_company_change_upgrade',
          'control_scripted_pilot_upgrade','control_dispatch_settings_upgrade','control_funding_settings_upgrade','control_manual_balances_upgrade','control_credit_upgrade','control_minute_ledger_upgrade','control_minute_holds_upgrade','control_provider_journal_upgrade','control_credit_purchase_upgrade','control_provider_safety_upgrade','control_provider_reserve_upgrade','control_provider_reconcile_upgrade','crm_staff_upgrade','crm_cdr_upgrade','crm_staff_cdr_upgrade'].includes(state)) {
@@ -746,6 +768,10 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_credit_package_%'");
         checkCreditPackageTriggers(triggers);
       }
+      if(binding==='CONTROL_DB'&&names.includes('razorpay_subscriptions')){
+        const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_razorpay_%'");
+        checkRazorpaySubscriptionTriggers(triggers);
+      }
       if(binding==='CONTROL_DB'&&names.includes('razorpay_monthly_plans')){
         const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_razorpay_monthly_plan_%'");
         checkRazorpayMonthlyPlanTriggers(triggers);
@@ -788,6 +814,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
       }
       for (const table of Object.keys(REQUIRED_COLUMNS[binding])) {
         if(messagingMissingTables(state).includes(table))continue;
+        if(state==='control_razorpay_subscriptions_upgrade'&&['razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries'].includes(table))continue;
         if(state==='control_razorpay_monthly_upgrade'&&table==='razorpay_monthly_plans')continue;
         if(state==='control_razorpay_adjustment_upgrade'&&table==='razorpay_adjustment_events')continue;
         if(state==='control_credit_packages_upgrade'&&['credit_packages','credit_package_orders'].includes(table))continue;
@@ -862,6 +889,7 @@ export function verifiedSchemaState(modes) {
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_industry_cdr_upgrade')return 'crm_industry_cdr_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_industry_admission_upgrade')return 'crm_industry_admission_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_industry_jobs_upgrade')return 'crm_industry_jobs_upgrade';
+  if(modes?.CONTROL_DB==='control_razorpay_subscriptions_upgrade'&&modes?.CRM_DB==='ready')return 'control_razorpay_subscriptions_upgrade';
   if(modes?.CONTROL_DB==='control_razorpay_monthly_upgrade'&&modes?.CRM_DB==='ready')return 'control_razorpay_monthly_upgrade';
   if(modes?.CONTROL_DB==='control_razorpay_adjustment_upgrade'&&modes?.CRM_DB==='ready')return 'control_razorpay_adjustment_upgrade';
   if(modes?.CONTROL_DB==='control_credit_packages_upgrade'&&modes?.CRM_DB==='ready')return 'control_credit_packages_upgrade';

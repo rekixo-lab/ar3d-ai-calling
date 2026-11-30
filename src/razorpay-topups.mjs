@@ -2,6 +2,8 @@
 // Payment Links: https://razorpay.com/docs/api/payments/payment-links/
 import {currentSuperAdminMfa,requireMembership,mutationOriginAllowed} from './human-auth.mjs';
 import {readBoundedBytes} from './scripted-speech.mjs';
+import {handleSubscriptions,subscriptionWebhook} from './razorpay-subscriptions.mjs';
+import {handleRefundRecovery,automaticRefundRecovery} from './razorpay-refund-recovery.mjs';
 const BASE='/v1/human/credits/razorpay',HOOK='/v1/provider/razorpay/webhook';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const validId=(v,prefix)=>typeof v==='string'&&v.length<=80&&new RegExp('^'+prefix+'[A-Za-z0-9]+$').test(v);
@@ -232,8 +234,11 @@ export async function handleRazorpayWebhook(req,env,{now=Date.now(),fetcher=fetc
   event=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
  }catch{return err('invalid webhook')}
  if(event?.account_id!==c.account||event.entity!=='event')return err('invalid merchant',403);
+ if(['subscription.authenticated','subscription.activated','subscription.charged','subscription.completed','subscription.updated','subscription.pending','subscription.halted','subscription.paused','subscription.resumed','subscription.cancelled'].includes(event.event)){
+  try{return await subscriptionWebhook(db,c,event,{now,fetcher,vendor})}catch{console.error('Recurring payment verification pending');return err('Recurring payment verification pending',503)}
+ }
  if(adjustmentKinds.has(event.event)){
-  try{return await recordAdjustment(db,c,event,bytes,now)}
+  try{const result=await recordAdjustment(db,c,event,bytes,now);if(!result.ok)return result;const recovery=await automaticRefundRecovery(db,env,c,event,{now,fetcher,vendor});return recovery?json({received:true,refundRecovery:recovery}):result}
   catch{console.error('Razorpay adjustment evidence unavailable');return err('adjustment evidence pending',503)}
  }
  if(!['payment_link.paid','payment_link.expired','payment_link.cancelled'].includes(event.event))return json({ignored:true});
@@ -300,4 +305,12 @@ export async function handleRazorpayMonthlyPlans(req,env,user,{now=Date.now(),fe
   row=await read();if(!same(row))return err('monthly plan changed or already prepared',409);
   return json({plan:monthlyView(row),mandateCreationEnabled:false},saved?201:200);
  }catch(e){console.error('Razorpay monthly plan verification unavailable',String(e?.name||'error'));return err('Monthly plan verification unavailable',503)}
+}
+
+export function handleRazorpaySubscriptions(req,env,user,{now=Date.now(),fetcher=fetch}={}){
+ return handleSubscriptions(req,env,user,{now,fetcher,c:config(env),vendor});
+}
+
+export function handleRazorpayRefundRecovery(req,env,user,{now=Date.now(),fetcher=fetch}={}){
+ return handleRefundRecovery(req,env,user,{now,fetcher,c:config(env),vendor});
 }
