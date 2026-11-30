@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateBehaviorConfig,runBehaviorRehearsal} from '../src/ai-behavior-core.mjs';
+const q=(field,text,type='text',extra={})=>({field,text,type,choices:[],when:null,rules:[],retries:1,optional:false,...extra});
+const config=(extra={})=>({schemaVersion:1,category:'Custom automobile business',purpose:'Test drive enquiry',name:'AI Assistant',mode:'interactive',language:'hi-en',
+ greeting:'नमस्ते, मैं आपकी AI सहायक हूँ।',information:'',questions:[q('model','Which model?')],faq:[],closing:'धन्यवाद।',
+ voice:{delivery:'hybrid',speaker:'default',style:'friendly',pace:0.95,pauseMs:450,bargeIn:true},...extra});
+test('announcement has no business questions and hybrid gives information before asking',()=>{
+ const notice=config({mode:'announcement',information:'Service is scheduled for Monday.',questions:[]});
+ const r=runBehaviorRehearsal(notice);
+ assert.equal(r.status,'completed');assert.equal(r.answersUsed,0);assert.deepEqual(r.fields,{});
+ assert.equal(r.transcript[1].text,notice.information);
+ assert.equal(r.providerRequests,0);assert.equal(r.crmMutations,0);assert.equal(r.walletCharges,0);
+ assert.throws(()=>validateBehaviorConfig({...notice,questions:[q('x','Question?')]}),/announcement_requires_information_only/);
+ const hybrid=config({mode:'hybrid',information:'Our showroom opens at ten.'});
+ const h=runBehaviorRehearsal(hybrid);
+ assert.equal(h.expectedField,'model');assert.deepEqual(h.transcript.map(t=>t.text),[hybrid.greeting,hybrid.information,hybrid.questions[0].text]);
+});
+test('conditional mode routes answers, skips irrelevant fields and emits only hypothetical actions',()=>{
+ const c=config({mode:'conditional',questions:[
+  q('interest','Interested?','yes_no',{rules:[{equals:'no',reply:'Okay.',action:'not_interested'}]}),
+  q('budget','Budget?','number',{when:{field:'interest',equals:'yes'}}),
+  q('visit','Visit?','yes_no',{rules:[{equals:'yes',reply:'Thank you.',action:'callback'}]})
+ ]});
+ const positive=runBehaviorRehearsal(c,{answers:['हाँ','1500000','yes']});
+ assert.deepEqual(positive.fields,{interest:'yes',budget:'1500000',visit:'yes'});
+ assert.deepEqual(positive.effects,['would_create_callback_task']);assert.equal(positive.status,'callback');
+ const negative=runBehaviorRehearsal(c,{answers:['नहीं']});
+ assert.equal(negative.status,'not_interested');assert.equal(negative.answersUsed,1);assert.ok(!negative.transcript.some(t=>t.text==='Budget?'));
+ const s=runBehaviorRehearsal(config({mode:'conditional',questions:[
+  q('interest','Interested?','yes_no'),q('budget','Budget?','number',{when:{field:'interest',equals:'yes'}}),q('model','Model?')
+ ]}),{answers:['no','Fictional model']});
+ assert.deepEqual(s.skipped,['budget']);assert.deepEqual(s.fields,{interest:'no',model:'Fictional model'});
+ assert.equal(s.status,'completed');
+});
+test('typed answers, retries and explicit opt out never invent or store a real outcome',()=>{
+ const c=config({questions:[q('date','Date?','date'),q('model','Model?','choice',{choices:['A','B'],optional:true})]});
+ const r=runBehaviorRehearsal(c,{answers:['2027-02-30','2027-02-28','skip']});
+ assert.deepEqual(r.fields,{date:'2027-02-28'});assert.deepEqual(r.skipped,['model']);
+ const failure=runBehaviorRehearsal(c,{answers:['bad','bad']});
+ assert.equal(failure.status,'needs_review');assert.deepEqual(failure.fields,{});assert.equal(failure.answersUsed,2);
+ const stop=runBehaviorRehearsal(c,{answers:['कॉल मत करें']});
+ assert.equal(stop.status,'opted_out');assert.deepEqual(stop.effects,['would_record_opt_out']);assert.equal(stop.crmMutations,0);
+ const repeated=config({questions:[q('choice','Choose A or B','choice',{choices:['A','B'],rules:[{equals:'A',reply:'Please confirm B.',action:'repeat'}]})]});
+ assert.deepEqual(runBehaviorRehearsal(repeated,{answers:['a','b']}).fields,{choice:'B'});
+});
+test('bounded conversational mode answers only approved FAQs and resumes the same question',()=>{
+ const c=config({mode:'conversational',questions:[q('model','Model?')],faq:[{question:'What are your hours?',answer:'Ten to six.'}]});
+ const r=runBehaviorRehearsal(c,{answers:['WHAT ARE YOUR HOURS?','Fictional model','done']});
+ assert.equal(r.status,'completed');assert.equal(r.fields.model,'Fictional model');
+ assert.ok(r.transcript.some(t=>t.speaker==='draft_ai'&&t.text==='Ten to six.'));
+ const a=runBehaviorRehearsal({...c,questions:[]},{answers:['unapproved information','unknown information']});
+ assert.equal(a.status,'needs_review');assert.deepEqual(a.effects,['would_request_human_review']);
+ assert.ok(a.transcript.every(t=>t.speaker!=='draft_ai'||!t.text.includes('unknown information')));
+});
+test('configuration rejects forward references, duplicate fields, invalid voice settings and hidden activation data',()=>{
+ const c=config();
+ for(const value of [
+  {...c,mode:'conditional'},{...c,callable:true},
+  {...c,questions:[q('first','First?','text',{when:{field:'later',equals:'yes'}}),q('later','Later?')]},
+  {...c,questions:[q('x','First?'),q('x','Duplicate?')]},
+  {...c,questions:[q('constructor','Bad?')]},
+  {...c,questions:[q('x','Bad?','choice',{choices:['Yes','YES']})]},
+  {...c,voice:{...c.voice,pace:5}},
+  {...c,voice:{...c.voice,bargeIn:'true'}},
+  {...c,mode:'announcement',questions:[]}
+ ])assert.throws(()=>validateBehaviorConfig(value),/invalid_behavior_/);
+ const c2=config({category:'Any future category',questions:Array.from({length:20},(_,i)=>q('q_'+i,'Question '+i))});
+ assert.equal(validateBehaviorConfig(c2).questions.length,20);
+ assert.throws(()=>validateBehaviorConfig({...c2,questions:[...c2.questions,q('extra','Too many')]}),/invalid_behavior_/);
+});
