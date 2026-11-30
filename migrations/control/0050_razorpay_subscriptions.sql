@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS razorpay_refund_recoveries (
  evidence_digest TEXT NOT NULL CHECK(length(evidence_digest)=64 AND evidence_digest NOT GLOB '*[^0-9a-f]*'),
  verified_at TEXT NOT NULL,
  state TEXT NOT NULL DEFAULT 'verified' CHECK(state IN('verified','applied')),
- applied_delta_seconds INTEGER CHECK(typeof(applied_delta_seconds)='integer' AND applied_delta_seconds>=0 AND applied_delta_seconds<=target_seconds),
+ applied_delta_seconds INTEGER CHECK(applied_delta_seconds IS NULL OR (typeof(applied_delta_seconds)='integer' AND applied_delta_seconds>=0 AND applied_delta_seconds<=target_seconds)),
  applied_at TEXT,
  applied_by TEXT REFERENCES human_users(id) ON DELETE RESTRICT,
  UNIQUE(purchase_id,refunded_paise),
