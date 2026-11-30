@@ -124,7 +124,7 @@ export function productionSetupActions(snapshot,audioPacks,internalLead){
    'Configure separate INDUSTRY_NOTICE_RECORD_SERVICE and INDUSTRY_NOTICE_IDENTITY_SERVICE bindings plus tenant-specific AR3D_NOTICE_ISSUER_KEYS_JSON. Verify independent keys and signed live records; no customer data is sent to the identity issuer.'),
   step('semantic_faq','Operator','Approve separately funded semantic FAQ selection',
    snapshot?.commercialControls?.semanticFundingConfigured,
-   'Configure SARVAM_CONVERSATION_API_KEY, AR3D_SEMANTIC_CONVERSATION_ENABLED, a written funding reference, daily request cap and expiry. This only selects reviewed public FAQ answers; it does not enable unrestricted answer generation.'),
+   'Configure SARVAM_CONVERSATION_API_KEY, a written funding reference, daily request cap and expiry. Eligible live conversational agents use this automatically; no extra enable flag is needed. This only selects reviewed public FAQ answers; it does not enable unrestricted answer generation.'),
   step('razorpay_live','Payment provider/operator','Verify Razorpay merchant settlement, webhook signatures and refund reconciliation',false,
    'Complete live merchant onboarding, verify successful INR settlement and signed webhook delivery, and reconcile a real refund/chargeback before accepting customer money or enabling automatic renewal.'),
   step('gst_irp_live','GST provider/operator','Verify GST IRP/GSP registration and accepted e-invoice issuance',false,
