@@ -8,6 +8,7 @@ import {createBehaviorRealtimeBridge,behaviorRealtimeRecognitionURL} from './ai-
 import {industryActorPredicate} from './industry-dispatch-authority.mjs';
 import {dispatchPausePredicate} from './calling-dispatch-pause.mjs';
 import {recordProviderFault,recordSarvamSocketFault} from './provider-safety.mjs';
+import {semanticFundingConfig,selectSemanticQuestion,claimSemanticRequest} from './ai-behavior-semantic.mjs';
 import {propertyKnowledgeSourceGuard} from './ai-behavior-property-knowledge.mjs';
 import {signalProviderThrottle} from './capacity-signals.mjs';
 const ROOT='/v1/provider/plivo/scripted-pilot/',enc=new TextEncoder();
@@ -180,7 +181,10 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
  try{
   const [client,server]=makePair();local=server;
   bridge=await createBehaviorRealtimeBridge({pack,callId:row.provider_call_id,accountId:config.authId,maxSeconds:j.max_seconds,deadlineAt:deadline,now:clock,
-   authorize,readClip:p=>readBehaviorPackPrompt(env,pack,p),commitTurn,recordOptOut,sendPlivo:x=>local.send(x),sendSarvam:x=>{if(!sarvam)throw Error('provider_not_connected');sarvam.send(x)},onFinish,onProviderSignal});
+   authorize,selectSemanticFaq:async({turn,transcript})=>{
+    if(!semanticFundingConfig(env)||queries+5>activeLimit||clock()+4000>=deadline)return null;
+    return selectSemanticQuestion({env,config:pack.config,transcript,scope:{tenantId:j.tenant_id,sessionId:row.id,turn},authorize:()=>authorize(true),now:clock(),fetcher,claim:async(...args)=>{take();return claimSemanticRequest(...args)}});
+   },readClip:p=>readBehaviorPackPrompt(env,pack,p),commitTurn,recordOptOut,sendPlivo:x=>local.send(x),sendSarvam:x=>{if(!sarvam)throw Error('provider_not_connected');sarvam.send(x)},onFinish,onProviderSignal});
   local.addEventListener('message',e=>{void bridge.onPlivo(e.data).then(s=>{if(s.carrierStarted&&!connecting&&!closed)void connect()}).catch(fail)});
   local.addEventListener('error',()=>{void fail()});
   local.addEventListener('close',()=>{if(!closed)void bridge.stop().catch(fail)});

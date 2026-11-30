@@ -65,7 +65,19 @@ export function verifyRestore(parts){
   if(run.error||run.status!==0)throw Error('Isolated '+kind+' restore failed');
  }
 }
-function usage(){throw Error('Usage: seal <control.sql> <crm.sql> <key> <archive> | verify <archive> <key> | verify-restore <archive> <key> | extract <archive> <key> <new-private-dir>')}
+// A separate strict gate verifies every current schema object, billing
+// links and privacy evidence, without writing decrypted customer SQL to disk.
+// Older archives remain inspectable but are not declared current-ready.
+export function verifyCurrentRestore(parts){
+ if(!Array.isArray(parts)||parts.length!==2||parts.some(b=>!Buffer.isBuffer(b)||!b.length||b.length>MAX))throw Error('Invalid restore parts');
+ const frames=parts.flatMap(b=>{const len=Buffer.alloc(4);len.writeUInt32BE(b.length);return [len,b]});
+ const script=fileURLToPath(new URL('./verify-current-restore.py',import.meta.url));
+ const result=spawnSync('python3',['-I',script],{input:Buffer.concat(frames),timeout:180000,maxBuffer:65536,stdio:['pipe','pipe','ignore']});
+ let evidence;try{evidence=JSON.parse(String(result.stdout||''))}catch{}
+ if(result.error||result.status!==0||evidence?.passed!==true)throw Error('Current paired restore verification failed');
+ return evidence;
+}
+function usage(){throw Error('Usage: seal <control.sql> <crm.sql> <key> <archive> | verify <archive> <key> | verify-restore <archive> <key> | verify-current-restore <archive> <key> | extract <archive> <key> <new-private-dir>')}
 function main(args){
  const [command,...a]=args;
  if(command==='seal'&&a.length===4){
@@ -75,8 +87,12 @@ function main(args){
   const result=openBackup(archive,privateFile(a[2],32));
   writeFileSync(privateDestination(a[3]),archive,{flag:'wx',mode:0o600});
   console.log('Encrypted backup saved and authenticated: '+result.manifest.createdAt);
- }else if((['verify','verify-restore'].includes(command)&&a.length===2)||(command==='extract'&&a.length===3)){
+ }else if((['verify','verify-restore','verify-current-restore'].includes(command)&&a.length===2)||(command==='extract'&&a.length===3)){
   const result=openBackup(privateFile(a[0],MAX_ARCHIVE),privateFile(a[1],32));
+  if(command==='verify-current-restore'){
+   const evidence=verifyCurrentRestore(result.parts);
+   console.log(JSON.stringify(evidence));
+  }
   if(command==='verify-restore'){
    verifyRestore(result.parts);
    console.log('Control and CRM restored in memory; required tables, integrity and foreign keys verified.');

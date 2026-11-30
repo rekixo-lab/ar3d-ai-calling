@@ -3,6 +3,8 @@ import {fundingCap} from './minute-holds.mjs';
 import {moneyBudgetConfig} from './provider-cost-reservations.mjs';
 import {resolveFundingEnv,resolvedFunding} from './provider-funding.mjs';
 import {behaviorRealtimePolicy,behaviorCallsEnabled} from './ai-behavior-jobs-common.mjs';
+import {semanticFundingConfig} from './ai-behavior-semantic.mjs';
+import {gstIrpConfig} from './credit-gst-irp.mjs';
 import {razorpayRecoveryConfigured,razorpayCheckoutAvailable} from './razorpay-topups.mjs';
 // Super Admin, current-MFA only. This endpoint is strictly read-only:
 // it never calls Plivo, creates secrets, changes CRM consent, or enables dialing.
@@ -37,9 +39,9 @@ export function buildPlivoReadinessSnapshot(env){
   ['customerDispatchSwitch',env?.AR3D_SCRIPTED_CAMPAIGNS_ENABLED==='enabled','Customer campaign switch is enabled']
  ].map(([id,present,label])=>({id,configured:Boolean(present),label}));
  const engineering=[
-  {id:'open_conversation',ready:false,label:'Unrestricted open-ended LLM conversation is not implemented. Reviewed custom AI supports bounded streaming, approved knowledge and deterministic customer controls.'},
+  {id:'open_conversation',ready:false,label:'Unrestricted open-ended LLM conversation is not implemented. Reviewed custom AI supports bounded streaming, separately funded semantic FAQ selection and deterministic customer controls.'},
   {id:'provider_dnd',ready:typeof env?.CALLING_DND_SERVICE?.fetch==='function',label:'Private carrier suppression connector configured; each commercial call requires a fresh matching decision'},
-  {id:'privacy_disaster_recovery',ready:false,label:'Production PII deletion, scheduled backup and verified restore drill are not signed off'},
+  {id:'privacy_disaster_recovery',ready:false,label:'Current paired-schema and cross-database restore verification is implemented; production PII deletion, backup scheduling and a real restore drill are not signed off'},
   {id:'billing',ready:false,label:'Razorpay hosted payments, monthly renewals, immutable credit allocation, processed-refund recovery and GST document register are implemented. Live merchant settlement, chargeback reconciliation, funding and accepted call costs still require verification.'}
  ];
  const external=[
@@ -60,7 +62,8 @@ export function buildPlivoReadinessSnapshot(env){
   realTimeConversationImplemented:false, // unrestricted open-ended LLM (legacy field)
   boundedCustomRealtimeImplemented:true,
   customRealtime:{maxConfiguredSeconds:behaviorRealtimePolicy(env).maxSeconds,callingSwitchConfigured:behaviorCallsEnabled(env),liveAudioVerified:false,liveStaffTransferImplemented:false},
-  billing:{gateway:'Razorpay',credentialsSyntacticallyConfigured:razorpayRecoveryConfigured(env),newCheckoutEnabled:razorpayCheckoutAvailable(env),recurringCheckoutConfigured:razorpayCheckoutAvailable(env)&&env.AR3D_RAZORPAY_SUBSCRIPTIONS_ENABLED==='true',automaticRefundRecoveryConfigured:env.AR3D_RAZORPAY_REFUND_RECOVERY_ENABLED==='true',recoveryQueueConfigured:typeof env.BEHAVIOR_TICKS?.send==='function',gstNumberingSwitchConfigured:env.AR3D_GST_DOCUMENTS_ENABLED==='true',merchantSettlementVerified:false,liveRenewalVerified:false,statutoryIssuanceVerified:false},
+  billing:{gateway:'Razorpay',credentialsSyntacticallyConfigured:razorpayRecoveryConfigured(env),newCheckoutEnabled:razorpayCheckoutAvailable(env),recurringCheckoutConfigured:razorpayCheckoutAvailable(env)&&env.AR3D_RAZORPAY_SUBSCRIPTIONS_ENABLED==='true',automaticRefundRecoveryConfigured:env.AR3D_RAZORPAY_REFUND_RECOVERY_ENABLED==='true',recoveryQueueConfigured:typeof env.BEHAVIOR_TICKS?.send==='function',gstNumberingSwitchConfigured:env.AR3D_GST_DOCUMENTS_ENABLED==='true',merchantSettlementVerified:false,liveRenewalVerified:false,statutoryIssuanceVerified:false,gstIrpRegistrationImplemented:true,gstIrpConfigured:!!gstIrpConfig(env||{})},
+  commercialControls:{semanticSelectionImplemented:true,semanticFundingConfigured:!!semanticFundingConfig(env||{}),privateRecordIssuerAdapterImplemented:true,privateIdentityIssuerAdapterImplemented:true,privateIssuerBindingsConfigured:typeof env?.INDUSTRY_NOTICE_RECORD_SERVICE?.fetch==='function'&&typeof env?.INDUSTRY_NOTICE_IDENTITY_SERVICE?.fetch==='function',strictPairedRestoreImplemented:true,productionBackupVerified:false,independentSecurityReviewVerified:false},
   approvedLocalCallerBinding:env?.AR3D_PLIVO_CALLER_NUMBER==='+918065491333',
   productionOriginMatched:env?.AR3D_SCRIPTED_PILOT_ORIGIN==='https://aicalling.ar3dstudio.in',
   credentialsValidatedWithProvider:false,

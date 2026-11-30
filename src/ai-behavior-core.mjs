@@ -57,14 +57,14 @@ export function validateBehaviorRecognitionKeyterms(raw){
  return terms;
 }
 function validateVoice(v){
- const consentAudio=Object.hasOwn(v||{},'consentCompany'),stream=Object.hasOwn(v||{},'streamAudio'),streamConsent=Object.hasOwn(v||{},'streamConsentVersion'),prosody=Object.hasOwn(v||{},'prosodyVersion'),recognition=Object.hasOwn(v||{},'recognitionKeyterms'),controlReply=Object.hasOwn(v||{},'controlReplyVersion');
- const keys=['delivery','speaker','style','pace','pauseMs','bargeIn',...(consentAudio?['consentCompany']:[]),...(stream?['streamAudio']:[]),...(streamConsent?['streamConsentVersion']:[]),...(prosody?['prosodyVersion']:[]),...(recognition?['recognitionKeyterms']:[]),...(controlReply?['controlReplyVersion']:[])];
- if(!exact(v,keys)||controlReply&&v.controlReplyVersion!==1||stream&&(v.streamAudio!=='mulaw8k'||v.delivery!=='live')||streamConsent&&(!stream||!consentAudio||v.streamConsentVersion!==1)||prosody&&v.prosodyVersion!==1||recognition&&(!streamConsent||!stream||v.delivery!=='live')||
+ const consentAudio=Object.hasOwn(v||{},'consentCompany'),stream=Object.hasOwn(v||{},'streamAudio'),streamConsent=Object.hasOwn(v||{},'streamConsentVersion'),prosody=Object.hasOwn(v||{},'prosodyVersion'),recognition=Object.hasOwn(v||{},'recognitionKeyterms'),controlReply=Object.hasOwn(v||{},'controlReplyVersion'),semantic=Object.hasOwn(v||{},'semanticVersion');
+ const keys=['delivery','speaker','style','pace','pauseMs','bargeIn',...(consentAudio?['consentCompany']:[]),...(stream?['streamAudio']:[]),...(streamConsent?['streamConsentVersion']:[]),...(prosody?['prosodyVersion']:[]),...(recognition?['recognitionKeyterms']:[]),...(controlReply?['controlReplyVersion']:[]),...(semantic?['semanticVersion']:[])];
+ if(!exact(v,keys)||semantic&&(!streamConsent||!stream||v.delivery!=='live'||v.semanticVersion!==1)||controlReply&&v.controlReplyVersion!==1||stream&&(v.streamAudio!=='mulaw8k'||v.delivery!=='live')||streamConsent&&(!stream||!consentAudio||v.streamConsentVersion!==1)||prosody&&v.prosodyVersion!==1||recognition&&(!streamConsent||!stream||v.delivery!=='live')||
   !['mp3','generated','live','hybrid'].includes(v.delivery)||
   !['friendly','professional','calm'].includes(v.style)||
   typeof v.pace!=='number'||!Number.isFinite(v.pace)||v.pace<0.8||v.pace>1.2||
   !Number.isInteger(v.pauseMs)||v.pauseMs<200||v.pauseMs>900||typeof v.bargeIn!=='boolean')fail('voice');
- return {delivery:v.delivery,speaker:text(v.speaker,64,'speaker'),style:v.style,pace:v.pace,pauseMs:v.pauseMs,bargeIn:v.bargeIn,...(consentAudio?{consentCompany:text(v.consentCompany,160,'consent_company')}:{}),...(stream?{streamAudio:v.streamAudio}:{}),...(streamConsent?{streamConsentVersion:1}:{}),...(prosody?{prosodyVersion:1}:{}),...(recognition?{recognitionKeyterms:validateBehaviorRecognitionKeyterms(v.recognitionKeyterms)}:{}),...(controlReply?{controlReplyVersion:1}:{})};
+ return {delivery:v.delivery,speaker:text(v.speaker,64,'speaker'),style:v.style,pace:v.pace,pauseMs:v.pauseMs,bargeIn:v.bargeIn,...(consentAudio?{consentCompany:text(v.consentCompany,160,'consent_company')}:{}),...(stream?{streamAudio:v.streamAudio}:{}),...(streamConsent?{streamConsentVersion:1}:{}),...(prosody?{prosodyVersion:1}:{}),...(recognition?{recognitionKeyterms:validateBehaviorRecognitionKeyterms(v.recognitionKeyterms)}:{}),...(controlReply?{controlReplyVersion:1}:{}),...(semantic?{semanticVersion:1}:{})};
 }
 function validateQuestion(v,previous){
  const aliases=Object.hasOwn(v||{},'answerAliases');
@@ -177,6 +177,7 @@ export function validateBehaviorConfig(v){
  const result={schemaVersion:BEHAVIOR_SCHEMA_VERSION,category:text(v.category,100,'category'),purpose:text(v.purpose,300,'purpose'),
   name:text(v.name,120,'name'),mode:v.mode,language:v.language,greeting:text(v.greeting,650,'greeting'),
   information,questions,faq,closing:text(v.closing,450,'closing'),voice:validateVoice(v.voice)};
+ if(result.voice.semanticVersion===1&&(result.mode!=='conversational'||!faq.some(f=>f.retrievalVersion===3)))fail('semantic_requires_public_reviewed_faq');
  if(hasFollowup)result.propertyFollowup=validatePropertyFollowup(v.propertyFollowup,questions);
  const encoded=JSON.stringify(result);
  if(encoded.length>24000||new TextEncoder().encode(encoded).length>48000)fail('configuration_too_large');

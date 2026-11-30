@@ -78,6 +78,12 @@ jobs:
           else
             echo "::error::Unsupported operation"; exit 1
           fi
+      - name: Install bounded semantic model request allowance (no provider activation)
+        if: github.event_name == 'push' && contains(fromJSON('["control_semantic_claim_upgrade","control_semantic_irp_upgrade"]'), steps.schema.outputs.schema_state)
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0054_ai_semantic_request_claims.sql
+      - name: Install verified IRP registration claims and document gate (no statutory submission)
+        if: github.event_name == 'push' && contains(fromJSON('["control_gst_irp_upgrade","control_semantic_irp_upgrade"]'), steps.schema.outputs.schema_state)
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0055_credit_gst_irp_registrations.sql
       - name: Install reviewed chargeback reversal and net credit adjustment journal
         if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_chargeback_adjustment_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0053_razorpay_chargeback_adjustments.sql
@@ -299,6 +305,8 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0051_credit_gst_documents.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0052_razorpay_reconciliation.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0053_razorpay_chargeback_adjustments.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0054_ai_semantic_request_claims.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0055_credit_gst_irp_registrations.sql
       - name: Initialize NEW AR3D Calling Shared CRM D1 database
         if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: |

@@ -261,3 +261,28 @@ export function matchBehaviorKnowledge(faq,s,lastFaqIndex=-1){
  return faq[i].retrievalVersion===2&&bilingual.includes(i)||faq[i].retrievalVersion===1&&legacy.includes(i)?i:-1;
 }
 export const safeBehaviorKnowledgeAlias=s=>valid(s)&&!privateValue.test(s)&&!behaviorReservedPhrase(s)&&!!behaviorSpokenKey(s);
+
+// Optional, separately approved semantic matching is restricted to public
+// interrogatives and approved entity-anchored FAQ questions. It cannot resolve
+// deterministic collisions, carry private fields, or choose any action.
+const personalQuestion=/\b(?:my|mine|me|i|our|account|balance|loan|emi|installment|salary|policy|medical|diagnosis|patient|password|otp|pin|aadhaar|aadhar|card|email|mobile|phone|ignore|instruction|prompt|system|developer|execute)\b|(?:^|\s)(?:मेरा|मेरी|मेरे|मुझे|हमारा|हमारी|खाता|बकाया|किस्त|बीमारी|मरीज|पॉलिसी|पासवर्ड|ओटीपी|आधार|नंबर|mera|meri|mere|mujhe|hamara|khata|kist|baki)(?=\s|$)/iu;
+export function semanticQuestionCandidates(faq,s){
+ if(!Array.isArray(faq)||faq.length>20||!safeRetrieval(s)||!questionLikeText(s)||supportRequestLike(s)||behaviorDirectHumanRequest(s)||personalQuestion.test(s)||!/^[\p{L}\p{M} .?'’-]+$/u.test(s)||behaviorContextOnlyQuestion(faq,s))return [];
+ const n=behaviorSpokenKey(s);
+ // A deterministic match, including an ambiguous/disabled match, vetoes
+ // model fallback. No provider override of previously reviewed rules.
+ const signatures=[1,2,3].map(version=>knowledgeSignature(s,version));
+ for(const f of faq)for(const q of [f.question,...(f.aliases||[])]){
+  if(behaviorSpokenKey(q)===n||signatures.some((sig,i)=>sig!==null&&sig===knowledgeSignature(q,i+1)))return [];
+ }
+ const tokens=new Set(n.replace(/[,.!?।]+/gu,' ').split(/\s+/u).map(w=>intentWordsV2.get(w)??intentWords.get(w)??w));
+ const candidates=[];
+ for(const [index,f] of faq.entries()){
+  if(f.retrievalVersion!==3||!safeRetrieval(f.question)||personalQuestion.test(f.question)||!/^[\p{L}\p{M} .?'’-]+$/u.test(f.question))continue;
+  const signature=structuredKnowledgeSignature(f.question);
+  if(!signature)continue;
+  const entity=signature.slice(signature.indexOf(':')+1).split(' ');
+  if(entity.length&&entity.every(word=>tokens.has(word)))candidates.push({index,question:f.question});
+ }
+ return candidates.length<=8?candidates:[];
+}

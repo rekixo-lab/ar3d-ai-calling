@@ -4,7 +4,7 @@
 import {validateBehaviorConfig} from './ai-behavior-core.mjs';
 import {behaviorVoicePlan} from './ai-behavior-voice-plan.mjs';
 import {sha256hex} from './core.mjs';
-import {behaviorStopRequested,behaviorEndRequested,behaviorRepeatRequested,behaviorSkipRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,behaviorContextOnlyQuestion,behaviorDirectHumanRequest} from './ai-behavior-language.mjs';
+import {behaviorStopRequested,behaviorEndRequested,behaviorRepeatRequested,behaviorSkipRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,behaviorContextOnlyQuestion,behaviorDirectHumanRequest,semanticQuestionCandidates} from './ai-behavior-language.mjs';
 const digest=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x);
 const exact=(x,k)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(y=>Object.hasOwn(x,y));
@@ -135,7 +135,7 @@ export async function beginBehaviorCall(pack){
 }
 // Persist the returned state in one compare-and-set transaction. A repeated
 // recording cannot become a new turn. The caller adapter must claim before STT.
-export async function advanceBehaviorCall(pack,state,input){
+export async function advanceBehaviorCall(pack,state,input,{semanticIndex=null}={}){
  const p=await validateCallPack(pack),view=validateState(p,state);
  if(!exact(input,['expectedTurn','recordingSha256','transcript','technicalFailure'])||!Number.isInteger(input.expectedTurn)||!digest(input.recordingSha256)||typeof input.technicalFailure!=='boolean')invalid();
  if(state.events.some(e=>e.recordingSha256===input.recordingSha256)){
@@ -165,6 +165,7 @@ export async function advanceBehaviorCall(pack,state,input){
    if(v!==null&&normalized(q,v)===v){kind='answer';value=v}
   }
  }
+ if(kind==='retry'&&c.voice.semanticVersion===1&&c.mode==='conversational'&&Number.isInteger(semanticIndex)&&semanticQuestionCandidates(c.faq,speech).some(x=>x.index===semanticIndex)){kind='faq';value=semanticIndex}
  const next={...state,events:[...state.events,{recordingSha256:input.recordingSha256,kind,value}]};
  return {state:next,...validateState(p,next),replayed:false,providerRequests:0,dispatchAuthorized:false};
 }

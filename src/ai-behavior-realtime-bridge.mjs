@@ -33,7 +33,7 @@ export function behaviorRealtimeRecognitionURL(language,recognitionKeyterms=unde
  if(recognitionKeyterms!==undefined)url.searchParams.set('keyterms',JSON.stringify(validateBehaviorRecognitionKeyterms(recognitionKeyterms)));
  return url.toString();
 }
-export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSeconds,authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,onProviderSignal=async()=>{},now=Date.now,deadlineAt=null}){
+export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSeconds,authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,onProviderSignal=async()=>{},selectSemanticFaq=async()=>null,now=Date.now,deadlineAt=null}){
  if(pack?.config?.voice?.delivery!=='live'||pack.config.voice.streamAudio!=='mulaw8k'||!uuid(callId)||!id(accountId)||
   !Number.isInteger(maxSeconds)||maxSeconds<90||maxSeconds>600||![authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,onProviderSignal,now].every(f=>typeof f==='function'))invalid();
  let view=await beginBehaviorCall(pack);
@@ -199,7 +199,13 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   if(responseAt===null)responseAt=now();
   if(playing)interrupt();
   const recordingSha256=await sha256hex('ar3d:behavior-stream-turn:v1:'+JSON.stringify([callId,stream,request,m.utterance_idx]));
-  const next=await advanceBehaviorCall(pack,view.state,{expectedTurn:view.turn,recordingSha256,transcript:m.text,technicalFailure:false});
+  const input={expectedTurn:view.turn,recordingSha256,transcript:m.text,technicalFailure:false};
+  let next=await advanceBehaviorCall(pack,view.state,input);
+  if(pack.config.voice.semanticVersion===1&&next.state.events.at(-1)?.kind==='retry'&&now()+4000<deadline){
+   let index=null;try{index=await selectSemanticFaq({turn:view.turn,transcript:m.text})}catch{}
+   await authorized();
+   if(Number.isInteger(index))next=await advanceBehaviorCall(pack,view.state,input,{semanticIndex:index});
+  }
   // If the caller interrupted the greeting or a prior answer before the
   // current question even started, never store their generic reply in a
   // field they haven't heard. Approved FAQ/decline control remains useful.
