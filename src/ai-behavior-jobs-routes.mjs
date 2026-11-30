@@ -1,0 +1,101 @@
+// Super Admin reviews exact static script/recipient/route, Client Admin releases
+// only reviewed jobs. No provider POST, paid generation or automatic consent.
+import {currentSuperAdminMfa,requireMembership,mutationOriginAllowed} from './human-auth.mjs';
+import {currentIndustryDispatchAuthorizer} from './industry-dispatch-authority.mjs';
+import {readBoundedBytes} from './scripted-speech.mjs';
+import {approvedCampaignPhone} from './scripted-phone-pilot.mjs';
+import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
+import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline} from './ai-behavior-jobs-common.mjs';
+import {behaviorDispatchConfig} from './ai-behavior-dispatch.mjs';
+const BASE='/v1/human/ai-behavior-jobs';
+const reply=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
+const err=(error,status=400)=>reply({error},status);
+const ids=x=>Array.isArray(x)&&x.length>0&&x.length<=50&&x.every(uuid)&&new Set(x.map(v=>v.toLowerCase())).size===x.length;
+const phone=x=>typeof x==='string'&&/^\+91[6-9]\d{9}$/.test(x);
+const view=j=>({id:j.id,leadId:j.lead_id,agentId:j.agent_id,revision:j.revision,configDigest:j.config_sha256,manifestDigest:j.manifest_sha256,purposeCode:j.purpose_code,maxSeconds:j.max_seconds,
+ state:j.state,reviewExpiresAt:j.review_expires_at,releaseExpiresAt:j.release_expires_at,revoked:j.revoked_at!==null,connectedSeconds:j.connected_seconds,chargedSeconds:j.billed_seconds,
+ result:j.result,resultDetails:j.result_json?JSON.parse(j.result_json):null,destinationLast4:j.destination.slice(-4)});
+const reviewFields=['tenantId','action','agentId','revision','configDigest','manifestDigest','purposeCode','maxSeconds','leadIds','consentReference','dndReference','providerReference','reviewExpiresAt','confirmReviewedPublicPurpose'];
+export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
+ const url=new URL(req.url);if(url.pathname!==BASE)return null;
+ if(!['GET','POST'].includes(req.method))return err('method_not_allowed',405);
+ let d,tid;
+ try{
+  if(req.method==='POST'){
+   if(url.search||!mutationOriginAllowed(req)||req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return err('invalid_behavior_job_request');
+   d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,12000)));tid=d?.tenantId;
+  }else tid=url.searchParams.get('tenantId');
+ }catch{return err('invalid_behavior_job_request')}
+ if(!uuid(tid)||!user?.id)return err('forbidden',403);
+ const c=env.CONTROL_DB,db=env.CRM_DB,started=Date.now(),clock=()=>now+Math.max(0,Date.now()-started);
+ try{
+  const admin=user.globalRole==='super_admin';
+  if(admin){if(!await currentSuperAdminMfa(c,user,now))return err('forbidden',403)}
+  else if(!await requireMembership(c,user,tid,req.method==='POST'))return err('forbidden',403);
+  if(!await c.prepare("SELECT 1 AS ok FROM tenants WHERE id=? AND status='active' AND storage_mode='shared'").bind(tid).first())return err('active_shared_tenant_required',403);
+  if(req.method==='GET'){
+   const q=(url.searchParams.get('q')||'').trim(),offset=Number(url.searchParams.get('offset')||0);
+   if(q.length>80||!Number.isSafeInteger(offset)||offset<0||offset>10000||[...url.searchParams].some(([k])=>!['tenantId','q','offset'].includes(k)||url.searchParams.getAll(k).length!==1))return err('invalid_behavior_job_query');
+   const jobs=await db.prepare('SELECT * FROM ai_behavior_call_jobs WHERE tenant_id=? ORDER BY reviewed_at DESC,id LIMIT 51 OFFSET ?').bind(tid,offset).all();
+   const versions=admin?await c.prepare("SELECT v.agent_id,v.revision,v.config_sha256,v.config_json FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tid).all():{results:[]};
+   const leads=admin?await db.prepare("SELECT id,name,mobile_e164 FROM leads l WHERE tenant_id=? AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND (instr(lower(COALESCE(name,'')),lower(?))>0 OR instr(mobile_e164,?)>0) ORDER BY updated_at DESC,id LIMIT 50").bind(tid,q,q).all():{results:[]};
+   const ready=await behaviorDispatchConfig(env,{now});
+   return reply({jobs:jobs.results.slice(0,50).map(view),hasMore:jobs.results.length>50,carrierReady:!!ready,callingWindowOpen:ready?.windowOpen??false,
+    versions:versions.results.map(v=>({id:v.agent_id,revision:v.revision,digest:v.config_sha256,name:JSON.parse(v.config_json).name,category:JSON.parse(v.config_json).category})),
+    leads:leads.results.filter(l=>phone(l.mobile_e164)).map(l=>({id:l.id,name:l.name,last4:l.mobile_e164.slice(-4)}))});
+  }
+  if(!await currentIndustryDispatchAuthorizer(c,user,tid,now))return err('forbidden',403);
+  if(d.action==='pack'){
+   if(!admin||!exact(d,['tenantId','action','agentId','revision'])||!uuid(d.agentId)||!Number.isInteger(d.revision)||d.revision<1||d.revision>100)return err('invalid_behavior_pack_scope');
+   const p=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId:tid,agentId:d.agentId,revision:d.revision}));
+   return reply({id:p.manifest.agentId,revision:p.manifest.revision,configDigest:p.manifest.configDigest,manifestDigest:p.manifestSha256,
+    category:p.config.category,purpose:p.config.purpose,mode:p.config.mode,language:p.config.language,prompts:p.manifest.entries.length,reviewReady:true,callsStarted:0});
+  }
+  if(d.action==='review'){
+   if(!admin)return err('super_admin_required',403);
+   if(!exact(d,reviewFields)||!uuid(d.agentId)||!Number.isInteger(d.revision)||d.revision<1||d.revision>100||!digest(d.configDigest)||!digest(d.manifestDigest)||
+    !purposeCode(d.purposeCode)||!callSeconds(d.maxSeconds)||!ids(d.leadIds)||d.confirmReviewedPublicPurpose!==true||!reference(d.consentReference)||!reference(d.dndReference)||
+    !reference(d.providerReference,10)||!Number.isSafeInteger(d.reviewExpiresAt)||d.reviewExpiresAt<=now+d.maxSeconds*1000+30000||d.reviewExpiresAt>now+7*86400000)return err('invalid_behavior_recipient_review');
+   const phoneConfig=await approvedCampaignPhone(env);
+   if(!phoneConfig)return err('approved_carrier_setup_required',409);
+   const pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId:tid,agentId:d.agentId,revision:d.revision,configDigest:d.configDigest,manifestDigest:d.manifestDigest}));
+   const found=await db.prepare("SELECT id,mobile_e164,updated_at FROM leads l WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?)) AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)").bind(tid,JSON.stringify(d.leadIds)).all();
+   const recipients=new Map(found.results.map(l=>[l.id,l])),stamp=clock(),rows=[];
+   if(recipients.size!==d.leadIds.length||d.reviewExpiresAt<=stamp+d.maxSeconds*1000+30000)return err('recipient_or_review_changed',409);
+   for(const leadId of d.leadIds){
+    const l=recipients.get(leadId);if(!l||!phone(l.mobile_e164))return err('recipient_unavailable',409);
+    const j={tenant_id:tid,id:crypto.randomUUID(),lead_id:leadId,agent_id:d.agentId,revision:d.revision,config_sha256:pack.manifest.configDigest,manifest_sha256:pack.manifestSha256,
+     purpose_code:d.purposeCode,max_seconds:d.maxSeconds,language:pack.config.language==='en'?'en':'hi',destination:l.mobile_e164,lead_updated_at:l.updated_at,consent_ref:d.consentReference.trim(),dnd_ref:d.dndReference.trim(),
+     provider_ref:d.providerReference.trim(),provider_account_id:phoneConfig.authId,caller:phoneConfig.caller,reviewed_by:user.id,reviewed_at:stamp,review_expires_at:d.reviewExpiresAt,updated_at:stamp};
+    j.review_sha256=await behaviorReviewDigest(j);rows.push(j);
+   }
+   if(!await currentSuperAdminMfa(c,user,clock()))return err('forbidden',403);
+   const keys=Object.keys(rows[0]),saved=await db.prepare('INSERT INTO ai_behavior_call_jobs('+keys.join(',')+') SELECT '+keys.map(k=>"json_extract(value,'$."+k+"')").join(',')+' FROM json_each(?)').bind(JSON.stringify(rows)).run();
+   if(saved.meta.changes!==rows.length)throw Error('behavior_review_conflict');
+   return reply({reviewed:rows.length,jobIds:rows.map(x=>x.id),callsStarted:0},201);
+  }
+  if(d.action==='start'){
+   if(!exact(d,['tenantId','action','jobIds','confirmDialing'])||!ids(d.jobIds)||d.confirmDialing!==true)return err('invalid_behavior_release');
+   const ready=await behaviorDispatchConfig(env,{now});if(!ready)return err('provider_funding_or_settlement_required',409);
+   const jobIds=JSON.stringify(d.jobIds),rows=await db.prepare("SELECT * FROM ai_behavior_call_jobs WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?))").bind(tid,jobIds).all();
+   const stamp=clock(),end=Math.min(stamp+55*60000,...rows.results.map(j=>j.review_expires_at)),packages=new Set();
+   if(rows.results.length!==d.jobIds.length||rows.results.some(j=>j.state!=='reviewed'||j.revoked_at!==null||end<=stamp+behaviorDeadline(j)||j.provider_account_id!==ready.config.authId||j.caller!==ready.config.caller))return err('review_or_setup_changed',409);
+   for(const j of rows.results){
+    if(await behaviorReviewDigest(j)!==j.review_sha256)return err('review_or_setup_changed',409);
+    const key=j.agent_id+':'+j.revision+':'+j.config_sha256+':'+j.manifest_sha256;
+    if(!packages.has(key)){if(packages.size>=5)return err('release_at_most_five_distinct_agent_versions',409);await currentBehaviorPack(env,j,{latest:true});packages.add(key)}
+   }
+   if(!await currentIndustryDispatchAuthorizer(c,user,tid,clock()))return err('forbidden',403);
+   const guard="tenant_id=? AND state='reviewed' AND revoked_at IS NULL AND review_expires_at>=? AND "+behaviorEligibility+" AND id IN(SELECT value FROM json_each(?))";
+   const result=await db.prepare("UPDATE ai_behavior_call_jobs SET state='authorized',actor_id=?,authorized_at=?,release_expires_at=?,updated_at=? WHERE "+guard+" AND (SELECT COUNT(*) FROM ai_behavior_call_jobs WHERE "+guard+")=?").bind(user.id,stamp,end,stamp,tid,end,jobIds,tid,end,jobIds,d.jobIds.length).run();
+   if(result.meta.changes!==d.jobIds.length)return err('review_or_recipient_changed',409);
+   return reply({authorized:d.jobIds.length,maxReservedSeconds:rows.results.reduce((n,j)=>n+j.max_seconds,0),callsStarted:0,releaseExpiresAt:end},202);
+  }
+  if(d.action==='revoke'){
+   if(!exact(d,['tenantId','action','jobId'])||!uuid(d.jobId))return err('invalid_behavior_revoke');
+   const stamp=clock(),r=await db.prepare("UPDATE ai_behavior_call_jobs SET state=CASE WHEN state IN('reviewed','authorized') THEN 'revoked' ELSE state END,revoked_at=?,revoked_by=?,updated_at=? WHERE tenant_id=? AND id=? AND revoked_at IS NULL AND state IN('reviewed','authorized','claiming','funded','claimed','posting','submitted','unknown','receipt','no_post')").bind(stamp,user.id,stamp,tid,d.jobId).run();
+   return r.meta.changes===1?reply({revoked:true}):err('behavior_job_not_revocable',409);
+  }
+  return err('invalid_behavior_job_action');
+ }catch{return err('behavior_job_conflict_or_unavailable',409)}
+}

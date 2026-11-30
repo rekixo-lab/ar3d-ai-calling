@@ -44,7 +44,7 @@ function customBehaviorVoicePanel(tenantId,version,container){
   }
   const balance=state.availableSarvamMicros===null?'Unavailable':rupees(state.availableSarvamMicros);
   panel.append(node('p',{class:'muted',text:'Shared estimated Sarvam balance: '+balance+'. A generated clip uses this balance, not client calling minutes. Prices include an estimated tax allowance.'}),
-   node('p',{class:'note',text:state.approvedPrompts+' of '+state.prompts.length+' clips independently approved. '+(state.allAudioReviewed?'Audio preparation complete. ':'')+'No phone calling is enabled by this panel.'}));
+   node('p',{class:'note',text:state.approvedPrompts+' of '+state.prompts.length+' clips independently approved. '+(state.allAudioReviewed?'Audio preparation complete. ':'')+'This panel never starts calls. Complete approved static packages can be selected in Custom AI calling campaigns.'}));
   if(!state.generationConfigured)panel.append(node('p',{class:'muted',text:'Paid generation needs the existing approved Sarvam account and synced provider balances. MP3 upload remains available after script review.'}));
   const pick=node('select',{class:'field','aria-label':'Saved voice prompt'},state.prompts.map(p=>node('option',{value:p.id,text:p.label+' · '+(p.asset?.state||'not prepared')})));
   if(!state.prompts.some(p=>p.id===promptId))promptId=state.prompts[0]?.id||'';

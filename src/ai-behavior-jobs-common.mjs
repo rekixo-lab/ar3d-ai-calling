@@ -1,0 +1,94 @@
+// Custom public/static behavior calling contract. Private account/health data
+// remains in the verified notice path; a provider/DND purpose is never inferred.
+import {uuid,digest,requestId,reference,exact,iso} from './industry-notice-common.mjs';
+import {sha256hex} from './core.mjs';
+import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
+import {beginBehaviorCall,inspectBehaviorCall} from './ai-behavior-call-runtime.mjs';
+import {industryActorPredicate} from './industry-dispatch-authority.mjs';
+import {campaignDispatchInterlock} from './calling-dispatch-pause.mjs';
+export {uuid,digest,requestId,reference,exact,iso};
+export const BEHAVIOR_CALL_MODE='ai_behavior_call_v1';
+export const purposeCode=x=>typeof x==='string'&&/^[a-z][a-z0-9_]{2,63}$/.test(x);
+export const callSeconds=x=>Number.isSafeInteger(x)&&x>=90&&x<=600&&x%30===0;
+export const behaviorCallsEnabled=env=>env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED==='enabled'&&env.AR3D_CAMPAIGN_SARVAM_DISCLOSURE==='approved'&&
+ typeof env.SARVAM_API_KEY==='string'&&!!env.SARVAM_API_KEY.trim()&&env.SARVAM_API_KEY.length<=512;
+export const behaviorJob=(db,tid,id)=>db.prepare('SELECT * FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=?').bind(tid,id).first();
+export const behaviorEligibility="EXISTS(SELECT 1 FROM leads l WHERE l.tenant_id=ai_behavior_call_jobs.tenant_id AND l.id=ai_behavior_call_jobs.lead_id AND l.mobile_e164=ai_behavior_call_jobs.destination AND l.updated_at=ai_behavior_call_jobs.lead_updated_at AND l.consent_status<>'denied' AND l.dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)))";
+export const behaviorReviewDigest=j=>sha256hex('ar3d:behavior-call-review:v1:'+JSON.stringify([
+ j.tenant_id,j.id,j.lead_id,j.agent_id,j.revision,j.config_sha256,j.manifest_sha256,j.purpose_code,j.max_seconds,j.language,
+ j.destination,j.lead_updated_at,j.consent_ref,j.dnd_ref,j.provider_ref,j.provider_account_id,j.caller,j.reviewed_by,j.reviewed_at,j.review_expires_at
+]));
+export const behaviorPin=j=>({tenantId:j.tenant_id,agentId:j.agent_id,revision:j.revision,configDigest:j.config_sha256,manifestDigest:j.manifest_sha256});
+const staticUnsafe=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\{\{|\$\{|\b(?:otp|password|cvv|aadhaar|aadhar|pin number|account number|card number|diagnosis|patient record)\b|ओटीपी|पासवर्ड|आधार/iu;
+export async function validatePublicCallPack(pack){
+ const c=pack.config;
+ const texts=[c.greeting,c.information,c.closing,...c.questions.flatMap(q=>[q.text,...q.choices,...q.rules.flatMap(r=>[r.equals,r.reply])]),...c.faq.flatMap(f=>[f.question,f.answer])];
+ if(texts.some(s=>staticUnsafe.test(s)))throw Error('behavior_public_static_script_required');
+ // The first production adapter uses reviewed static audio and recorded-answer
+ // recognition. Do not imply live synthesis or streaming barge-in is active.
+ if(c.voice.delivery==='live')throw Error('behavior_live_stream_not_connected');
+ await beginBehaviorCall(pack);
+ return pack;
+}
+export async function currentBehaviorPack(env,j,{latest=false}={}){
+ const pin=behaviorPin(j);
+ const pack=await readApprovedBehaviorPack(env,{tenantId:pin.tenantId,agentId:pin.agentId,revision:pin.revision,configDigest:pin.configDigest,manifestDigest:pin.manifestDigest,requireLatest:latest});
+ if((pack.config.language==='en'?'en':'hi')!==j.language)throw Error('behavior_job_language_changed');
+ return validatePublicCallPack(pack);
+}
+export function isBehaviorCallSession(row){
+ try{return JSON.parse(row.survey_json).phoneMeta?.mode===BEHAVIOR_CALL_MODE}catch{return false}
+}
+const meters=['sttRoundedSeconds','sttFailedRequests','sttAudioMs','sttDurationUnknown','llmRequests','llmInputTokens','llmOutputTokens','llmUsageUnknown'];
+export function parseBehaviorSession(j,row){
+ if(!j||!row||row.id!==j.session_id||row.job_id!==j.id||row.tenant_id!==j.tenant_id||row.lead_id!==j.lead_id||
+  row.destination!==j.destination||row.lead_updated_at!==j.lead_updated_at||row.actor_id!==j.actor_id||row.language!==j.language||
+  row.provider_account_id!==j.provider_account_id||row.caller!==j.caller||row.rate_slot!==null||!Number.isInteger(row.turn)||row.turn<0||row.turn>60)throw Error('behavior_call_session_mismatch');
+ const d=JSON.parse(row.survey_json),b=d.behavior,m=d.phoneMeta;
+ if(!exact(d,['behavior','phoneMeta'])||!exact(b,['reviewSha256','progress','claimedRecording'])||b.reviewSha256!==j.review_sha256||
+  JSON.stringify(b.progress?.pin)!==JSON.stringify(behaviorPin(j))||b.progress?.events?.length!==row.turn||
+  !(b.claimedRecording===null||digest(b.claimedRecording))||
+  m?.mode!==BEHAVIOR_CALL_MODE||m.engine!=='sarvam'||m.dispatchVersion!==1||m.costMeterVersion!==1||
+  !meters.every(k=>Number.isSafeInteger(m[k])&&m[k]>=0&&m[k]<=1000000000))throw Error('behavior_call_session_mismatch');
+ return d;
+}
+export function exactBehaviorSession(j,row){try{parseBehaviorSession(j,row);return true}catch{return false}}
+export async function behaviorSessionDoc(j,pack){
+ const start=await beginBehaviorCall(pack);
+ return {behavior:{reviewSha256:j.review_sha256,progress:start.state,claimedRecording:null},phoneMeta:{mode:BEHAVIOR_CALL_MODE,dispatchVersion:1,engine:'sarvam',costMeterVersion:1,...Object.fromEntries(meters.map(k=>[k,0]))}};
+}
+export const behaviorDeadline=j=>j.max_seconds*1000+25000;
+export async function currentBehaviorJob(env,j,now,{hold=false,session=false,latest=false,pack=false}={}){
+ if(!j||!behaviorCallsEnabled(env)||j.revoked_at!==null||!j.actor_id||!Number.isSafeInteger(now)||j.review_expires_at<=now||j.release_expires_at<=now||
+  !purposeCode(j.purpose_code)||!callSeconds(j.max_seconds)||j.provider_account_id!==env.PLIVO_AUTH_ID||j.caller!==env.AR3D_PLIVO_CALLER_NUMBER||
+  await behaviorReviewDigest(j)!==j.review_sha256)return null;
+ const live=await env.CRM_DB.prepare("SELECT 1 AS ok FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=? AND state=? AND updated_at=? AND revoked_at IS NULL AND "+behaviorEligibility).bind(j.tenant_id,j.id,j.state,j.updated_at).first();
+ if(!live)return null;
+ const control=env.CONTROL_DB;
+ const t=await control.prepare("SELECT t.display_name FROM tenants t JOIN human_users u ON u.id=? JOIN human_users r ON r.id=? WHERE t.id=? AND t.status='active' AND t.storage_mode='shared' AND "+industryActorPredicate+" AND r.status='active' AND r.global_role='super_admin' AND EXISTS(SELECT 1 FROM human_mfa_settings m WHERE m.user_id=r.id AND m.enabled_at IS NOT NULL)").bind(j.actor_id,j.reviewed_by,j.tenant_id).first();
+ if(!t||typeof t.display_name!=='string'||!t.display_name.trim()||t.display_name.length>160||/[\u0000-\u001f\u007f]/u.test(t.display_name))return null;
+ const gate=await campaignDispatchInterlock(control);if(gate.paused||gate.providerBlocked)return null;
+ if(hold){
+  const h=await control.prepare("SELECT h.reserved_seconds FROM tenant_minute_holds h JOIN provider_cost_reservations p ON p.tenant_id=h.tenant_id AND p.job_id=h.job_id WHERE h.tenant_id=? AND h.job_id=? AND h.state='held' AND h.reserved_seconds=p.reserved_seconds").bind(j.tenant_id,j.id).first();
+  if(h?.reserved_seconds!==j.max_seconds)return null;
+ }
+ if(session){
+  const s=await control.prepare('SELECT * FROM scripted_phone_pilots WHERE id=? AND tenant_id=? AND job_id=?').bind(j.session_id,j.tenant_id,j.id).first();
+  if(!exactBehaviorSession(j,s)||s.hangup_at!==null||s.expires_at<=now||now>=Date.parse(s.created_at)+behaviorDeadline(j))return null;
+ }
+ const approved=pack||latest?await currentBehaviorPack(env,j,{latest}):null;
+ return {company:t.display_name.trim(),pack:approved};
+}
+export async function behaviorTerminalOutcome(env,j,row){
+ // Billing never depends on current permission, active tenant or audio availability.
+ // Missing/changed evidence makes the result review-only, but never drops a hold.
+ const d=parseBehaviorSession(j,row);
+ if(row.phase==='declined'&&(d.phoneMeta.keypadOptOut===true||d.behavior.progress.events.at(-1)?.kind==='optout'))return {status:'opted_out',fields:{},skipped:[],effects:['record_opt_out']};
+ if(row.phase==='declined'&&row.turn===0)return {status:'declined',fields:{},skipped:[],effects:[]};
+ try{
+  const p=await currentBehaviorPack(env,j),r=await inspectBehaviorCall(p,d.behavior.progress);
+  const status=row.phase==='ended'?'ended':row.phase==='needs_review'?'needs_review':r.status==='awaiting_reply'?'needs_review':r.status;
+  // If STOP changed the lead, do not retain earlier captured answers in CRM.
+  return {status,fields:status==='opted_out'?{}:r.fields,skipped:r.skipped,effects:r.effects};
+ }catch{return {status:'needs_review',fields:{},skipped:[],effects:['request_human_review']}}
+}

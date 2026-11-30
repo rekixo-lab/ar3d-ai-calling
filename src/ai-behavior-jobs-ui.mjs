@@ -1,0 +1,118 @@
+export const behaviorCallJobsJs=String.raw`
+// Client/Super Admin workspace: explicit recipient review and funded release.
+function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={}){
+ const base='/v1/human/ai-behavior-jobs',query='?tenantId='+encodeURIComponent(tenantId),card=div('card'),body=div('stack');
+ const status=node('p',{class:'note',role:'status',text:'Open to load reviewed custom call jobs.'}),jobs=div('stack'),leads=div('stack'),packInfo=div('stack');
+ const versions=node('select',{class:'field','aria-label':'Custom calling agent version'});
+ const field=(label,max,placeholder='')=>node('input',{class:'field',type:'text','aria-label':label,maxlength:String(max),placeholder});
+ const search=field('Find custom calling contacts',80,'Name or mobile'),purpose=field('Approved provider purpose code',64,'Exact carrier/DND purpose code');
+ const consent=field('Custom call consent reference',160),dnd=field('Custom call DND reference',160),provider=field('Custom call carrier approval reference',160);
+ const seconds=node('select',{class:'field','aria-label':'Custom call duration limit'},[90,120,180,240,300,420,600].map(v=>node('option',{value:String(v),text:v+' seconds'})));
+ seconds.value='180';
+ const expiry=node('input',{class:'field',type:'datetime-local','aria-label':'Custom calling review expiry'});
+ const date=new Date(Date.now()+86400000);expiry.value=new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+ const attest=node('input',{type:'checkbox','aria-label':'Confirm public script and purpose-specific permission'});
+ let state=null,pack=null,offset=0,busy=false,selectedLeads=new Set(),selectedJobs=new Set();
+ const connected=()=>card.isConnected&&content.isConnected;
+ const clearPack=()=>{pack=null;packInfo.replaceChildren();review.disabled=true;attest.checked=false};
+ function work(task){
+  if(busy||!connected())return;
+  busy=true;for(const c of body.querySelectorAll('button,input,select,textarea'))c.disabled=true;
+  return Promise.resolve().then(task).catch(e=>{if(connected())status.textContent='Action not confirmed: '+e.message+'. Refresh and check the saved state.'})
+   .finally(()=>{busy=false;if(connected())render()});
+ }
+ const open=btn('Open custom AI calling',()=>{body.hidden=false;return work(load)},true);
+ const refresh=btn('Refresh custom call jobs',()=>work(load),true);
+ const checkPack=btn('Verify selected voice package',()=>work(async()=>{
+  const v=state?.versions.find(x=>x.id===versions.value);
+  if(!v)throw Error('Choose a saved reviewed AI version first.');
+  pack=null;packInfo.replaceChildren();
+  const r=await api(base,'POST',{tenantId,action:'pack',agentId:v.id,revision:v.revision});
+  if(!connected()||r.id!==v.id||r.revision!==v.revision||r.configDigest!==v.digest||r.reviewReady!==true)throw Error('Voice package changed.');
+  pack=r;status.textContent='Exact saved script and approved audio package verified. No calls started.';
+ }),true);
+ const review=btn('Review selected custom recipients',()=>work(async()=>{
+  if(!pack||!selectedLeads.size||selectedLeads.size>50||!attest.checked||!purpose.value.trim()||consent.value.trim().length<4||dnd.value.trim().length<4||provider.value.trim().length<10)throw Error('Verify the package, select up to 50 contacts, and enter actual consent, DND and carrier approval evidence.');
+  if(!confirm('Review these '+selectedLeads.size+' recipients for the exact purpose and caller route? This step does not start a call.'))return;
+  const expiresAt=Date.parse(expiry.value);
+  const r=await api(base,'POST',{tenantId,action:'review',agentId:pack.id,revision:pack.revision,configDigest:pack.configDigest,manifestDigest:pack.manifestDigest,purposeCode:purpose.value.trim(),
+   maxSeconds:Number(seconds.value),leadIds:[...selectedLeads],consentReference:consent.value.trim(),dndReference:dnd.value.trim(),providerReference:provider.value.trim(),reviewExpiresAt:expiresAt,confirmReviewedPublicPurpose:true});
+  if(!connected())return;
+  offset=0;await load();status.textContent=r.reviewed+' reviewed custom recipient jobs saved. No calls started.';
+ }));
+ async function load(){
+  const r=await api(base+query+'&offset='+offset+'&q='+encodeURIComponent(search.value.trim()));if(!connected())return;
+  const prior=versions.value;state=r;selectedJobs=new Set();selectedLeads=new Set();
+  versions.replaceChildren(node('option',{value:'',text:'Choose reviewed custom AI'}),...r.versions.map(v=>node('option',{value:v.id,text:v.name+' · '+v.category+' · r'+v.revision})));
+  if(r.versions.some(v=>v.id===prior))versions.value=prior;
+  if(pack&&!r.versions.some(v=>v.id===pack.id&&v.revision===pack.revision&&v.digest===pack.configDigest))clearPack();
+  status.textContent=(r.carrierReady?'Calling provider and funding configured':'Calling provider or funding not ready')+' · '+(r.callingWindowOpen?'Calling hours open':'Calling hours closed');
+ }
+ function render(){
+  if(!connected()||busy)return;
+  for(const c of body.querySelectorAll('button,input,select,textarea'))c.disabled=false;
+  if(!state){checkPack.disabled=true;review.disabled=true;return}
+  checkPack.disabled=!versions.value;
+  review.disabled=!pack;
+  packInfo.replaceChildren();
+  if(pack)packInfo.append(node('p',{class:'note',text:pack.category+' · '+pack.purpose+' · '+pack.mode+' · '+pack.prompts+' approved audio prompts'}),node('p',{class:'muted',text:'Script r'+pack.revision+' · Audio '+pack.manifestDigest.slice(0,12)}));
+  leads.replaceChildren();
+  if(admin){
+   for(const l of state.leads){
+    const pick=node('input',{type:'checkbox','aria-label':'Select custom contact '+l.last4});pick.checked=selectedLeads.has(l.id);
+    pick.addEventListener('change',()=>{if(pick.checked)selectedLeads.add(l.id);else selectedLeads.delete(l.id)});
+    leads.append(node('label',{class:'row'},[pick,node('span',{text:(l.name||'CRM contact')+' · ••••'+l.last4})]));
+   }
+   if(!state.leads.length)leads.append(node('p',{class:'muted',text:'No eligible existing CRM contacts. Import CSV or add contacts in the usual CRM first.'}));
+  }
+  jobs.replaceChildren(title('Reviewed custom calls','h4'));
+  const picks=[];
+  for(const j of state.jobs){
+   const row=div('card',node('p',{text:j.purposeCode+' · ••••'+j.destinationLast4+' · '+j.state.replaceAll('_',' ')}),
+    node('p',{class:'muted',text:'AI revision '+j.revision+' · '+j.maxSeconds+' sec limit · '+(j.result||'No verified result')+(j.chargedSeconds==null?'':' · billed '+j.chargedSeconds+' sec')}));
+   if(j.resultDetails){
+    const entries=Object.entries(j.resultDetails.fields||{});
+    if(entries.length)row.append(title('Recognized business answers','h4'),...entries.map(([k,v])=>node('p',{class:'muted',text:k+': '+v})));
+    for(const effect of j.resultDetails.effects||[])row.append(node('p',{class:'note',text:'Follow-up outcome: '+effect.replaceAll('_',' ')+'. Staff action may still be required.'}));
+   }
+   if((admin||editable)&&j.state==='reviewed'&&!j.revoked&&j.reviewExpiresAt>Date.now()+j.maxSeconds*1000+25000){
+    const pick=node('input',{type:'checkbox','aria-label':'Select custom call '+j.destinationLast4});pick.checked=selectedJobs.has(j.id);
+    pick.addEventListener('change',()=>{if(pick.checked)selectedJobs.add(j.id);else selectedJobs.delete(j.id)});picks.push(j);
+    row.append(node('label',{class:'row'},[pick,'Select for calling']));
+   }
+   if((admin||editable)&&!j.revoked&&['reviewed','authorized','claiming','funded','claimed','posting','submitted','unknown'].includes(j.state)){
+    row.append(btn('Revoke custom call authorization',()=>work(async()=>{
+     if(!confirm('Revoke this call? A carrier request already placed can still be charged.'))return;
+     await api(base,'POST',{tenantId,action:'revoke',jobId:j.id});await load();
+    }),true));
+   }
+   jobs.append(row);
+  }
+  if(!state.jobs.length)jobs.append(node('p',{class:'muted',text:'No reviewed custom call jobs yet.'}));
+  if(admin||editable){
+   const start=btn('Start selected custom calls',()=>work(async()=>{
+    const rows=picks.filter(j=>selectedJobs.has(j.id));if(!state.carrierReady||!rows.length)throw Error('Select reviewed jobs with ready provider setup.');
+    const minutes=rows.reduce((n,j)=>n+j.maxSeconds,0)/60;
+    if(!confirm('Authorize '+rows.length+' real outbound calls? Up to '+minutes+' client wallet minutes may be reserved. Consent and provider DND are checked again before dialing.'))return;
+    const r=await api(base,'POST',{tenantId,action:'start',jobIds:rows.map(j=>j.id),confirmDialing:true});
+    await load();if(connected())status.textContent=r.authorized+' custom calls authorized for funded dispatch.';
+   }));
+   start.disabled=!state.carrierReady||!picks.length;
+   jobs.append(div('formrow',btn('Select eligible custom page',()=>{selectedJobs=new Set(picks.map(j=>j.id));render()},true),
+    btn('Clear custom selection',()=>{selectedJobs.clear();render()},true),start));
+  }
+  const prev=btn('Previous custom jobs',()=>work(async()=>{offset=Math.max(0,offset-50);await load()}),true),next=btn('Next custom jobs',()=>work(async()=>{offset+=50;await load()}),true);
+  prev.disabled=offset===0;next.disabled=!state.hasMore;jobs.append(div('formrow',prev,next));
+ }
+ versions.addEventListener('change',()=>{clearPack();checkPack.disabled=!versions.value});
+ if(admin){
+  body.append(lab('Custom calling agent version',versions),checkPack,packInfo,lab('Find custom calling contacts',search),btn('Search custom contacts',()=>work(load),true),leads,
+   lab('Approved provider purpose code',purpose),node('p',{class:'muted',text:'Use the exact carrier/DND service purpose code from the approved route. A business category name alone does not establish permission.'}),
+   lab('Custom call consent reference',consent),lab('Custom call DND reference',dnd),lab('Custom call carrier approval reference',provider),lab('Custom call duration limit',seconds),
+   lab('Custom calling review expiry',expiry),node('label',{class:'row'},[attest,'I reviewed this exact public/static script and audio, and verified current purpose-specific consent, DND and provider route authorization for every selected recipient. No private customer data will be spoken.']),review);
+ }
+ body.append(status,jobs,refresh);body.hidden=true;
+ card.append(title('Custom AI calling campaigns','h3'),node('p',{class:'note',text:'Use an independently reviewed custom AI with its complete approved audio package. Calls use consent, shared credits and recorded Sarvam answers. Live streaming, private dynamic records and automatic human transfer are not connected in this path.'}),open,body);
+ content.append(card);
+}
+`;

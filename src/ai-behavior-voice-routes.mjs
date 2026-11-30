@@ -220,9 +220,13 @@ export async function readApprovedBehaviorPack(env,{tenantId:tid,agentId:id,revi
 }
 export async function readPinnedBehaviorPrompt(env,pin,promptId){
  const pack=await readApprovedBehaviorPack(env,{tenantId:pin.tenantId,agentId:pin.agentId,revision:pin.revision,configDigest:pin.configDigest,manifestDigest:pin.manifestDigest,requireLatest:false});
- const entry=pack.manifest.entries.find(x=>x.promptId===promptId);
+ return readBehaviorPackPrompt(env,pack,promptId);
+}
+// Only call with a freshly verified server-owned package, never client input.
+export async function readBehaviorPackPrompt(env,pack,promptId){
+ const m=pack.manifest,entry=m.entries.find(x=>x.promptId===promptId);
  if(!entry)throw Error('behavior_pack_prompt_unavailable');
  const plan=await behaviorVoicePlan(pack.config),p=plan.prompts.find(x=>x.id===promptId);
- const s={tid:pin.tenantId,id:pin.agentId,rev:pin.revision,v:{digest:pin.configDigest},plan};
- return readAsset(env,s,p,{state:'approved',config_sha256:pin.configDigest,speech_sha256:entry.speechSha256,audio_sha256:entry.audioSha256,byte_count:entry.bytes});
+ const s={tid:m.tenantId,id:m.agentId,rev:m.revision,v:{digest:m.configDigest},plan};
+ return readAsset(env,s,p,{state:'approved',config_sha256:m.configDigest,speech_sha256:entry.speechSha256,audio_sha256:entry.audioSha256,byte_count:entry.bytes});
 }

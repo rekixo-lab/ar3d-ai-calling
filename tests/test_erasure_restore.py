@@ -17,7 +17,9 @@ class CustomerRestoreTest(unittest.TestCase):
             for kind in ('control', 'crm'):
                 with closing(sqlite3.connect(':memory:')) as db:
                     for migration in sorted((ROOT / 'migrations' / kind).glob('*.sql')):
-                        if 'customer_erasure' not in migration.name:
+                        # A snapshot predating erasure has no later dependent migrations.
+                        cutoff = 40 if kind == 'control' else 32
+                        if int(migration.name.split('_', 1)[0]) < cutoff:
                             db.executescript(migration.read_text())
                     for tenant in ('first', 'second'):
                         if kind == 'control':
