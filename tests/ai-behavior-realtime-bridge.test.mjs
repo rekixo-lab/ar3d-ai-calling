@@ -131,3 +131,15 @@ test('Saaras recognition hints use the documented JSON array query parameter, ne
  next.searchParams.delete('keyterms');assert.equal(next.href,old.href);
  assert.throws(()=>behaviorRealtimeRecognitionURL('hi-en',['secret password']),/invalid_behavior_recognition_keyterm/);
 });
+
+test('explicit human handoff during greeting is committed without answering an unheard field',async()=>{
+ const f=await fixture();await f.start();await f.begin();
+ await f.sarvam('vad.speech_start');await f.final(0,'मुझे किसी इंसान से बात करनी है');
+ assert.equal(f.commits.length,1);
+ assert.equal(f.commits[0].next.events[0].kind,'human_transfer');
+ assert.equal(f.commits[0].next.events[0].value,null);
+ await f.plivo('clearedAudio');assert.deepEqual(f.clips,['greeting','closing']);
+ await f.played();assert.equal(f.s.at(-1).event,'end');
+ await f.sarvam('session.end',{request_id:'synthetic-stt',audio_duration_s:0});
+ assert.equal(f.finished[0].status,'transfer_requested');assert.equal(f.stops(),0);
+});
