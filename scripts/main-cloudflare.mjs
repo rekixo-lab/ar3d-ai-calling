@@ -31,7 +31,7 @@ export const REQUIRED_TABLES = Object.freeze({
     ...CONTROL_WHATSAPP_TABLES,...INDUSTRY_DRAFT_TABLES,...INDUSTRY_SNAPSHOT_TABLES,'ai_behavior_versions','ai_behavior_reviews','ai_behavior_audio_assets','industry_launch_requests','calling_dispatch_pause_events','school_audio_preparations','whatsapp_platform',
     'tenants','tenant_keys','project_links','tenant_numbers','tenant_audit_events',
     'human_users','tenant_memberships','human_sessions','human_invitations',
-    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control'
+    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','tenant_credit_topups','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control'
   ]),
   CRM_DB: Object.freeze([
     ...PROPERTY_TABLES,...WHATSAPP_TABLES,...INDUSTRY_CAMPAIGN_TABLES,'industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','ai_behavior_call_jobs','ai_behavior_followups',
@@ -71,6 +71,7 @@ export const REQUIRED_COLUMNS = Object.freeze({
     provider_cost_reconciliations: Object.freeze(['tenant_id','job_id','provider','currency','actual_micros','journal_id','evidence_ref','actor','created_at']),
     provider_cost_reservations: Object.freeze(['tenant_id','job_id','reserved_seconds','plivo_currency','plivo_micros','sarvam_currency','sarvam_micros','created_at']),
     provider_safety_events: Object.freeze(['sequence','provider','kind','code','evidence_ref','actor','created_at']),
+    tenant_credit_topups: Object.freeze(['id','tenant_id','requested_seconds','requested_by','requested_at','state','quoted_paise','quoted_by','quoted_at','quote_expires_at','receipt_ref','submitted_by','submitted_at','closed_by','closed_at','close_reason']),
     tenant_credit_purchases: Object.freeze(['sequence','id','tenant_id','receipt_ref','paid_paise','purchased_seconds','previous_seconds','actor','created_at']),
     provider_financial_journal: Object.freeze(['sequence','id','provider','currency','kind','amount_micros','evidence_ref','reason','actor','created_at']),
     tenant_minute_holds: Object.freeze(['tenant_id','job_id','reserved_seconds','created_at','state','charged_seconds','evidence_ref','closed_at']),
@@ -320,6 +321,17 @@ export function checkAiBehaviorVoiceTriggers(records){
  for(const [name,parts] of Object.entries(REQUIRED_AI_BEHAVIOR_VOICE_TRIGGERS))
   if(parts.some(part=>!map.get(name)?.includes(part)))throw Error('AI behavior voice safety trigger missing or invalid: '+name);
 }
+export const REQUIRED_TOPUP_TRIGGERS=Object.freeze({
+ trg_topup_insert:['before insert on tenant_credit_topups',"new.state<>'requested'",'raise(abort'],
+ trg_topup_transition:['before update on tenant_credit_topups','new.requested_seconds<>old.requested_seconds',"new.state='credited'",'tenant_credit_purchases','raise(abort'],
+ trg_topup_no_delete:['before delete on tenant_credit_topups','raise(abort'],
+ trg_topup_purchase_guard:['before insert on tenant_credit_purchases','q.receipt_ref=new.receipt_ref','q.quoted_paise=new.paid_paise','raise(abort'],
+ trg_topup_purchase_close:['after insert on tenant_credit_purchases',"set state='credited'","where id=new.id and state='submitted'"]
+});
+export function checkTopupTriggers(records){
+ const map=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\s+/g,' ')]));
+ for(const [name,parts] of Object.entries(REQUIRED_TOPUP_TRIGGERS))if(parts.some(part=>!map.get(name)?.includes(part)))throw Error('Credit top-up safety trigger missing or invalid: '+name);
+}
 export const REQUIRED_AI_BEHAVIOR_TRIGGERS=Object.freeze({
  trg_ai_behavior_version_sequence:Object.freeze(['before insert','on ai_behavior_versions','new.revision<>coalesce','raise(abort']),
  trg_ai_behavior_version_immutable:Object.freeze(['before update','on ai_behavior_versions','raise(abort']),
@@ -518,6 +530,7 @@ export function checkTables(tables, binding, mode) {
   const missing = expected.filter(name => !present.has(name));
   if(mode==='preflight'){
     const exact=names=>missing.length===names.length&&names.every(name=>missing.includes(name));
+    if(binding==='CONTROL_DB'&&exact(['tenant_credit_topups']))return 'control_credit_topup_upgrade';
     if(binding==='CONTROL_DB'&&exact(['ai_behavior_reviews','ai_behavior_audio_assets']))return 'control_ai_behavior_voice_upgrade';
     if(binding==='CONTROL_DB'&&exact(['ai_behavior_versions']))return 'control_ai_behavior_upgrade';
     if(binding==='CONTROL_DB'&&exact(['whatsapp_platform']))return 'control_whatsapp_platform_upgrade';
@@ -622,7 +635,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
     const names = rows.map(x => x.name);
     const state = checkTables(names, binding, mode);
     modes[binding] = state;
-    if ([...messagingUpgradeStates,'control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
+    if ([...messagingUpgradeStates,'control_credit_topup_upgrade','control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
          'control_script_upgrade','crm_dispatch_upgrade','ready','crm_call_intent_upgrade',
          'crm_scripted_results_upgrade','crm_industry_campaign_upgrade','crm_industry_jobs_upgrade','crm_industry_admission_upgrade','crm_industry_cdr_upgrade','crm_industry_terminal_upgrade','crm_industry_dispatch_upgrade','crm_notice_jobs_upgrade','crm_behavior_call_upgrade','crm_behavior_followup_upgrade','control_company_change_upgrade',
          'control_scripted_pilot_upgrade','control_dispatch_settings_upgrade','control_funding_settings_upgrade','control_manual_balances_upgrade','control_credit_upgrade','control_minute_ledger_upgrade','control_minute_holds_upgrade','control_provider_journal_upgrade','control_credit_purchase_upgrade','control_provider_safety_upgrade','control_provider_reserve_upgrade','control_provider_reconcile_upgrade','crm_staff_upgrade','crm_cdr_upgrade','crm_staff_cdr_upgrade'].includes(state)) {
@@ -675,6 +688,10 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_provider_journal_%'");
         checkProviderJournalTriggers(triggers);
       }
+      if(binding==='CONTROL_DB'&&names.includes('tenant_credit_topups')){
+        const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_topup_%'");
+        checkTopupTriggers(triggers);
+      }
       if(binding==='CONTROL_DB'&&names.includes('tenant_credit_purchases')){
         const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_credit_purchase_%'");
         checkPurchaseTriggers(triggers);
@@ -701,6 +718,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
       }
       for (const table of Object.keys(REQUIRED_COLUMNS[binding])) {
         if(messagingMissingTables(state).includes(table))continue;
+        if(state==='control_credit_topup_upgrade'&&table==='tenant_credit_topups')continue;
         if(state==='control_ai_behavior_voice_upgrade'&&['ai_behavior_reviews','ai_behavior_audio_assets'].includes(table))continue;
         if(state==='control_ai_behavior_upgrade'&&table==='ai_behavior_versions')continue;
         if(state==='crm_behavior_followup_upgrade'&&table==='ai_behavior_followups')continue;
@@ -770,6 +788,7 @@ export function verifiedSchemaState(modes) {
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_industry_cdr_upgrade')return 'crm_industry_cdr_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_industry_admission_upgrade')return 'crm_industry_admission_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_industry_jobs_upgrade')return 'crm_industry_jobs_upgrade';
+  if(modes?.CONTROL_DB==='control_credit_topup_upgrade'&&modes?.CRM_DB==='ready')return 'control_credit_topup_upgrade';
   if(modes?.CONTROL_DB==='control_ai_behavior_voice_upgrade'&&modes?.CRM_DB==='ready')return 'control_ai_behavior_voice_upgrade';
   if(modes?.CONTROL_DB==='control_ai_behavior_upgrade'&&modes?.CRM_DB==='ready')return 'control_ai_behavior_upgrade';
   if(modes?.CONTROL_DB==='control_whatsapp_platform_upgrade'&&modes?.CRM_DB==='ready')return 'control_whatsapp_platform_upgrade';

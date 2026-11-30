@@ -46,6 +46,8 @@ try{
   assert.equal(await page.locator('.client-summary').getByText('Available minutes',{exact:true}).count(),0);
   await sidebar.getByRole('button',{name:'Wallet',exact:true}).click();
   await page.getByRole('heading',{name:'Calling credit ledger',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Credit purchase requests',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Refresh purchase requests',exact:true}).waitFor();
   add.run('browser-live-recovery',tid,'recovery',-60,6060,6000,new Date().toISOString());
   await sidebar.locator('.sidebar-credit-value').getByText('100m 00s',{exact:true}).waitFor({timeout:25000});
   await page.locator('.minute-wallet').first().getByText('100m 00s',{exact:true}).first().waitFor();
