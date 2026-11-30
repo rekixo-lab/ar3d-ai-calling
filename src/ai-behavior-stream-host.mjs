@@ -76,25 +76,35 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
   take();const at=clock();
   return !!await env.CRM_DB.prepare("SELECT 1 AS ok FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=? AND session_id=? AND actor_id=? AND review_sha256=? AND state IN('posting','submitted','unknown') AND revoked_at IS NULL AND review_expires_at>? AND release_expires_at>? AND "+behaviorEligibility).bind(j.tenant_id,j.id,row.id,j.actor_id,j.review_sha256,at,at).first();
  };
+ // Reuse one complete Control DB guard for periodic authorization and the
+ // turn CAS. A successful turn refreshes both checks without two redundant
+ // queries on the next timer tick. The periodic 8s ceiling stays unchanged.
+ const scopeSql="SELECT 1 FROM scripted_phone_pilots s JOIN tenants t ON t.id=s.tenant_id JOIN human_users u ON u.id=s.actor_id JOIN human_users r ON r.id=? JOIN tenant_minute_holds h ON h.tenant_id=s.tenant_id AND h.job_id=s.job_id JOIN provider_cost_reservations p ON p.tenant_id=h.tenant_id AND p.job_id=h.job_id WHERE s.id=? AND s.tenant_id=? AND s.job_id=? AND s.lead_id=? AND s.lead_updated_at=? AND s.actor_id=? AND s.language=? AND s.destination=? AND s.caller=? AND s.provider_account_id=? AND s.provider_request_id=? AND s.rate_slot IS NULL AND s.turn=? AND s.created_at=? AND s.expires_at=? AND s.phase='question' AND s.hangup_at IS NULL AND s.expires_at>? AND s.provider_call_id=? AND s.survey_json=? AND t.status='active' AND t.storage_mode='shared' AND t.display_name=? AND "+industryActorPredicate+" AND r.status='active' AND r.global_role='super_admin' AND EXISTS(SELECT 1 FROM human_mfa_settings m WHERE m.user_id=r.id AND m.enabled_at IS NOT NULL) AND h.state='held' AND h.reserved_seconds=? AND p.reserved_seconds=h.reserved_seconds AND p.sarvam_currency='INR' AND p.sarvam_micros>=? AND "+dispatchPausePredicate+" AND NOT EXISTS(SELECT 1 FROM provider_safety_events e WHERE e.kind='blocked' AND e.sequence=(SELECT MAX(sequence) FROM provider_safety_events WHERE provider=e.provider))";
+ const scopeArgs=at=>[j.reviewed_by,row.id,j.tenant_id,j.id,j.lead_id,j.lead_updated_at,j.actor_id,j.language,j.destination,j.caller,j.provider_account_id,row.provider_request_id,row.turn,row.created_at,row.expires_at,at,row.provider_call_id,row.survey_json,pack.config.voice.consentCompany,j.max_seconds,j.max_seconds/30*289100];
  const authorize=async(force=false)=>{
   const at=clock();if(closed||at>=deadline||!behaviorCallsEnabled(env))return false;
   if(!force&&at-lastCheck<8000)return true;
   if(!await crmCheck())return false;
-  take();
-  const s=await db.prepare("SELECT s.* FROM scripted_phone_pilots s JOIN tenants t ON t.id=s.tenant_id JOIN human_users u ON u.id=s.actor_id JOIN human_users r ON r.id=? JOIN tenant_minute_holds h ON h.tenant_id=s.tenant_id AND h.job_id=s.job_id JOIN provider_cost_reservations p ON p.tenant_id=h.tenant_id AND p.job_id=h.job_id WHERE s.id=? AND s.phase='question' AND s.hangup_at IS NULL AND s.expires_at>? AND s.provider_call_id=? AND s.survey_json=? AND t.status='active' AND t.storage_mode='shared' AND t.display_name=? AND "+industryActorPredicate+" AND r.status='active' AND r.global_role='super_admin' AND EXISTS(SELECT 1 FROM human_mfa_settings m WHERE m.user_id=r.id AND m.enabled_at IS NOT NULL) AND h.state='held' AND h.reserved_seconds=? AND p.reserved_seconds=h.reserved_seconds AND p.sarvam_currency='INR' AND p.sarvam_micros>=? AND "+dispatchPausePredicate+" AND NOT EXISTS(SELECT 1 FROM provider_safety_events e WHERE e.kind='blocked' AND e.sequence=(SELECT MAX(sequence) FROM provider_safety_events WHERE provider=e.provider))")
-   .bind(j.reviewed_by,row.id,at,row.provider_call_id,row.survey_json,pack.config.voice.consentCompany,j.max_seconds,j.max_seconds/30*289100).first();
-  if(!s||!exactBehaviorSession(j,s))return false;
+  take();const checkedAt=clock();
+  if(closed||checkedAt>=deadline||!behaviorCallsEnabled(env))return false;
+  const s=await db.prepare(scopeSql).bind(...scopeArgs(checkedAt)).first();
+  if(!s)return false;
   lastCheck=at;return true;
  };
  const commitTurn=async(prev,next)=>{
-  if(closed||clock()>=deadline||!await crmCheck())return false;
+  const started=clock();
+  if(closed||started>=deadline||!behaviorCallsEnabled(env)||!await crmCheck())return false;
   const d=currentDoc();
   if(d.phoneMeta.streamState!=='claimed'||JSON.stringify(d.behavior.progress)!==JSON.stringify(prev)||next.events.length!==row.turn+1)return false;
-  d.behavior.progress=next;const raw=JSON.stringify(d);take();
-  const saved=await db.prepare("UPDATE scripted_phone_pilots SET survey_json=?,turn=? WHERE id=? AND phase='question' AND turn=? AND provider_call_id=? AND survey_json=? AND hangup_at IS NULL AND expires_at>?")
-   .bind(raw,next.events.length,row.id,row.turn,row.provider_call_id,row.survey_json,clock()).run();
+  d.behavior.progress=next;const raw=JSON.stringify(d),at=clock();
+  if(closed||at>=deadline||!behaviorCallsEnabled(env))return false;
+  take();
+  // Atomically reject paused, revoked, expired, unfunded or mismatched
+  // control sessions even during the cached authorization interval.
+  const saved=await db.prepare("UPDATE scripted_phone_pilots SET survey_json=?,turn=? WHERE id=? AND EXISTS("+scopeSql+")")
+   .bind(raw,next.events.length,row.id,...scopeArgs(at)).run();
   if(saved.meta.changes!==1)return false;
-  row={...row,survey_json:raw,turn:next.events.length};return true;
+  row={...row,survey_json:raw,turn:next.events.length};lastCheck=started;return true;
  };
  const recordOptOut=async()=>{
   // Signed session STOP remains effective even if consent was revoked or the

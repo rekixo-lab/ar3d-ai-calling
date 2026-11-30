@@ -702,3 +702,28 @@ test('queue recovery gives priority to ready closures while reserving bounded ca
  assert.deepEqual(prioritizeBehaviorRecovery(close,[]),close.slice(0,8));
  assert.deepEqual(prioritizeBehaviorRecovery([],[]),[]);
 });
+
+test('realtime turn CAS honors an emergency pause inside the cached authorization interval',async()=>{
+ const f=fixture();try{
+  const s=await liveFixture(f);
+  f.c.db.prepare("INSERT INTO calling_dispatch_pause_events(revision,paused,reason,actor,created_at) VALUES(1,1,'Synthetic emergency pause',?,?)").run(s.j.reviewed_by,new Date(now+6000).toISOString());
+  s.sendSarvam('transcript.final',{utterance_idx:0,text:'yes'});
+  await until(()=>s.sarvam.sent.some(x=>x.event==='end'),'paused stream stops before accepting answer');
+  assert.equal(s.row().turn,0);
+  s.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0});
+  await until(()=>s.doc().phoneMeta.streamState==='finished','paused stream finalizes');
+  assert.equal(s.row().phase,'needs_review');assert.equal(s.requests(),1);
+ }finally{f.close()}
+});
+test('realtime turn CAS checks the exact active tenant scope even while authorization is cached',async()=>{
+ const f=fixture();try{
+  const s=await liveFixture(f);
+  f.c.db.prepare("UPDATE tenants SET status='suspended',suspended_from_status='active' WHERE id=?").run(tid);
+  s.sendSarvam('transcript.final',{utterance_idx:0,text:'yes'});
+  await until(()=>s.sarvam.sent.some(x=>x.event==='end'),'suspended tenant stream stops');
+  assert.equal(s.row().turn,0);
+  s.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0});
+  await until(()=>s.doc().phoneMeta.streamState==='finished','suspended stream finalizes');
+  assert.equal(s.row().phase,'needs_review');assert.equal(s.requests(),1);
+ }finally{f.close()}
+});
