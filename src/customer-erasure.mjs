@@ -53,9 +53,7 @@ export async function handleCustomerErasure(req,env,user){
     OR EXISTS(SELECT 1 FROM whatsapp_messages WHERE tenant_id=? AND lead_id=? AND status IN ('unknown','submitted'))
     OR EXISTS(SELECT 1 FROM whatsapp_event_receipts WHERE tenant_id=? AND event_key LIKE 'batch:%' AND processed_at IS NULL)
     AS blocked`)
-    .bind(tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,
-      tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,
-      tenant,lead,tenant,lead,tenant,lead,tenant).first();
+    .bind(...Array.from({length:13},()=>[tenant,lead]).flat(),tenant).first();
    if(blockers?.blocked!==0)return respond({error:retained},409);
    // Serialize admission and the session fence on Control D1.
    await control.prepare(`INSERT INTO customer_erasure_cases(tenant_id,lead_id,case_ref,mobile_e164,lead_version,actor,opened_at)
