@@ -37,10 +37,10 @@ export function speechFailureCode(error){
 // Single speech provider. The credential remains a Worker secret.
 export async function transcribeSarvamRecordedAnswer(key,bytes,language,contentType,fetcher=fetch){
  if(typeof key!=='string'||!key.trim()||key.length>512)throw Error('sarvam_not_configured');
- if(!bytes.length||bytes.length>ANSWER_MAX_BYTES||!['hi','en'].includes(language)||!['audio/mpeg','audio/wav','audio/x-wav'].includes(contentType))throw Error('invalid_audio');
+ if(!bytes.length||bytes.length>ANSWER_MAX_BYTES||!['hi','en','hi-en'].includes(language)||!['audio/mpeg','audio/wav','audio/x-wav'].includes(contentType))throw Error('invalid_audio');
  const form=new FormData();
  form.append('file',new Blob([bytes],{type:contentType}),contentType==='audio/mpeg'?'answer.mp3':'answer.wav');
- form.append('model','saaras:v4');form.append('language_code',language==='hi'?'hi-IN':'en-IN');form.append('mode','transcribe');
+ form.append('model','saaras:v4');form.append('language_code',language==='hi-en'?'unknown':language==='hi'?'hi-IN':'en-IN');form.append('mode',language==='hi-en'?'codemix':'transcribe');
  const response=await fetcher('https://api.sarvam.ai/speech-to-text',{method:'POST',headers:{'api-subscription-key':key},body:form,redirect:'manual',signal:AbortSignal.timeout(10000)});
  if(!response.ok){try{await response.body?.cancel()}catch{}throw Error('sarvam_http_'+response.status)}
  const raw=JSON.parse(new TextDecoder().decode(await readBoundedBytes(response,65536)));

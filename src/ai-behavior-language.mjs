@@ -3,7 +3,7 @@
 // variants are input aliases only; the response always uses the pinned answer.
 const bad=/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
 export const behaviorSpokenKey=s=>typeof s==='string'?s.normalize('NFKC').trim().replace(/[।.!?,;:]+$/u,'').trim().replace(/\s+/g,' ').toLowerCase():'';
-const stop=/(?:\bstop calling\b|\bdo not (?:call|contact)\b|\bdon['’]?t (?:call|contact)\b|\bno more calls\b|\bremove my number\b|\bunsubscribe\b|(?:कॉल|फोन|फ़ोन)\s*(?:मत|नहीं|नही|बंद)|नंबर हटा|नम्बर हटा|(?:call|phone)\s+(?:mat|nahi|nahin)\s+(?:kar|karo|karna|kariye|chahiye)|(?:call|phone)\s+band\s+kar)/iu;
+const stop=/(?:\bstop calling\b|\bdo not (?:call|contact)\b|\bdon['’]?t (?:call|contact)\b|\bno more calls\b|\bremove my number\b|\bunsubscribe\b|(?:कॉल|फोन|फ़ोन)\s*(?:मत\s*(?:कर|कीजिए|लग)|(?:नहीं|नही)\s*(?:कर|चाहिए|चाहिये)|बंद\s*(?:कर|कीजिए))|(?:मत|नहीं|नही)\s*(?:कॉल|फोन|फ़ोन)\s*(?:कर|कीजिए|लग)|नंबर हटा|नम्बर हटा|(?:call|phone)\s+(?:mat|nahi|nahin)\s+(?:kar|karo|karna|kariye|chahiye)|(?:call|phone)\s+band\s+kar)/iu;
 const end=/^(?:hang up|end call|not interested|no more questions|done|bye|thank you|thanks|बात नहीं करनी|अभी बात नहीं करनी|रुचि नहीं है|अलविदा|बस|धन्यवाद|और कुछ नहीं|abhi baat nahi karni|abhi nahi baat karni|bas dhanyavad)$/iu;
 const repeat=/^(?:repeat|again|say again|pardon|hello|hi|दोबारा बोलिए|फिर से पूछिए|सुनाई नहीं दिया|हेलो|नमस्ते|हम्म|phir se boliye|dobara boliye|sunai nahi diya)$/iu;
 const skip=/^(?:skip|skip question|छोड़िए|छोड़ दो|नहीं बताना|chhodiye|chhod do|nahi batana)$/iu;
@@ -22,7 +22,7 @@ const enSmall='zero one two three four five six seven eight nine ten eleven twel
 enSmall.forEach((w,i)=>words.set(w,i));
 const hindi='शून्य एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस चालीस इकतालीस बयालीस तैंतालीस चवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन तिरपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ साठ इकसठ बासठ तिरसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर सत्तर इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उनासी अस्सी इक्यासी बयासी तिरासी चौरासी पचासी छियासी सतासी अट्ठासी नवासी नब्बे इक्यानवे बानवे तिरानवे चौरानवे पंचानवे छियानवे सत्तानवे अट्ठानवे निन्यानवे'.split(' ');
 hindi.forEach((w,i)=>words.set(w,i));
-for(const [w,v] of Object.entries({पांच:5,छः:6,छह:6,पन्द्रह:15,पंद्रह:15,पैंतीस:35,पैंतालीस:45,पचास:50,पचपन:55,पिचानवे:95,डेढ़:1.5,डेढ:1.5,ढाई:2.5,सवा:1.25,ek:1,do:2,teen:3,teen:3,char:4,chaar:4,paanch:5,panch:5,chhe:6,saat:7,aath:8,nau:9,das:10,gyarah:11,barah:12,terah:13,chaudah:14,pandrah:15,solah:16,satrah:17,atharah:18,unnis:19,bees:20,pachis:25,pachees:25,tees:30,chalis:40,pachas:50,pachaas:50,saath:60,sattar:70,assi:80,nabbe:90,dedh:1.5,dhai:2.5}))words.set(w,v);
+for(const [w,v] of Object.entries({पांच:5,छः:6,छह:6,पन्द्रह:15,पंद्रह:15,पैंतीस:35,पैंतालीस:45,पचास:50,पचपन:55,पिचानवे:95,डेढ़:1.5,डेढ:1.5,ढाई:2.5,सवा:1.25,ek:1,do:2,teen:3,char:4,chaar:4,paanch:5,panch:5,chhe:6,saat:7,aath:8,nau:9,das:10,gyarah:11,barah:12,terah:13,chaudah:14,pandrah:15,solah:16,satrah:17,atharah:18,unnis:19,bees:20,pachis:25,pachees:25,tees:30,chalis:40,pachas:50,pachaas:50,sattar:70,assi:80,nabbe:90,dedh:1.5,dhai:2.5}))words.set(w,v);
 const tens=new Map('twenty thirty forty fifty sixty seventy eighty ninety'.split(' ').map((w,i)=>[w,(i+2)*10]));
 const scales=new Map(Object.entries({crore:10000000,crores:10000000,करोड़:10000000,करोड:10000000,lakh:100000,lakhs:100000,lac:100000,lacs:100000,लाख:100000,thousand:1000,thousands:1000,हजार:1000,हज़ार:1000,hazar:1000,hazaar:1000,million:1000000,millions:1000000,billion:1000000000,billions:1000000000,hundred:100,hundreds:100,सौ:100,sau:100}));
 function atom(tokens){
@@ -51,7 +51,7 @@ function numberValue(s){
   }
   if(!scale){chunk.push(token);continue}
   const v=atom(chunk);
-  if(v===null||v<=0||v>=1000||scale>=previous||v*scale>=previous)return null;
+  if(v===null||v<=0||v>=1000||scale>=previous||v*scale>=previous||!Number.isInteger(v)&&i!==t.length-1)return null;
   total+=v*scale;previous=scale;chunk=[];
  }
  if(chunk.length){
@@ -82,7 +82,7 @@ function dateValue(s){
  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===iso?iso:null;
 }
 export function normalizeBehaviorAnswer(q,s){
- if(!valid(s)||behaviorReservedPhrase(s)&&!['yes_no'].includes(q.type)&&!yes.has(behaviorSpokenKey(s))&&!no.has(behaviorSpokenKey(s)))return null;
+ if(!valid(s)||behaviorStopRequested(s)||behaviorEndRequested(s)||behaviorRepeatRequested(s)||behaviorSkipRequested(s))return null;
  const n=behaviorSpokenKey(s);
  if(q.type==='yes_no')return yes.has(n)?'yes':no.has(n)?'no':null;
  if(q.type==='choice'){

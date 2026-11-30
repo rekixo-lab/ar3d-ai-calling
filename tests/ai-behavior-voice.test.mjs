@@ -187,7 +187,7 @@ function setupCallFixture(f){
  return objects;
 }
 const question=(field,text,type='text',extra={})=>({field,text,type,choices:[],when:null,rules:[],retries:1,optional:false,...extra});
-const interactiveConfig={...config,mode:'conditional',information:'',questions:[
+const interactiveConfig={...config,mode:'conditional',language:'hi-en',information:'',questions:[
  question('interest','Interested in a test drive?','yes_no',{rules:[{equals:'no',reply:'Understood.',action:'not_interested'}]}),
  question('model','Which model is convenient?','text',{when:{field:'interest',equals:'yes'},rules:[{equals:'Model A',reply:'Thank you for your interest.',action:'callback'}]})
 ]};
@@ -263,12 +263,12 @@ test('approved custom client campaign funds, submits one Plivo call, plays exact
   await expect(await handleAiBehaviorRequest(req('/v1/human/ai-behaviors/'+v.id,'PATCH',{tenantId:tid,baseRevision:1,config:{...interactiveConfig,greeting:'New version greeting.'}}),f.env,admin,{now:now+6500}),200);
   let stt=0;
   const speechFetch=(record,text)=>async(url,opts)=>{
-   if(url==='https://api.sarvam.ai/speech-to-text'){stt++;return Response.json({transcript:text})}
+   if(url==='https://api.sarvam.ai/speech-to-text'){stt++;assert.equal(opts.body.get('model'),'saaras:v4');assert.equal(opts.body.get('language_code'),'unknown');assert.equal(opts.body.get('mode'),'codemix');return Response.json({transcript:text})}
    if(url.includes('api.plivo.com')&&url.endsWith('/Recording/'+record+'/'))return Response.json({recording_id:record,call_uuid:callUuid,recording_format:'mp3',recording_duration_ms:1400,recording_url:'https://media.plivo.com/v1/Account/'+f.env.PLIVO_AUTH_ID+'/Recording/'+record+'.mp3'});
    if(url.includes('media.plivo.com')&&url.endsWith(record+'.mp3'))return new Response(bytes,{headers:{'content-type':'audio/mpeg'}});
    assert.fail('unexpected request '+url);
   };
-  const turn1=await handleScriptedPhoneCallback(signed(f,j,'behavior-turn/0',{RecordingID:'synthetic-record-one'}),f.env,{now:now+10000,fetcher:speechFetch('synthetic-record-one','हाँ।')});
+  const turn1=await handleScriptedPhoneCallback(signed(f,j,'behavior-turn/0',{RecordingID:'synthetic-record-one'}),f.env,{now:now+10000,fetcher:speechFetch('synthetic-record-one','हाँ जी।')});
   const x1=await turn1.text();assert.match(x1,/question_2\.mp3/);assert.match(x1,/behavior-turn\/1/);assert.equal(stt,1);
   const oldMedia=await handleScriptedPhoneCallback(new Request(clipURLs(xml)[1]),f.env,{now:now+11000});assert.equal(oldMedia.status,404);
   const replay=await handleScriptedPhoneCallback(signed(f,j,'behavior-turn/0',{RecordingID:'synthetic-record-one'}),f.env,{now:now+11000,fetcher:async()=>assert.fail('replayed STT')});

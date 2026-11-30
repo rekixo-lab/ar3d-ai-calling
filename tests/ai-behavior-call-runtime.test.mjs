@@ -69,3 +69,30 @@ test('forged cursor, changed config or manifest, private questions and replayed 
  assert.equal(next.status,'completed');
  await assert.rejects(inspectBehaviorCall(await pack(config(),2),next.state),/behavior_call_progress_invalid/);
 });
+
+test('versioned FAQ aliases play only the saved answer, preserve the next field and support natural number and date replies',async()=>{
+ const c=config({mode:'conversational',questions:[q('budget','Budget?','number'),q('visit_date','Which date?','date')],
+  faq:[{question:'What are the opening hours?',answer:'Ten to six.',aliases:['कितने बजे खुलते हैं?','showroom kab khulta hai?']}]});
+ const p=await pack(c);
+ let r=await beginBehaviorCall(p);
+ r=await advanceBehaviorCall(p,r.state,input(0,'showroom kab khulta hai?'));assert.deepEqual(r.play,['faq_1','question_1']);
+ assert.equal(r.expectedField,'budget');
+ r=await advanceBehaviorCall(p,r.state,input(1,'पंद्रह लाख रुपये','b'));assert.equal(r.fields.budget,'1500000');
+ r=await advanceBehaviorCall(p,r.state,input(2,'15 दिसंबर 2026','c'));assert.equal(r.fields.visit_date,'2026-12-15');
+ assert.deepEqual(r.play,['system_more']);
+ r=await advanceBehaviorCall(p,r.state,input(3,'मुझे अब कॉल नहीं चाहिए','d'));assert.equal(r.status,'opted_out');
+ assert.deepEqual(r.play,['system_optout']);
+ assert.equal(JSON.stringify(r.state).includes('showroom kab'),false);
+});
+test('already approved legacy package JSON and audio hashes remain identical when aliases are absent',async()=>{
+ const raw=config({mode:'conversational',questions:[],faq:[{question:'What are your hours?',answer:'Ten to six.'}]});
+ const p=await pack(raw),checked=validateBehaviorConfig(raw);
+ assert.deepEqual(Object.keys(checked.faq[0]),['question','answer']);
+ assert.equal(JSON.stringify(checked),JSON.stringify(raw));
+ const next=await pack({...raw,faq:[{...raw.faq[0],aliases:['आपके खुलने का समय क्या है?']}]});
+ assert.notEqual(p.manifest.configDigest,next.manifest.configDigest);
+ assert.deepEqual(p.manifest.entries,next.manifest.entries);
+ assert.notEqual(p.manifestSha256,next.manifestSha256);
+ const r=await beginBehaviorCall(p);
+ await assert.rejects(inspectBehaviorCall(next,r.state),/behavior_call_progress_invalid/);
+});
