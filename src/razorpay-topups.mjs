@@ -254,3 +254,50 @@ export async function handleRazorpayWebhook(req,env,{now=Date.now(),fetcher=fetc
   return json({received:true,creditsAllocated:next.state==='credited',allocationPending:next.state==='captured'});
  }catch(e){console.error('Razorpay webhook reconciliation required',String(e?.name||'error'));return err('payment verification pending',503)}
 }
+
+const MONTHLY='/v1/human/credits/razorpay-monthly-plans';
+const monthlyView=p=>({id:p.id,providerPlanId:p.provider_plan_id,name:p.name,amountPaise:p.amount_paise,purchasedSeconds:p.purchased_seconds,totalCount:p.total_count,state:p.state,verifiedAt:p.verified_at,retiredAt:p.retired_at});
+const adminMfaSql="EXISTS(SELECT 1 FROM human_users u JOIN human_sessions s ON s.user_id=u.id JOIN human_mfa_settings m ON m.user_id=u.id WHERE u.id=? AND u.global_role='super_admin' AND u.status='active' AND s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND m.enabled_at IS NOT NULL AND s.created_at>=m.enabled_at)";
+// Verify a merchant-owned monthly plan using GET only. Creating mandates,
+// invoices or debiting a customer is intentionally not possible on this route.
+export async function handleRazorpayMonthlyPlans(req,env,user,{now=Date.now(),fetcher=fetch}={}){
+ const url=new URL(req.url);if(url.pathname!==MONTHLY)return null;
+ if(!['GET','POST'].includes(req.method))return err('method not allowed',405);
+ const db=env.CONTROL_DB,c=config(env);
+ if(!db)return err('monthly plans unavailable',503);
+ if(user?.globalRole!=='super_admin'||!user.id||!(/^[a-f0-9]{64}$/.test(user.token_hash||'')))return err('current Super Admin MFA required',403);
+ try{
+  if(!await currentSuperAdminMfa(db,user,now))return err('current Super Admin MFA required',403);
+  if(req.method==='GET'){
+   const keys=[...url.searchParams.keys()],offset=url.searchParams.get('offset')??'0';
+   if(keys.length>1||keys.some(k=>k!=='offset')||!/^\d{1,5}$/.test(offset))return err('invalid query');
+   const rows=(await db.prepare("SELECT * FROM razorpay_monthly_plans ORDER BY CASE WHEN state='prepared' THEN 0 ELSE 1 END,verified_at DESC,id LIMIT 51 OFFSET ?").bind(Number(offset)).all()).results;
+   return json({plans:rows.slice(0,50).map(monthlyView),hasMore:rows.length>50,providerConfigured:!!c,mandateCreationEnabled:false});
+  }
+  if(url.search||!mutationOriginAllowed(req))return err('same origin required',403);
+  let d;
+  try{
+   if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return err('invalid request');
+   d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,2048)));
+  }catch{return err('invalid request')}
+  if(typeof d?.id!=='string'||!UUID.test(d.id)||!['prepare','retire'].includes(d.action))return err('invalid monthly plan request');
+  const read=()=>db.prepare('SELECT * FROM razorpay_monthly_plans WHERE id=?').bind(d.id).first(),stamp=iso(now),auth=[user.id,user.token_hash,now];
+  let row=await read();
+  if(d.action==='retire'){
+   if(!exact(d,['id','action']))return err('invalid retirement request');
+   if(!row)return err('plan not found',404);
+   if(row.state==='prepared')await db.prepare("UPDATE razorpay_monthly_plans SET state='retired',retired_by=?,retired_at=? WHERE id=? AND state='prepared' AND "+adminMfaSql).bind(user.id,stamp,d.id,...auth).run();
+   row=await read();
+   return row?.state==='retired'?json({plan:monthlyView(row),mandateCreationEnabled:false}):err('monthly plan changed',409);
+  }
+  if(!exact(d,['id','action','providerPlanId','name','amountPaise','purchasedSeconds','totalCount'])||!validId(d.providerPlanId,'plan_')||typeof d.name!=='string'||d.name.trim()!==d.name||d.name.length<2||d.name.length>80||/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(d.name)||!Number.isSafeInteger(d.amountPaise)||d.amountPaise<100||d.amountPaise>1000000000||!Number.isSafeInteger(d.purchasedSeconds)||d.purchasedSeconds<60||d.purchasedSeconds>6000000||d.purchasedSeconds%60!==0||!Number.isSafeInteger(d.totalCount)||d.totalCount<1||d.totalCount>12)return err('invalid monthly plan');
+  if(!c)return err('Razorpay live configuration is not connected',503);
+  const same=p=>p&&p.account_id===c.account&&p.provider_plan_id===d.providerPlanId&&p.name===d.name&&p.amount_paise===d.amountPaise&&p.purchased_seconds===d.purchasedSeconds&&p.total_count===d.totalCount&&p.created_by===user.id;
+  if(row)return same(row)?json({plan:monthlyView(row),mandateCreationEnabled:false}):err('plan changed',409);
+  const p=await vendor(c,'plans/'+d.providerPlanId,{fetcher});
+  if(p?.entity!=='plan'||p.id!==d.providerPlanId||p.period!=='monthly'||p.interval!==1||p.item?.amount!==d.amountPaise||p.item?.currency!=='INR')return err('Razorpay plan amount, currency or period does not match',409);
+  const saved=await db.prepare("INSERT INTO razorpay_monthly_plans(id,account_id,provider_plan_id,name,amount_paise,purchased_seconds,total_count,verified_at,created_by) SELECT ?,?,?,?,?,?,?,?,? WHERE "+adminMfaSql+" AND (SELECT COUNT(*) FROM razorpay_monthly_plans WHERE state='prepared')<30 ON CONFLICT DO NOTHING RETURNING id").bind(d.id,c.account,d.providerPlanId,d.name,d.amountPaise,d.purchasedSeconds,d.totalCount,stamp,user.id,...auth).first();
+  row=await read();if(!same(row))return err('monthly plan changed or already prepared',409);
+  return json({plan:monthlyView(row),mandateCreationEnabled:false},saved?201:200);
+ }catch(e){console.error('Razorpay monthly plan verification unavailable',String(e?.name||'error'));return err('Monthly plan verification unavailable',503)}
+}
