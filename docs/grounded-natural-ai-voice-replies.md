@@ -8,7 +8,7 @@ The Sarvam conversation model receives only:
 - The current customer utterance, after the existing conservative public-question filter.
 - Up to four candidate FAQ question/answer pairs from the exact immutable, reviewed agent version.
 
-It does not receive tenant IDs, lead IDs, CRM records, call history, phone numbers, payment details, private account data, or tools. It cannot look up private records or take actions. The output must select one FAQ index, and every factual word in a generated paraphrase must occur in that FAQ question or answer. Numbers must occur in the approved source. Private-data terms and unsafe values are rejected.
+Before sending, the transcript must pass a strict public-vocabulary filter: personal/possessive requests, private-data terms and tokens not anchored in the approved FAQ or safe question vocabulary are rejected. It does not receive tenant IDs, lead IDs, CRM records, call history, phone numbers, payment details, private account data, or tools. It cannot look up private records or take actions. The output must select one FAQ index, and every factual word in a generated paraphrase must occur in that FAQ question or answer. Numbers must occur in the approved source. Private-data terms and unsafe values are rejected.
 
 If the model is uncertain, the request is unsupported/private, the answer fails the grounding check, or generation is unavailable, the caller hears the exact independently reviewed FAQ audio or the approved unknown-answer fallback. No world-knowledge answer is invented.
 
