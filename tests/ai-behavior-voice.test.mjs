@@ -895,6 +895,7 @@ test('grounded live reply consent is explicit and dynamic speech uses the same r
 test('funded grounded conversation generates one approved-FAQ paraphrase, synthesizes the selected voice and meters live TTS',async()=>{
  const f=fixture();try{
   f.env.SARVAM_CONVERSATION_API_KEY='synthetic-dedicated-model-key';
+  f.env.AR3D_SEMANTIC_CONVERSATION_ENABLED='approved';
   f.env.AR3D_SEMANTIC_DAILY_MAX='10';
   f.env.AR3D_SEMANTIC_FUNDING_APPROVAL_REFERENCE='Synthetic grounded reply funding approval';
   f.env.AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL=new Date(now+60000).toISOString();
