@@ -3,7 +3,7 @@
 // Only encrypted files and a PII-free signed manifest leave the ephemeral runner.
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {createReadStream} from 'node:fs';
-import {copyFileSync,mkdirSync,readdirSync,readFileSync,realpathSync,statSync,writeFileSync} from 'node:fs';
+import {copyFileSync,lstatSync,mkdirSync,readdirSync,readFileSync,realpathSync,statSync,writeFileSync} from 'node:fs';
 import {join,relative,resolve,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {openBackup,sealBackup,verifyCurrentRestore} from './backup-archive.mjs';
@@ -14,13 +14,13 @@ const D1_NAME='calling-d1-pair.enc',MANIFEST='backup-manifest.json',SIGNATURE='b
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const privateDirectory=p=>{
- const path=realpathSync(p),s=statSync(path);
- if(!s.isDirectory()||(s.mode&0o077)!==0||path===ROOT||path.startsWith(ROOT+sep))throw Error('private_backup_directory_required');
+ const original=lstatSync(p),path=realpathSync(p),s=statSync(path);
+ if(original.isSymbolicLink()||!s.isDirectory()||(s.mode&0o077)!==0||path===ROOT||path.startsWith(ROOT+sep))throw Error('private_backup_directory_required');
  return path;
 };
 const privateFile=(p,max)=>{
- const path=realpathSync(p),s=statSync(path);
- if(!s.isFile()||(s.mode&0o077)!==0||s.size<1||s.size>max||path===ROOT||path.startsWith(ROOT+sep))throw Error('private_backup_file_required');
+ const original=lstatSync(p),path=realpathSync(p),s=statSync(path);
+ if(original.isSymbolicLink()||!s.isFile()||(s.mode&0o077)!==0||s.size<1||s.size>max||path===ROOT||path.startsWith(ROOT+sep))throw Error('private_backup_file_required');
  return path;
 };
 const keyBytes=key=>{if(!Buffer.isBuffer(key)||key.length!==32)throw Error('backup_key_invalid');return key};
@@ -45,8 +45,8 @@ function filesUnder(root){
 // Must match scripts/backup-r2-local.py archive_tag byte-for-byte.
 export async function r2ArchiveTag(objects,key){
  keyBytes(key);
- const root=realpathSync(objects),s=statSync(root);
- if(!s.isDirectory()||(s.mode&0o077)!==0)throw Error('r2_snapshot_objects_invalid');
+ const original=lstatSync(objects),root=realpathSync(objects),s=statSync(root);
+ if(original.isSymbolicLink()||!s.isDirectory()||(s.mode&0o077)!==0)throw Error('r2_snapshot_objects_invalid');
  const tag=createHmac('sha256',key).update('AR3D R2 archive manifest v1');
  for(const item of filesUnder(root)){
   const name=Buffer.from(item.name,'utf8'),digest=Buffer.from(await hashFile(item.path),'hex'),length=Buffer.alloc(8);
@@ -128,7 +128,11 @@ export async function verifyBackupBundle({bundleDirectory,key,verifyPair=verifyC
  if(!hex(signature)||!timingSafeEqual(Buffer.from(signature,'hex'),Buffer.from(expected,'hex')))throw Error('backup_manifest_authentication_failed');
  const manifest=JSON.parse(raw.toString('utf8'));
  if(JSON.stringify(manifest)!==raw.toString('utf8')||manifest.version!==1||manifest.format!=='ar3d-calling-production-backup-v1'||
-  !Number.isFinite(Date.parse(manifest.createdAt))||manifest.encryption?.d1!=='AES-256-GCM'||manifest.encryption?.r2!=='rclone-crypt')throw Error('backup_manifest_invalid');
+  !Number.isFinite(Date.parse(manifest.createdAt))||new Date(manifest.createdAt).toISOString()!==manifest.createdAt||
+  manifest.encryption?.d1!=='AES-256-GCM'||manifest.encryption?.r2!=='rclone-crypt'||manifest.encryption?.manifest!=='HMAC-SHA256'||
+  manifest.sources?.controlDatabase!=='ar3d-calling-control'||manifest.sources?.crmDatabase!=='ar3d-calling-shared-crm'||
+  manifest.sources?.recordingsBucket!=='ar3d-calling-recordings'||manifest.d1?.name!==D1_NAME||
+  !Number.isSafeInteger(manifest.d1?.bytes)||manifest.d1.bytes<1||manifest.d1.bytes>MAX_ARCHIVE||!hex(manifest.d1?.sha256))throw Error('backup_manifest_invalid');
  const snapshotName=manifest.r2?.directory;
  if(typeof snapshotName!=='string'||!/^r2-[a-f0-9]{32}$/.test(snapshotName)||!hex(manifest.r2.archiveHmac)||
   !Number.isSafeInteger(manifest.r2.objectCount)||manifest.r2.objectCount<0)throw Error('backup_r2_manifest_invalid');
@@ -137,7 +141,9 @@ export async function verifyBackupBundle({bundleDirectory,key,verifyPair=verifyC
  const archive=readFileSync(privateFile(archivePath,MAX_ARCHIVE));
  if(archive.length!==manifest.d1.bytes||sha(archive)!==manifest.d1.sha256)throw Error('backup_d1_checksum_mismatch');
  const opened=openBackup(archive,key),restore=evidenceSummary(verifyPair(opened.parts));
- const objects=join(bundle,snapshotName,'objects');
+ const snapshotPath=join(bundle,snapshotName),snapshotInfo=lstatSync(snapshotPath);
+ if(snapshotInfo.isSymbolicLink()||!snapshotInfo.isDirectory()||(snapshotInfo.mode&0o077)!==0)throw Error('backup_r2_snapshot_directory_invalid');
+ const objects=join(snapshotPath,'objects');
  const hmac=readFileSync(privateFile(join(bundle,snapshotName,'archive.hmac'),256),'utf8').trim();
  if(hmac!==manifest.r2.archiveHmac||hmac!==await r2ArchiveTag(objects,key)||filesUnder(objects).length!==manifest.r2.objectCount)throw Error('backup_r2_authentication_failed');
  if(JSON.stringify(restore)!==JSON.stringify(manifest.restoreEvidence))throw Error('backup_restore_evidence_mismatch');
