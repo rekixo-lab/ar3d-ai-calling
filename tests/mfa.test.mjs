@@ -179,3 +179,22 @@ test('enabling MFA replaces the pre-enrollment session with a fresh verified ses
   assert.ok(statements.some(sql=>sql.includes('UPDATE human_sessions SET revoked_at')));
   assert.ok(statements.some(sql=>sql.includes('INSERT INTO human_sessions')));
 });
+
+
+test('Super Admin sessions created before MFA activation must reauthenticate with TOTP',async()=>{
+  const db={prepare(sql){return {bind(){return {
+    async first(){
+      if(sql.includes('FROM human_sessions'))return {token_hash:'a'.repeat(64),id:'admin',email:'admin@example.com',globalRole:'super_admin'};
+      if(sql.includes('SELECT enabled_at FROM human_mfa_settings'))return {enabled_at:'2026-11-30T00:00:00.000Z'};
+      if(sql.includes('JOIN human_mfa_settings'))return null;
+      return null;
+    },
+    async all(){return {results:[]}},async run(){return {meta:{changes:1}}}
+  }}}}};
+  const cookie='ar3d_calling_session='+'b'.repeat(64);
+  const runtime={CONTROL_DB:db};
+  const identity=await worker.fetch(new Request('https://example.test/v1/human/me',{headers:{cookie}}),runtime);
+  assert.equal(identity.status,401);
+  const admin=await worker.fetch(new Request('https://example.test/v1/human/tenants',{headers:{cookie}}),runtime);
+  assert.equal(admin.status,403);
+});
