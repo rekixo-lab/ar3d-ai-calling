@@ -1317,6 +1317,8 @@ function gstNumberingPanel(tenantId,draft){
  const box=div('stack'),status=node('p',{class:'note',role:'status'}),description=node('input',{class:'field',type:'text',maxlength:'200',value:'Prepaid AI calling services','aria-label':'Reviewed service description'}),supply=node('input',{class:'field',type:'date','aria-label':'Completed supply date'}),review=node('input',{class:'field',type:'text',maxlength:'160','aria-label':'Accountant review reference'}),linked=node('select',{class:'field','aria-label':'Previously issued receipt voucher'},node('option',{value:'',text:'No previous advance voucher'})),confirmReview=node('input',{type:'checkbox','aria-label':'Confirm legal issuance review'});
  let pending=null,busy=false;
  const endpoint='/v1/human/credits/gst-documents';
+ const irp=node('input',{type:'checkbox','aria-label':'IRP registration required'}),sellerCity=node('input',{class:'field',type:'text',maxlength:'50','aria-label':'Supplier city'}),sellerPin=node('input',{class:'field',type:'text',maxlength:'6','aria-label':'Supplier PIN'}),buyerCity=node('input',{class:'field',type:'text',maxlength:'50','aria-label':'Buyer city'}),buyerPin=node('input',{class:'field',type:'text',maxlength:'6','aria-label':'Buyer PIN'}),irpFields=div('stack',lab('Supplier city',sellerCity),lab('Supplier PIN',sellerPin),lab('Buyer city',buyerCity),lab('Buyer PIN',buyerPin));
+ irp.disabled=true;irpFields.hidden=true;irp.addEventListener('change',()=>{irpFields.hidden=!irp.checked});
  const number=btn('Reserve next GST document number',async()=>{
   if(busy)return;
   if(!confirmReview.checked){status.textContent='Confirm the complete accountant review before reserving a number.';return}
@@ -1325,20 +1327,20 @@ function gstNumberingPanel(tenantId,draft){
   if(!confirm('Reserve an immutable GST document number? This is not issuance. Do not create another number for an uncertain request.'))return;
   busy=true;number.disabled=true;
   try{
-   if(!pending)pending={id:crypto.randomUUID(),tenantId,action:'number',draft,description:description.value.trim(),supplyDate:draft.documentKind==='tax_invoice'?supply.value:null,linkedVoucherId:draft.documentKind==='tax_invoice'&&linked.value?linked.value:null,reviewReference:review.value.trim(),legalReviewConfirmed:true};
+   if(!pending)pending={id:crypto.randomUUID(),tenantId,action:'number',draft,description:description.value.trim(),supplyDate:draft.documentKind==='tax_invoice'?supply.value:null,linkedVoucherId:draft.documentKind==='tax_invoice'&&linked.value?linked.value:null,reviewReference:review.value.trim(),legalReviewConfirmed:true,...(irp.checked?{irpAddress:{sellerCity:sellerCity.value.trim(),sellerPin:sellerPin.value.trim(),buyerCity:buyerCity.value.trim(),buyerPin:buyerPin.value.trim()}}:{})};
    const d=await api(endpoint,'POST',pending);
    status.replaceChildren(node('span',{text:'Reserved '+d.document.documentNo+'. Open the working copy, prepare the legally signed final PDF, then issue from the GST register. '}),node('a',{href:endpoint+'/working-copy?'+new URLSearchParams({tenantId,id:d.document.id}),target:'_blank',rel:'noopener noreferrer',text:'Open working copy'}));
    pending=null;number.hidden=true;for(const el of box.querySelectorAll('input,select'))el.disabled=true;
   }catch(e){status.textContent=e.message+'. Check the register before retrying.'}finally{busy=false;number.disabled=false}
  },true);
- box.append(node('p',{class:'note',text:'Numbering requires an approved GST profile and a dedicated unused financial-year series. For this route the accountant must confirm that IRP/e-invoice and QR requirements do not apply, the tax and advance treatment is correct, and no conflicting document has been issued.'}),lab('Service description',description),...(draft.documentKind==='tax_invoice'?[lab('Completed supply date',supply),lab('Prior issued advance voucher',linked)]:[]),lab('Accountant review reference',review),node('label',{},confirmReview,node('span',{text:' I confirm the authorized legal/tax review and that the final signed original will match this immutable document.'})),number,status);
+ box.append(node('p',{class:'note',text:'Numbering requires an approved GST profile and a dedicated unused financial-year series. The accountant must confirm the actual IRP applicability, tax and advance treatment and absence of a conflicting document. For approved registered B2B services choose IRP registration when required.'}),lab('Service description',description),...(draft.documentKind==='tax_invoice'?[lab('Completed supply date',supply),lab('Prior issued advance voucher',linked),node('label',{},irp,node('span',{text:' IRP registration and signed QR required (registered B2B service; no linked advance voucher)'})),irpFields]:[]),lab('Accountant review reference',review),node('label',{},confirmReview,node('span',{text:' I confirm the authorized legal/tax review and that the final signed original will match this immutable document.'})),number,status);
  number.disabled=true;
  api(endpoint+'?'+new URLSearchParams({tenantId})).then(d=>{
   if(!box.isConnected)return;
   if(!d.numberingEnabled){status.textContent='GST numbering is not activated. The draft remains available.';return}
   if(d.supplier.name!==draft.supplierName||d.supplier.gstin!==draft.supplierGstin||d.supplier.address!==draft.supplierAddress){status.textContent='Draft supplier details do not match the approved GST profile.';return}
   for(const v of d.documents.filter(x=>x.purchaseId===draft.id&&x.kind==='receipt_voucher'&&x.state==='issued'))linked.append(node('option',{value:v.id,text:v.documentNo}));
-  number.disabled=false;
+  number.disabled=false;irp.disabled=!d.irpConfigured||draft.documentKind!=='tax_invoice'||!draft.recipientGstin;
  }).catch(e=>{status.textContent=e.message});
  return box;
 }
@@ -1356,7 +1358,8 @@ function gstDocumentsPanel(main,tenantId,admin){
    if(x.state==='issued')r.append(link('pdf','Download issued signed original'));
    else if(admin&&x.state==='numbered'){
     const file=node('input',{class:'field',type:'file',accept:'application/pdf,.pdf','aria-label':'Signed final PDF'}),reference=node('input',{class:'field',type:'text',maxlength:'160','aria-label':'Issuance approval or void reference'});
-    r.append(link('working-copy','Open unissued working copy'),node('p',{class:'note',text:'The authorized supplier must prepare and sign a final original matching the reserved number and all reviewed fields. Upload its PDF (maximum 512 KiB). AR3D does not authenticate signatures or report to the IRP.'}),lab('Final signed PDF',file),lab('Approval / void reference',reference),btn('Issue and release signed PDF to client',()=>work(async()=>{
+    if(x.irpRequired)r.append(node('p',{class:'note',text:'IRP required: submit once through the approved connector or recover the existing IRN. Never create another invoice after an uncertain submission.'}),btn('Register or refresh verified IRN',()=>work(async()=>{if(!confirm('Confirm statutory registration of this reviewed immutable invoice through the approved IRP. An uncertain earlier submission will be looked up, not repeated.'))return;const z=await api(endpoint,'POST',{tenantId,id:x.id,action:'register-irp',confirmed:true});await load();status.textContent='Verified IRN '+z.irp.irn+' · acknowledgement '+z.irp.ackNo+'. Open the working copy for the signed QR.'}),true));
+    r.append(link('working-copy','Open unissued working copy'),node('p',{class:'note',text:'The authorized supplier must prepare and sign a final original matching the reserved number and all reviewed fields. Upload its PDF (maximum 512 KiB). For an IRP-required invoice, include the exact verified signed QR in the final PDF. AR3D does not authenticate the supplier PDF signature. An active IRP registration is checked before release.'}),lab('Final signed PDF',file),lab('Approval / void reference',reference),btn('Issue and release signed PDF to client',()=>work(async()=>{
      const f=file.files?.[0];if(!f||f.size<24||f.size>524288)throw Error('Select a signed PDF of at most 512 KiB');
      if(reference.value.trim().length<8)throw Error('Enter a reviewed issuance reference');
      if(!confirm('Confirm that this is the legally signed original, matches the stored document exactly, all applicable statutory requirements are satisfied, and may be released to this client. The issued file cannot be replaced.'))return;

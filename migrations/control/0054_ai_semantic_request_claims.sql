@@ -17,7 +17,7 @@ CREATE TRIGGER IF NOT EXISTS trg_ai_semantic_claim_insert BEFORE INSERT ON ai_se
  OR NOT EXISTS(SELECT 1 FROM scripted_phone_pilots s JOIN tenants t ON t.id=s.tenant_id
  WHERE s.id=NEW.session_id AND s.tenant_id=NEW.tenant_id AND t.status='active'
  AND s.phase='question' AND s.hangup_at IS NULL AND s.turn=NEW.turn AND s.expires_at>NEW.created_at
- AND json_extract(s.survey_json,'$.phoneMeta.mode')='ai_behavior_v1'
+ AND json_extract(s.survey_json,'$.phoneMeta.mode')='ai_behavior_call_v1'
  AND json_extract(s.survey_json,'$.phoneMeta.streamState')='claimed')
  BEGIN SELECT RAISE(ABORT,'invalid or excessive semantic claim'); END;
 CREATE TRIGGER IF NOT EXISTS trg_ai_semantic_claim_update BEFORE UPDATE ON ai_semantic_request_claims BEGIN SELECT RAISE(ABORT,'immutable semantic claim'); END;
