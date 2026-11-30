@@ -8,7 +8,8 @@
 export const MANUAL_CALLING_COSTS=Object.freeze({
  version:'in-domestic-2026-11-30',currency:'INR',pulseSeconds:30,
  plivoPulseMicros:224200,sarvamPulseMicros:306800,
- sttMinuteMicros:490000,llmInputTokenMicros:10,llmOutputTokenMicros:25,\n ttsV4FlashCharacterMicros:2000,ttsV3CharacterMicros:3000,
+ sttMinuteMicros:490000,llmInputTokenMicros:10,llmOutputTokenMicros:25,
+ ttsV4FlashCharacterMicros:2000,ttsV3CharacterMicros:3000,
  taxNumerator:118,taxDenominator:100,
  basis:'published_rates_with_tax_stt_llm_and_dynamic_tts_allowance',actualProviderTariffVerified:false
 });
