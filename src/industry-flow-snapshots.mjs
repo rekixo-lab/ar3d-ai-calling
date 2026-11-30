@@ -95,7 +95,6 @@ export async function handleIndustryFlowSnapshots(req,env,user,{now=Date.now()}=
    return reply({snapshots:rows.results.map(view),callable:false,notice:'Immutable rehearsal snapshots; none are approved to make live calls.'});
   }
   if(p.kind==='collection'&&method==='POST'){
-   if(admin)return fail('client_admin_required',403);
    if(!exact(body,['tenantId','flowId','baseRevision'])||!idRE.test(body.flowId||'')||
        !Number.isSafeInteger(body.baseRevision)||body.baseRevision<1)return fail('invalid_snapshot_request');
    const row=await db.prepare("SELECT id,revision,config_json,template_id FROM ai_flow_definitions "+
@@ -130,13 +129,11 @@ export async function handleIndustryFlowSnapshots(req,env,user,{now=Date.now()}=
   if(p.kind==='detail')return reply({snapshot:view(row),graph:frozen.graph,
     notice:'Immutable offline simulation graph only; not authorized for calling.'});
   if(p.kind==='simulate'){
-   if(admin)return fail('client_admin_required',403);
    if(!exact(body,['tenantId','answers'])||!Array.isArray(body.answers)||body.answers.length>12||
       body.answers.some(x=>typeof x!=='string'||x.length>160))return fail('invalid_fictional_answers');
    return reply({...simulateFlowGraph(frozen.graph,{answers:body.answers}),snapshot:view(row)});
   }
   if(p.kind==='voice-turn-preview'){
-   if(admin)return fail('client_admin_required',403);
    // The server verifies the immutable snapshot digest and graph above.
    // Never accept caller-supplied cursor, verification flags, voice URIs or provider IDs.
    if(!exact(body,['tenantId','answers'])||!Array.isArray(body.answers)||body.answers.length>12||

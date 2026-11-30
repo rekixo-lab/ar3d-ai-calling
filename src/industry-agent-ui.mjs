@@ -1,13 +1,50 @@
-export const industryAgentJs=String.raw`// Draft-only client Industry Agent Builder. Runs after shared dashboard helpers.
+export const industryAgentJs=String.raw`// Tenant-scoped Industry Agent Builder. Runs after shared dashboard helpers.
 // This is an editor/preview, not a callable agent and not a simulator of actual speech.
+async function adminBehaviorPanel(main,client=null){
+ const editor=div('stack'),selection=div('card',title('Client AI Behavior','h3'));
+ main.append(selection,editor);
+ function openClient(t){
+  if(!t||!['active','trial'].includes(t.status)||!main.isConnected)return;
+  editor.replaceChildren(div('card',title(t.display_name,'h3'),node('p',{class:'muted',text:'Editing this client only. Existing calls and campaign approvals are unchanged.'})));
+  const drafts=div('stack'),reviews=div('stack');
+  editor.append(drafts,reviews);
+  industryAgentPanel(t.id,drafts,'super_admin');
+  adminIndustryLaunchPanel(reviews,t.id).catch(e=>{if(reviews.isConnected)asError(e)});
+ }
+ if(client){selection.append(node('p',{class:'note',text:'Select or create an agent for this client below.'}));openClient(client);return}
+ const search=input('behaviorClientSearch','search','Search company name, slug or email');search.maxLength=80;
+ search.setAttribute('aria-label','Search clients for AI Behavior');
+ const company=node('select',{class:'field','aria-label':'AI Behavior client'});
+ const status=node('p',{class:'muted',role:'status'});
+ let rows=[],offset=0,sequence=0,selectedId='';
+ const open=btn('Open client AI Behavior',()=>{const t=rows.find(r=>r.id===company.value);if(t){selectedId=t.id;openClient(t)}},true);
+ const prev=btn('Previous clients',()=>{offset=Math.max(0,offset-100);load().catch(asError)},true);
+ const next=btn('Next clients',()=>{offset+=100;load().catch(asError)},true);
+ const find=btn('Search clients',()=>{offset=0;load().catch(asError)},true);
+ async function load(){
+  const n=++sequence;open.disabled=true;prev.disabled=true;next.disabled=true;
+  status.textContent='Loading matching clients…';
+  const data=await api('/v1/human/tenants?'+new URLSearchParams({limit:'100',offset:String(offset),q:search.value.trim()}));
+  if(n!==sequence||!selection.isConnected)return;
+  rows=data.tenants.filter(t=>['active','trial'].includes(t.status));
+  company.replaceChildren(node('option',{value:'',text:'Select a client'}),...rows.map(t=>node('option',{value:t.id,text:t.display_name})));
+  if(rows.some(t=>t.id===selectedId))company.value=selectedId;
+  open.disabled=!company.value;prev.disabled=offset===0;next.disabled=offset+data.tenants.length>=data.matched;
+  status.textContent=rows.length+' eligible clients on this page · '+data.matched+' total matches. Search to find any client.';
+ }
+ company.addEventListener('change',()=>{open.disabled=!company.value});
+ search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();offset=0;load().catch(asError)}});
+ selection.append(div('formrow',lab('Find client',search),find),div('formrow',lab('Client',company),open),div('formrow',prev,next),status);
+ await load();
+}
 function industryAgentPanel(tenantId,content,role){
- const editable=role==='client_admin';
- const card=div('card',div('row between',title('My AI Agents'),
+ const admin=role==='super_admin',editable=role==='client_admin'||admin;
+ const card=div('card',div('row between',title(admin?'AI Behavior Studio':'My AI Agents'),
   node('span',{class:'badge pending',text:'Draft only · No calls'})),
   node('p',{class:'note',text:'Choose an industry, build your AI instructions and save a draft. Reviewed announcement or School versions can be used in the separate production calling panels when their provider, recipient and wallet requirements are met. Saving a draft does not place calls.'}));
  const profileBox=div('card'),listBox=div('card'),editBox=div('card');
  content.append(card,profileBox,listBox,editBox);
- industryCampaignPanel(tenantId,content,{editable});
+ if(!admin)industryCampaignPanel(tenantId,content,{editable});
  let templates=[],noticeContracts=[],noticeConnectorStatus=null,drafts=[],activeId='',activeDraft=null,profileRevision=0,sequence=0;
  let snapshots=[],snapshotSequence=0;
  let launchSequence=0;
@@ -55,7 +92,8 @@ function industryAgentPanel(tenantId,content,role){
  const snapshotsBox=div('card');
  const frozenChoice=node('select',{class:'field','aria-label':'Frozen AI versions'});
  const frozenNotice=node('p',{class:'muted',role:'status',text:'Choose a saved draft to view frozen versions.'});
- const frozenResult=div('card');
+ const frozenResult=div('card'),reviewBox=div('card');
+ reviewBox.hidden=true;
  const launchBox=div('card'),launchStatus=node('p',{class:'muted',role:'status'});
  const launchRequestButton=btn('Request production configuration review',async()=>{
   const version=frozenChoice.value,draftId=activeDraft?.id;
@@ -78,7 +116,7 @@ function industryAgentPanel(tenantId,content,role){
    if(seq!==launchSequence||!enabled()||frozenChoice.value!==version)return;
    const r=out.requests.find(x=>x.snapshotId===version),snap=snapshots.find(x=>x.id===version);
    const latest=snap?.draftRevision===draft.revision;
-   launchStatus.textContent=r?'Production configuration review: '+r.state.replaceAll('_',' ')+'. Customer calling is not enabled.':latest?'Request review of this exact School script. Calling remains unavailable until consent, dispatch and runtime are connected.':'Freeze your latest saved draft before requesting review.';
+   launchStatus.textContent=r?'Production configuration review: '+r.state.replaceAll('_',' ')+'. Separate audio and calling authorizations apply.':latest?'Request independent review of this exact School script. Configuration review does not authorize calls.':'Freeze your latest saved draft before requesting review.';
    launchRequestButton.disabled=!editable||!latest||!!r||draft.config.mode!=='interactive'||draft.config.questions.length>3;
   }catch(e){if(seq===launchSequence&&enabled())launchStatus.textContent='Production review status unavailable.'}
  }
@@ -91,16 +129,19 @@ function industryAgentPanel(tenantId,content,role){
   if(!editable||!activeDraft)return;
   let config;
   try{config=editorValue()}catch(err){asError(err);return;}
+  const source=activeDraft.id,baseRevision=activeDraft.revision;
   saveButton.disabled=true;
   try{
-   const result=await api('/v1/human/ai-flows/'+encodeURIComponent(activeDraft.id),'PATCH',
-    {tenantId,baseRevision:activeDraft.revision,config});
+   const result=await api('/v1/human/ai-flows/'+encodeURIComponent(source),'PATCH',
+    {tenantId,baseRevision,config});
    if(!enabled())return;
+   drafts=drafts.map(x=>x.id===source&&x.revision===baseRevision?{...x,config,revision:result.revision}:x);
+   if(activeDraft?.id!==source||activeDraft.revision!==baseRevision){fillDraftOptions();return}
    activeDraft={...activeDraft,config,revision:result.revision};
-   drafts=drafts.map(x=>x.id===activeDraft.id?activeDraft:x);
    status.textContent='Draft saved (revision '+result.revision+'). It is still not published or callable.';
    updatePreview();
    fillDraftOptions();
+   loadSnapshots(source).catch(()=>{if(enabled()&&activeDraft?.id===source)frozenNotice.textContent='Could not refresh frozen versions.'});
   }catch(err){
    if(enabled())asError(err);
    if(err?.status===409&&enabled())status.textContent='Someone edited this agent. Refresh drafts to avoid overwriting their work.';
@@ -196,6 +237,28 @@ function industryAgentPanel(tenantId,content,role){
  const refreshSnapshots=btn('Refresh frozen versions',()=>{
   if(activeDraft)loadSnapshots(activeDraft.id).catch(asError);
  },true);
+ function renderReview(){
+  reviewBox.hidden=true;reviewBox.replaceChildren();
+  const snap=snapshots.find(x=>x.id===frozenChoice.value);
+  if(!admin||!snap||snap.review!=='awaiting_review')return;
+  reviewBox.hidden=false;
+  const reason=node('textarea',{class:'field',rows:'2',maxlength:'300','aria-label':'Independent simulation review reason'});
+  const ack=node('input',{type:'checkbox'}),status=node('p',{class:'muted',role:'status'});
+  const controls=div('formrow');let busy=false;
+  async function decide(decision){
+   if(busy)return;
+   if(!ack.checked||reason.value.trim().length<3){status.textContent='Enter a review reason and acknowledge the simulation-only scope.';return}
+   busy=true;for(const b of controls.querySelectorAll('button'))b.disabled=true;
+   const expected=snap.id,draftId=activeDraft?.id;
+   try{
+    await api('/v1/human/ai-flow-snapshots/'+encodeURIComponent(expected)+'/review','POST',{tenantId,decision,reason:reason.value.trim(),acknowledgeSimulationOnly:true});
+    if(enabled()&&activeDraft?.id===draftId&&frozenChoice.value===expected)await loadSnapshots(draftId,expected);
+   }catch(e){if(enabled()&&status.isConnected)status.textContent=e.message+' — the author of a frozen version cannot review that same version.'}
+   finally{busy=false;for(const b of controls.querySelectorAll('button'))b.disabled=false}
+  }
+  controls.append(btn('Mark simulation reviewed',()=>decide('simulation_reviewed'),true),btn('Reject simulation',()=>decide('simulation_rejected'),true));
+  reviewBox.append(title('Independent frozen-version review','h3'),node('p',{class:'note',text:'A different MFA-enabled Super Admin must review this exact frozen version. This is not permission to call.'}),lab('Review reason',reason),node('label',{class:'row'},[ack,'I reviewed this frozen version. This is simulation review only.']),controls,status);
+ }
  function renderSnapshots(selectId){
   const keep=selectId||frozenChoice.value;
   frozenChoice.replaceChildren(node('option',{value:'',text:'Choose a frozen version'}),
@@ -204,7 +267,7 @@ function industryAgentPanel(tenantId,content,role){
   frozenChoice.value=snapshots.some(x=>x.id===keep)?keep:'';
   frozenRehearsal.disabled=!editable||!frozenChoice.value;
   virtualTurnButton.disabled=!editable||!frozenChoice.value;
-  refreshLaunchReview();
+  renderReview();refreshLaunchReview();
  }
  async function loadSnapshots(draftId,selectId){
   const version=++snapshotSequence;
@@ -218,13 +281,13 @@ function industryAgentPanel(tenantId,content,role){
  frozenChoice.addEventListener('change',()=>{
   frozenRehearsal.disabled=!editable||!frozenChoice.value;
   virtualTurnButton.disabled=!editable||!frozenChoice.value;
-  frozenResult.replaceChildren();virtualTurnResult.replaceChildren();refreshLaunchReview();
+  frozenResult.replaceChildren();virtualTurnResult.replaceChildren();renderReview();refreshLaunchReview();
  });
  snapshotsBox.append(title('Immutable simulation versions','h3'),
   node('p',{class:'muted',text:'Freeze a draft revision for review. Even a reviewed version cannot dial customers.'}),
   editable?freezeButton:null,lab('Frozen versions',frozenChoice),
   div('formrow',editable?frozenRehearsal:null,refreshSnapshots),
-  frozenNotice,frozenResult,launchBox,virtualTurnBox);
+  frozenNotice,frozenResult,reviewBox,launchBox,virtualTurnBox);
  const refreshButton=btn('Refresh AI drafts',()=>load().catch(asError),true);
  const previewButton=btn('Preview AI script (no call)',()=>{updatePreview();preview.scrollIntoView({block:'nearest'})},true);
  const controls=div('formrow',previewButton,editable?saveButton:null,refreshButton);
@@ -259,7 +322,7 @@ function industryAgentPanel(tenantId,content,role){
  function showEditor(){
   activeDraft=drafts.find(x=>x.id===activeId)||null;
   fictionalAnswers.value='';simulation.replaceChildren();frozenResult.replaceChildren();virtualTurnResult.replaceChildren();
-  snapshots=[];snapshotSequence++;launchSequence++;frozenChoice.replaceChildren();launchBox.hidden=true;
+  snapshots=[];snapshotSequence++;launchSequence++;frozenChoice.replaceChildren();launchBox.hidden=true;reviewBox.hidden=true;reviewBox.replaceChildren();
   editBox.hidden=!activeDraft;
   if(!activeDraft)return;
   const c=activeDraft.config,t=templates.find(x=>x.id===c.templateId);

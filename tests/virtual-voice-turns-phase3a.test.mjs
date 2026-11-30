@@ -144,7 +144,9 @@ test('authenticated frozen voice preview is tenant-isolated and does not write c
   const blank=await request(f,s.token,path,'POST',{tenantId:tid,answers:[]});
   assert.equal((await blank.json()).status,'awaiting_fictional_reply');
   assert.equal((await request(f,viewer,path,'POST',payload)).status,403);
-  assert.equal((await request(f,admin,path,'POST',payload)).status,403);
+  const adminPreview=await request(f,admin,path,'POST',payload);
+  assert.equal(adminPreview.status,200,await adminPreview.clone().text());
+  assert.deepEqual(await adminPreview.json(),data);
   assert.equal((await request(f,s.token,path,'POST',{tenantId:foreign,answers:[]})).status,403);
   assert.equal((await request(f,s.token,path)).status,405);
   assert.equal((await request(f,s.token,path,'POST',payload,false)).status,403);

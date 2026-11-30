@@ -1,5 +1,5 @@
 // Authenticated text-only dry-run for saved industry drafts. No provider or D1 writes.
-import {requireMembership} from './human-auth.mjs';
+import {industryEditorDenied} from './industry-editor-access.mjs';
 import {compileDraftToFlow,simulateFlowGraph} from './call-flow-dsl.mjs';
 import {validateIndustryAgentDraft} from './industry-template-catalog.mjs';
 const uri=/^\/v1\/human\/ai-flows\/([0-9a-f-]{36})\/simulate$/i;
@@ -24,15 +24,15 @@ async function smallJson(req){
    !Object.hasOwn(data,'tenantId')||!Object.hasOwn(data,'answers'))throw Error('invalid_simulation_payload');
  return data;
 }
-export async function handleIndustryFlowSimulation(req,env,user){
+export async function handleIndustryFlowSimulation(req,env,user,{now=Date.now()}={}){
  const path=new URL(req.url).pathname,match=path.match(uri);
  if(!match)return null;
  if(req.method!=='POST')return response({error:'method_not_allowed'},405);
  if(!uuid.test(match[1]))return response({error:'not_found'},404);
  try{
   const body=await smallJson(req);
-  const member=await requireMembership(env.CONTROL_DB,user,body.tenantId,true);
-  if(!member)return response({error:'forbidden'},403);
+  const denied=await industryEditorDenied(env.CONTROL_DB,user,body.tenantId,{write:true,now});
+  if(denied)return response({error:denied.code},denied.status);
   if(!Array.isArray(body.answers)||body.answers.length>12||body.answers.some(x=>typeof x!=='string'||x.length>160))
    return response({error:'invalid_fictional_answers'},400);
   const row=await env.CONTROL_DB.prepare("SELECT config_json FROM ai_flow_definitions WHERE tenant_id=? AND id=? AND status='draft'")

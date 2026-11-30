@@ -61,7 +61,6 @@ export async function handleIndustryLaunchRequests(req,env,user,{now=Date.now()}
   }
   const at=new Date(now).toISOString();
   if(!match){
-   if(isAdmin)return error('client_admin_required',403);
    if(!exact(data,['tenantId','snapshotId','acknowledgeProductionReview'])||!uuid(data.snapshotId)||data.acknowledgeProductionReview!==true)
     return error('invalid_launch_request');
    const frozen=await checkedProductionSchoolSnapshot(db,tenantId,data.snapshotId),id=crypto.randomUUID();
@@ -90,8 +89,8 @@ export async function handleIndustryLaunchRequests(req,env,user,{now=Date.now()}
    if(data.decision==='configuration_reviewed'&&(frozen.row.current_revision!==frozen.row.source_revision||frozen.row.current_config!==frozen.row.config_json))return error('freeze_latest_saved_version',409);
    decision=data.decision;reference=data.reference.trim();
   }else{
-   if(isAdmin||existing.requested_by!==user.id||!exact(data,['tenantId','confirm'])||data.confirm!==true)return error('request_owner_required',403);
-   decision='withdrawn';reference='Withdrawn by requesting client admin';
+   if(existing.requested_by!==user.id||!exact(data,['tenantId','confirm'])||data.confirm!==true)return error('request_owner_required',403);
+   decision='withdrawn';reference='Withdrawn by requesting operator';
   }
   const result=await db.batch([
    db.prepare("UPDATE industry_launch_requests SET state=?,decided_by=?,decided_at=?,review_reference=? WHERE tenant_id=? AND id=? AND state='requested' AND (?<>'configuration_reviewed' OR EXISTS(SELECT 1 FROM ai_flow_snapshots v JOIN ai_flow_definitions f ON f.tenant_id=v.tenant_id AND f.id=v.flow_id WHERE v.tenant_id=industry_launch_requests.tenant_id AND v.id=industry_launch_requests.snapshot_id AND f.revision=v.source_revision AND f.config_json=v.config_json))")
