@@ -2,8 +2,7 @@
 // Host must supply authenticated sockets, durable CAS progress, permission
 // checks, a maximum funded duration and a terminal accounting callback.
 // This module does not dial or open a provider connection itself.
-import {beginBehaviorCall,advanceBehaviorCall} from './ai-behavior-call-runtime.mjs';
-import {behaviorStopRequested} from './ai-behavior-language.mjs';
+import {beginBehaviorCall,advanceBehaviorCall,behaviorCallStopRequested} from './ai-behavior-call-runtime.mjs';
 import {sha256hex} from './core.mjs';
 import {validTelephonyAudio,telephonyFrameBase64,telephonySilence} from './ai-behavior-telephony-audio.mjs';
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
@@ -41,11 +40,11 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
  let stream=null,request=null,seq=0,lastChunk=-1,lastFinal=-1,activeCheckpoint=null,playQueue=[],generation=0,
   clearing=false,clearAt=0,pendingPlay=null,playing=false,questionStarted=false,blockedSpeech=false,spoken=false,speechAt=0,
   ending=false,endAt=0,finished=false,finishReason=null,inputBytes=0,interruptions=0,billed=null,queueDepth=0,
-  lastActivity=started,checkpointDeadline=0,waitingSince=0;
+  lastActivity=started,checkpointDeadline=0,waitingSince=0,optedOut=false;
  let chain=Promise.resolve();
  const plivo=x=>sendPlivo(JSON.stringify(x)),sarvam=x=>sendSarvam(JSON.stringify(x));
  const authorized=async()=>{if(finished||ending||now()>=deadline||!await authorize())throw Error('behavior_stream_scope_changed')};
- const snapshot=()=>({status:finishReason==='opted_out'?'opted_out':view.status,turn:view.turn,carrierStarted:!!stream,connected:!!stream&&!!request,playing,interruptions,inputAudioMs:inputBytes/8,
+ const snapshot=()=>({status:optedOut?'opted_out':view.status,turn:view.turn,carrierStarted:!!stream,connected:!!stream&&!!request,playing,interruptions,inputAudioMs:inputBytes/8,
   providerBillingVerified:billed!==null,billedAudioSeconds:billed,finished,reason:finishReason});
  async function finish(reason){
   if(finished)return;
@@ -53,6 +52,13 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   // Unknown duration is intentionally null. The host retains the full
   // reservation unless authoritative billing and call evidence agree.
   await onFinish(snapshot());
+ }
+ async function optOut(){
+  if(optedOut)return;
+  await recordOptOut();
+  optedOut=true;
+  if(ending){finishReason='opted_out';return}
+  await endingRequest('opted_out');
  }
  async function endingRequest(reason){
   if(finished||ending)return;
@@ -109,7 +115,8 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
    await authorized();stream=m.start.streamId;lastActivity=now();return;
   }
   if(!stream||m.streamId!==stream)invalid();
-  if(ending)return;
+  // DTMF opt-out still applies while a graceful STT close is pending.
+  if(ending&&m.event!=='dtmf')return;
   if(m.event==='media'){
    if(m.media?.track!=='inbound'||!int(m.media.chunk)||m.media.chunk<=lastChunk)invalid();
    lastChunk=m.media.chunk;const n=mediaBytes(m.media.payload);
@@ -129,7 +136,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   }
   if(m.event==='dtmf'){
    if(m.dtmf?.track!=='inbound'||typeof m.dtmf.digit!=='string'||!/^[0-9*#A-D]$/.test(m.dtmf.digit))invalid();
-   if(m.dtmf.digit==='2'){await recordOptOut();return endingRequest('opted_out')}
+   if(m.dtmf.digit==='2')return optOut();
    return;
   }
   // The host handles actual carrier disconnect/close and invokes stop().
@@ -146,7 +153,9 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
    }
    billed=n;return finish(finishReason||'ended');
   }
-  if(ending)return;
+  // During graceful end, Sarvam may deliver the last finalized utterance.
+  // Honor STOP, but never advance business fields or enqueue new speech.
+  if(ending&&m.event!=='transcript.final')return;
   if(m.event==='session.begin'){
    if(!stream||request||!id(m.request_id))invalid();
    if(m.config&&(m.config.encoding!=='mulaw'||Number(m.config.sample_rate)!==8000||m.config.turn_detection!=='vad'||m.config.model!=='saaras:v4'))invalid();
@@ -164,8 +173,8 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   if(m.event!=='transcript.final'||!int(m.utterance_idx)||m.utterance_idx>1000||typeof m.text!=='string'||m.text.length>2000||bad.test(m.text))invalid();
   if(m.utterance_idx<=lastFinal)return; // no duplicate business answer
   lastFinal=m.utterance_idx;spoken=false;speechAt=0;
-  const stop=behaviorStopRequested(m.text);
-  if(stop){await recordOptOut();return endingRequest('opted_out')}
+  if(behaviorCallStopRequested(m.text))return optOut();
+  if(ending)return;
   await authorized();
   if(view.status!=='awaiting_reply'){if(!playing&&!clearing)await playNext();return}
   if(blockedSpeech||playing&&!pack.config.voice.bargeIn){

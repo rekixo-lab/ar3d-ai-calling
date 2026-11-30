@@ -19,6 +19,7 @@ const repeat=/^(?:repeat|again|say again|pardon|hello|hi|दोबारा ब�
 const skip=/^(?:skip|skip question|छोड़िए|छोड़ दो|नहीं बताना)$/iu;
 const yes=new Set(['yes','y','yes please','हाँ','हां','जी हाँ','जी हां','जी','haan','han','ha']);
 const no=new Set(['no','n','no thanks','नहीं','नही','जी नहीं','जी नही','nahi','nahin']);
+export const behaviorCallStopRequested=s=>typeof s==='string'&&(stop.test(s)||behaviorStopRequested(s));
 const maxTurns=60;
 const asciiDigits=x=>x.replace(/[०-९]/g,d=>String(d.charCodeAt(0)-0x966));
 function normalized(q,s){
@@ -141,7 +142,7 @@ export async function advanceBehaviorCall(pack,state,input){
  const c=p.config,q=c.questions[view.index],bounded=typeof input.transcript==='string'&&input.transcript.length<=2000&&!bad.test(input.transcript)?input.transcript.trim():'',speech=bounded.length<=160?bounded:'';
  const n=norm(speech);
  let kind='retry',value=null;
- if(bounded&&(stop.test(bounded)||behaviorStopRequested(bounded)))kind='optout';
+ if(bounded&&behaviorCallStopRequested(bounded))kind='optout';
  else if(input.technicalFailure)kind='failure';
  else if(end.test(n)||behaviorEndRequested(speech))kind='end';
  else {

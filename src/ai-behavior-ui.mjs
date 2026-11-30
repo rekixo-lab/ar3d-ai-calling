@@ -124,8 +124,9 @@ function customBehaviorPanel(tenantId,content,companyName=''){
  }
  function appendFaq(f){
   const box=div('card'),question=area('FAQ question',250,2),answer=area('Approved FAQ answer',450,2),aliases=area('Alternative customer questions',1931,4);question.value=f.question;answer.value=f.answer;aliases.value=(f.aliases||[]).join('\n');
-  const row={box,question,answer,aliases};
-  box.append(lab('FAQ question',question),lab('Alternative customer questions',aliases),node('p',{class:'muted',text:'Add up to 12 equivalent Hindi, English or Hinglish phrases, one per line. Every phrase plays this same approved answer; duplicate or conflicting aliases are rejected.'}),lab('Approved FAQ answer',answer),btn('Remove FAQ',()=>{faqRows.splice(faqRows.indexOf(row),1);renderFaqs();dirtyEdit()},true));
+  const retrieval=node('input',{type:'checkbox','aria-label':'Recognize conservative paraphrases'});retrieval.checked=f.retrievalVersion===1;
+  const row={box,question,answer,aliases,retrieval};
+  box.append(lab('FAQ question',question),lab('Alternative customer questions',aliases),node('p',{class:'muted',text:'Add up to 12 equivalent Hindi, English or Hinglish phrases, one per line. Every phrase plays this same approved answer; duplicate or conflicting aliases are rejected.'}),node('label',{class:'row'},[retrieval,'Recognize conservative paraphrases (optional)']),node('p',{class:'muted',text:'Matches only unambiguous equivalent question words and reordered terms. Add explicit aliases for other meanings. Never generates a new answer.'}),lab('Approved FAQ answer',answer),btn('Remove FAQ',()=>{faqRows.splice(faqRows.indexOf(row),1);renderFaqs();dirtyEdit()},true));
   faqRows.push(row);
  }
  function renderQuestions(){questions.replaceChildren(...questionRows.map((r,i)=>{r.heading.textContent='Question '+(i+1);return r.box}));refreshConditions()}
@@ -145,7 +146,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
     field:r.field.value.trim(),text:r.prompt.value.trim(),type:r.type.value,choices:r.type.value==='choice'?r.choices.value.split(',').map(v=>v.trim()).filter(Boolean):[],
     when:r.when.value?{field:r.when.value,equals:r.equals.value.trim()}:null,
     rules:r.rules.map(v=>({equals:v.match.value.trim(),reply:v.reply.value.trim(),action:v.action.value})),retries:Number(r.retries.value),optional:r.optional.checked
-   })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{})}}),closing:closing.value.trim(),
+   })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{}),...(r.retrieval.checked?{retrievalVersion:1}:{})}}),closing:closing.value.trim(),
    voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,prosodyVersion:1,...(consentVoice.checked?{consentCompany:companyName}:{}),...(delivery.value==='live'&&streamAudio?{streamAudio:'mulaw8k',...(consentVoice.checked?{streamConsentVersion:1}:{})}:{})}};
  }
  function syncControls(){
@@ -161,7 +162,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
   openVoice.disabled=busy||dirty||!savedVersion;voiceBox.hidden=dirty||!savedVersion;consentVoice.disabled=locked||!companyName;
   modeHelp.textContent=mode.value==='announcement'?'Information is required. Remove all questions and FAQs.':
    mode.value==='conditional'?'Add at least one condition or answer-specific reply/action.':
-   mode.value==='conversational'?'Add questions and/or approved FAQs with alternative spoken phrases. Rehearsal and recorded calling match approved phrases; no unrestricted AI answer is generated.':
+   mode.value==='conversational'?'Add questions and/or approved FAQs with alternative spoken phrases. Rehearsal and both calling paths use approved exact phrases and optionally conservative paraphrase retrieval; no unrestricted AI answer is generated.':
    mode.value==='hybrid'?'Add information followed by at least one question.':'Add at least one question.';
  }
  function show(c){

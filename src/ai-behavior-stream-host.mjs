@@ -104,7 +104,7 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
   const d=parseBehaviorSession(j,s);
   if(d.phoneMeta.streamState!=='claimed')throw Error('behavior_stream_optout_scope');
   d.phoneMeta.keypadOptOut=true;const raw=JSON.stringify(d);
-  const stopped=await db.prepare("UPDATE scripted_phone_pilots SET phase='suppressing',survey_json=? WHERE id=? AND provider_call_id=? AND phase IN('question','ended','needs_review','suppressing') AND survey_json=?")
+  const stopped=await db.prepare("UPDATE scripted_phone_pilots SET phase='suppressing',survey_json=? WHERE id=? AND provider_call_id=? AND phase IN('question','completed','ended','needs_review','suppressing') AND survey_json=?")
    .bind(raw,s.id,s.provider_call_id,s.survey_json).run();
   if(stopped.meta.changes!==1)throw Error('behavior_stream_optout_conflict');
   row={...s,phase:'suppressing',survey_json:raw};await finishOptOut(env,row,clock());

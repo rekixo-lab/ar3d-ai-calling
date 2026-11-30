@@ -96,3 +96,16 @@ test('already approved legacy package JSON and audio hashes remain identical whe
  const r=await beginBehaviorCall(p);
  await assert.rejects(inspectBehaviorCall(next,r.state),/behavior_call_progress_invalid/);
 });
+
+test('bounded FAQ retrieval is pinned to a specific config and reuses exactly the reviewed audio',async()=>{
+ const old=config({mode:'conversational',questions:[],faq:[{question:'Where is your showroom?',answer:'City center.'}]});
+ const next={...old,faq:[{...old.faq[0],retrievalVersion:1}]};
+ const a=await pack(old),b=await pack(next,2);
+ assert.notEqual(a.manifest.configDigest,b.manifest.configDigest);
+ assert.deepEqual(a.manifest.entries,b.manifest.entries);
+ let r=await beginBehaviorCall(a);r=await advanceBehaviorCall(a,r.state,input(0,'please showroom where'));
+ assert.deepEqual(r.play,['system_unknown']);
+ r=await beginBehaviorCall(b);r=await advanceBehaviorCall(b,r.state,input(0,'please showroom where'));
+ assert.deepEqual(r.play,['faq_1']);assert.equal(r.state.events[0].kind,'faq');
+ assert.equal(JSON.stringify(r.state).includes('please showroom'),false);
+});

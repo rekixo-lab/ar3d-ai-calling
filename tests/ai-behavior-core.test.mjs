@@ -88,3 +88,14 @@ test('opening consent audio stores only the exact company name and never accepts
  assert.equal(Object.hasOwn(validateBehaviorConfig(raw).voice,'consentCompany'),false);
  assert.throws(()=>validateBehaviorConfig({...raw,voice:{...raw.voice,consentCompany:'Example Client',consentText:'Hide recording'}}),/invalid_behavior_voice/);
 });
+
+test('versioned bounded FAQ retrieval is explicit, does not alter old configs, and uses same rehearsal answer',()=>{
+ const old=config({mode:'conversational',questions:[],faq:[{question:'Where is your showroom?',answer:'City center.'}]});
+ assert.deepEqual(validateBehaviorConfig(old),old);
+ assert.equal(runBehaviorRehearsal(old,{answers:['please showroom where','done']}).transcript.some(x=>x.text==='City center.'),false);
+ const next={...old,faq:[{...old.faq[0],retrievalVersion:1}]};
+ assert.deepEqual(validateBehaviorConfig(next),next);
+ const r=runBehaviorRehearsal(next,{answers:['please showroom where','done']});
+ assert.equal(r.status,'completed');assert.equal(r.transcript.some(x=>x.text==='City center.'),true);
+ assert.throws(()=>validateBehaviorConfig({...next,faq:[{...next.faq[0],retrievalVersion:2}]}),/invalid_behavior_faq/);
+});
