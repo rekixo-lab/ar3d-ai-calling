@@ -122,3 +122,12 @@ test('live FAQ follow-up cue permits consecutive unknown utterances to be commit
  await f.sarvam('session.end',{request_id:'synthetic-stt',audio_duration_s:0});
  assert.equal(f.commits.length,4);assert.equal(f.finished[0].status,'needs_review');assert.equal(f.stops(),0);
 });
+
+test('Saaras recognition hints use the documented JSON array query parameter, never mutate legacy defaults',()=>{
+ const old=new URL(behaviorRealtimeRecognitionURL('hi-en'));assert.equal(old.searchParams.has('keyterms'),false);
+ const terms=['Metro City','भिलाई','Model A-2'];
+ const next=new URL(behaviorRealtimeRecognitionURL('hi-en',terms));
+ assert.deepEqual(JSON.parse(next.searchParams.get('keyterms')),terms);
+ next.searchParams.delete('keyterms');assert.equal(next.href,old.href);
+ assert.throws(()=>behaviorRealtimeRecognitionURL('hi-en',['secret password']),/invalid_behavior_recognition_keyterm/);
+});

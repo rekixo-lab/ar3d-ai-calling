@@ -485,8 +485,8 @@ function streamRequest(f,url,{valid=true,signWss=false}={}){
  const sig=createHmac('sha256',f.env.PLIVO_AUTH_TOKEN).update(origin+u.pathname+'?'+pairs.map(([k,v])=>k+'='+v).join('&')+'.'+nonce).digest('base64');
  return new Request(u,{headers:{Upgrade:'websocket',...(valid?{'X-Plivo-Signature-V3':sig,'X-Plivo-Signature-V3-Nonce':nonce}:{})}});
 }
-async function approvedLivePack(f){
- const v=await create(f,liveConfig),status=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
+async function approvedLivePack(f,recognitionKeyterms=undefined){
+ const v=await create(f,recognitionKeyterms===undefined?liveConfig:{...liveConfig,voice:{...liveConfig.voice,recognitionKeyterms}}),status=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
  const intro=status.prompts.find(p=>p.id==='system_consent');
  assert.match(intro.text,/लाइव सर्वम ए आई/);assert.match(intro.text,/जब ए आई बोल रही हो/);
  const wav=telephonyAudioPreview(syntheticMulaw),headers={headers:{'x-behavior-digest':v.digest,'content-type':'audio/wav'}};
@@ -496,8 +496,8 @@ async function approvedLivePack(f){
  }
  return {v,pack:await readApprovedBehaviorPack(f.env,{tenantId:tid,agentId:v.id,revision:v.revision})};
 }
-async function liveFixture(f){
- setupCallFixture(f);const {v,pack}=await approvedLivePack(f);
+async function liveFixture(f,recognitionKeyterms=undefined){
+ setupCallFixture(f);const {v,pack}=await approvedLivePack(f,recognitionKeyterms);
  const selected=await expect(await jobReq(f,{action:'pack',agentId:v.id,revision:v.revision}),200);
  assert.equal(selected.deliveryMode,'realtime');assert.equal(selected.maxSeconds,90);
  assert.equal((await jobReq(f,reviewData(v,pack))).status,409);
@@ -530,6 +530,7 @@ async function liveFixture(f){
   schedule:fn=>{tick=fn;return 1},unschedule:()=>{tick=null},fetcher:async(u,o)=>{
    requests++;assert.match(u,/^https:\/\/api\.sarvam\.ai\/speech-to-text-realtime\/ws\?/);
    assert.equal(o.headers.Upgrade,'websocket');assert.equal(o.headers['api-subscription-key'],f.env.SARVAM_API_KEY);
+   const hints=new URL(u).searchParams.get('keyterms');assert.deepEqual(hints===null?undefined:JSON.parse(hints),recognitionKeyterms);
    return {status:101,webSocket:sarvam}
   }};
  const upgraded=await handleBehaviorStreamUpgrade(streamRequest(f,url,{signWss:true}),f.env,phone,j.session_id,opts);
@@ -725,5 +726,17 @@ test('realtime turn CAS checks the exact active tenant scope even while authoriz
   s.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0});
   await until(()=>s.doc().phoneMeta.streamState==='finished','suspended stream finalizes');
   assert.equal(s.row().phase,'needs_review');assert.equal(s.requests(),1);
+ }finally{f.close()}
+});
+
+test('only the pinned independently approved public recognition terms reach the consented provider connection',async()=>{
+ const f=fixture();try{
+  const s=await liveFixture(f,['Metro City','भिलाई','Model A-2']);
+  assert.equal(s.requests(),1);
+  s.sendSarvam('transcript.final',{utterance_idx:0,text:'कॉल मत करना'});
+  await until(()=>s.sarvam.sent.some(x=>x.event==='end'),'opt-out ends provider');
+  s.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0});
+  await until(()=>s.doc().phoneMeta.streamState==='finished','finish pinned vocabulary call');
+  assert.equal(s.row().phase,'declined');
  }finally{f.close()}
 });

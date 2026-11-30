@@ -39,15 +39,31 @@ function replyValue(q,v){
  }
  return null;
 }
+// Recognition-only hints are public business vocabulary, not customer data.
+// Bound the encoded URL as well as the provider's individual term limits.
+export function validateBehaviorRecognitionKeyterms(raw){
+ if(!Array.isArray(raw)||raw.length<1||raw.length>20)fail('recognition_keyterms');
+ const terms=raw.map(t=>text(t,48,'recognition_keyterm'));
+ const seen=new Set();
+ for(const term of terms){
+  const k=key(term);
+  if(!/^[\p{L}\p{M}\p{N} .&()-]+$/u.test(term)||!/\p{L}/u.test(term)||
+   /(?:[\d०-९][ .()-]*){5}|\b(?:otp|password|cvv|pin|aadhaar|aadhar|account|card|diagnosis|patient|mobile|phone|email)\b|ओटीपी|पासवर्ड|आधार|खाता|मोबाइल|मरीज|रोगी|फोन/iu.test(k)||
+   !safeBehaviorKnowledgeAlias(term)||seen.has(k))fail('recognition_keyterm');
+  seen.add(k);
+ }
+ if(encodeURIComponent(JSON.stringify(terms)).length>3000)fail('recognition_keyterms');
+ return terms;
+}
 function validateVoice(v){
- const consentAudio=Object.hasOwn(v||{},'consentCompany'),stream=Object.hasOwn(v||{},'streamAudio'),streamConsent=Object.hasOwn(v||{},'streamConsentVersion'),prosody=Object.hasOwn(v||{},'prosodyVersion');
- const keys=['delivery','speaker','style','pace','pauseMs','bargeIn',...(consentAudio?['consentCompany']:[]),...(stream?['streamAudio']:[]),...(streamConsent?['streamConsentVersion']:[]),...(prosody?['prosodyVersion']:[])];
- if(!exact(v,keys)||stream&&(v.streamAudio!=='mulaw8k'||v.delivery!=='live')||streamConsent&&(!stream||!consentAudio||v.streamConsentVersion!==1)||prosody&&v.prosodyVersion!==1||
+ const consentAudio=Object.hasOwn(v||{},'consentCompany'),stream=Object.hasOwn(v||{},'streamAudio'),streamConsent=Object.hasOwn(v||{},'streamConsentVersion'),prosody=Object.hasOwn(v||{},'prosodyVersion'),recognition=Object.hasOwn(v||{},'recognitionKeyterms');
+ const keys=['delivery','speaker','style','pace','pauseMs','bargeIn',...(consentAudio?['consentCompany']:[]),...(stream?['streamAudio']:[]),...(streamConsent?['streamConsentVersion']:[]),...(prosody?['prosodyVersion']:[]),...(recognition?['recognitionKeyterms']:[])];
+ if(!exact(v,keys)||stream&&(v.streamAudio!=='mulaw8k'||v.delivery!=='live')||streamConsent&&(!stream||!consentAudio||v.streamConsentVersion!==1)||prosody&&v.prosodyVersion!==1||recognition&&(!streamConsent||!stream||v.delivery!=='live')||
   !['mp3','generated','live','hybrid'].includes(v.delivery)||
   !['friendly','professional','calm'].includes(v.style)||
   typeof v.pace!=='number'||!Number.isFinite(v.pace)||v.pace<0.8||v.pace>1.2||
   !Number.isInteger(v.pauseMs)||v.pauseMs<200||v.pauseMs>900||typeof v.bargeIn!=='boolean')fail('voice');
- return {delivery:v.delivery,speaker:text(v.speaker,64,'speaker'),style:v.style,pace:v.pace,pauseMs:v.pauseMs,bargeIn:v.bargeIn,...(consentAudio?{consentCompany:text(v.consentCompany,160,'consent_company')}:{}),...(stream?{streamAudio:v.streamAudio}:{}),...(streamConsent?{streamConsentVersion:1}:{}),...(prosody?{prosodyVersion:1}:{})};
+ return {delivery:v.delivery,speaker:text(v.speaker,64,'speaker'),style:v.style,pace:v.pace,pauseMs:v.pauseMs,bargeIn:v.bargeIn,...(consentAudio?{consentCompany:text(v.consentCompany,160,'consent_company')}:{}),...(stream?{streamAudio:v.streamAudio}:{}),...(streamConsent?{streamConsentVersion:1}:{}),...(prosody?{prosodyVersion:1}:{}),...(recognition?{recognitionKeyterms:validateBehaviorRecognitionKeyterms(v.recognitionKeyterms)}:{})};
 }
 function validateQuestion(v,previous){
  if(!exact(v,['field','text','type','choices','when','rules','retries','optional'])||
