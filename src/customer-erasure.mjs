@@ -37,13 +37,25 @@ export async function handleCustomerErasure(req,env,user){
    const target=await db.prepare('SELECT updated_at,mobile_e164 FROM leads WHERE tenant_id=? AND id=?').bind(tenant,lead).first();
    if(!target)return respond({error:'lead not found'},404);
    if(target.updated_at!==d.expectedUpdatedAt)return respond({error:'lead changed; review again'},409);
-   const blockers=await db.prepare(`SELECT EXISTS(SELECT 1 FROM calls WHERE tenant_id=? AND lead_id=?)
+   const blockers=await db.prepare(`SELECT
+    EXISTS(SELECT 1 FROM calls WHERE tenant_id=? AND lead_id=?)
     OR EXISTS(SELECT 1 FROM calling_jobs WHERE tenant_id=? AND lead_id=?)
     OR EXISTS(SELECT 1 FROM industry_campaign_candidates WHERE tenant_id=? AND lead_id=?)
+    OR EXISTS(SELECT 1 FROM industry_recipient_reviews WHERE tenant_id=? AND lead_id=?)
+    OR EXISTS(SELECT 1 FROM industry_call_jobs WHERE tenant_id=? AND lead_id=?)
+    OR EXISTS(SELECT 1 FROM industry_funded_admissions WHERE tenant_id=? AND lead_id=?)
+    OR EXISTS(SELECT 1 FROM industry_dispatch_releases d JOIN industry_call_jobs j ON j.tenant_id=d.tenant_id AND j.id=d.job_id WHERE j.tenant_id=? AND j.lead_id=?)
+    OR EXISTS(SELECT 1 FROM industry_terminal_closures z JOIN industry_call_jobs j ON j.tenant_id=z.tenant_id AND j.id=z.job_id WHERE j.tenant_id=? AND j.lead_id=?)
+    OR EXISTS(SELECT 1 FROM verified_industry_call_costs c JOIN industry_call_jobs j ON j.tenant_id=c.tenant_id AND j.id=c.job_id WHERE j.tenant_id=? AND j.lead_id=?)
     OR EXISTS(SELECT 1 FROM industry_notice_jobs WHERE tenant_id=? AND lead_id=?)
     OR EXISTS(SELECT 1 FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=?)
-    OR EXISTS(SELECT 1 FROM whatsapp_messages WHERE tenant_id=? AND lead_id=? AND status IN ('unknown','submitted')) AS blocked`)
-    .bind(tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead).first();
+    OR EXISTS(SELECT 1 FROM ai_behavior_followups WHERE tenant_id=? AND lead_id=?)
+    OR EXISTS(SELECT 1 FROM whatsapp_messages WHERE tenant_id=? AND lead_id=? AND status IN ('unknown','submitted'))
+    OR EXISTS(SELECT 1 FROM whatsapp_event_receipts WHERE tenant_id=? AND event_key LIKE 'batch:%' AND processed_at IS NULL)
+    AS blocked`)
+    .bind(tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,
+      tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,tenant,lead,
+      tenant,lead,tenant,lead,tenant,lead,tenant).first();
    if(blockers?.blocked!==0)return respond({error:retained},409);
    // Serialize admission and the session fence on Control D1.
    await control.prepare(`INSERT INTO customer_erasure_cases(tenant_id,lead_id,case_ref,mobile_e164,lead_version,actor,opened_at)
