@@ -3,6 +3,7 @@
 import {mutationOriginAllowed} from './human-auth.mjs';
 import {industryEditorDenied} from './industry-editor-access.mjs';
 import {readBehaviorVersion} from './ai-behavior-routes.mjs';
+import {sha256hex} from './core.mjs';
 import {behaviorVoicePlan,sarvamSpeechRequest} from './ai-behavior-voice-plan.mjs';
 import {audioSha,validMP3Header,SCHOOL_AUDIO_MAX} from './industry-school-voice-plan.mjs';
 import {readBoundedBytes,answerContentType} from './scripted-speech.mjs';
@@ -185,4 +186,43 @@ export async function handleAiBehaviorVoiceRequest(req,env,user,{now=Date.now(),
   if(['behavior_audio_integrity','behavior_version_integrity'].includes(code))return error(code,503);
   return error('behavior_voice_unavailable',503);
  }
+}
+
+// Internal package reader: metadata and hashes are pinned. Actual playback must
+// re-read and verify the exact R2 clip. New sessions use the latest version;
+// already-pinned sessions may keep their reviewed historical package.
+export async function readApprovedBehaviorPack(env,{tenantId:tid,agentId:id,revision:rev,configDigest=null,manifestDigest=null,requireLatest=true}){
+ if(!uuid(tid)||!uuid(id)||!Number.isInteger(rev)||rev<1||rev>100||
+  (!requireLatest&&(!digest(configDigest)||!digest(manifestDigest))))throw Error('behavior_pack_scope_invalid');
+ const db=env.CONTROL_DB;
+ if(!await db.prepare("SELECT id FROM tenants WHERE id=? AND status='active'").bind(tid).first())throw Error('behavior_pack_tenant_unavailable');
+ const v=await readBehaviorVersion(db,tid,id,rev);
+ if(!v||configDigest!==null&&configDigest!==v.digest)throw Error('behavior_pack_version_changed');
+ if(requireLatest){
+  const latest=await db.prepare('SELECT MAX(revision) AS revision FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=?').bind(tid,id).first();
+  if(latest?.revision!==rev)throw Error('behavior_pack_version_changed');
+ }
+ const plan=await behaviorVoicePlan(v.config),s={tid,id,rev,v,plan},r=await review(db,s);
+ if(r?.decision!=='approved'||r.config_sha256!==v.digest||r.reviewed_by===v.createdBy)throw Error('behavior_pack_review_required');
+ const records=await db.prepare('SELECT * FROM ai_behavior_audio_assets WHERE tenant_id=? AND agent_id=? AND revision=?').bind(...args(s)).all();
+ if(records.results.length!==plan.prompts.length)throw Error('behavior_pack_audio_incomplete');
+ const assets=new Map(records.results.map(a=>[a.prompt_id,a]));
+ const entries=plan.prompts.map(p=>{
+  const a=assets.get(p.id);
+  if(!a||a.state!=='approved'||!a.reviewed_by||a.reviewed_by===a.claimed_by||a.config_sha256!==v.digest||a.speech_sha256!==p.speechSha256||
+   !digest(a.audio_sha256)||!Number.isSafeInteger(a.byte_count)||a.byte_count<4||a.byte_count>SCHOOL_AUDIO_MAX)throw Error('behavior_pack_audio_unapproved');
+  return {promptId:p.id,speechSha256:p.speechSha256,audioSha256:a.audio_sha256,bytes:a.byte_count};
+ });
+ const manifest={schemaVersion:1,tenantId:tid,agentId:id,revision:rev,configDigest:v.digest,entries};
+ const manifestSha256=await sha256hex('ar3d:behavior-pack:v1:'+JSON.stringify(manifest));
+ if(manifestDigest!==null&&manifestDigest!==manifestSha256)throw Error('behavior_pack_digest_changed');
+ return {config:v.config,voice:plan.voice,manifest,manifestSha256,callable:false};
+}
+export async function readPinnedBehaviorPrompt(env,pin,promptId){
+ const pack=await readApprovedBehaviorPack(env,{tenantId:pin.tenantId,agentId:pin.agentId,revision:pin.revision,configDigest:pin.configDigest,manifestDigest:pin.manifestDigest,requireLatest:false});
+ const entry=pack.manifest.entries.find(x=>x.promptId===promptId);
+ if(!entry)throw Error('behavior_pack_prompt_unavailable');
+ const plan=await behaviorVoicePlan(pack.config),p=plan.prompts.find(x=>x.id===promptId);
+ const s={tid:pin.tenantId,id:pin.agentId,rev:pin.revision,v:{digest:pin.configDigest},plan};
+ return readAsset(env,s,p,{state:'approved',config_sha256:pin.configDigest,speech_sha256:entry.speechSha256,audio_sha256:entry.audioSha256,byte_count:entry.bytes});
 }
