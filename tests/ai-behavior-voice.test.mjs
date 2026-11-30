@@ -15,6 +15,8 @@ import {telephonyAudioPreview,telephonyAudioFromWav} from '../src/ai-behavior-te
 import {syncManualBalance,readManualBalances} from '../src/manual-provider-balances.mjs';
 import {resolveFundingEnv,resolvedFunding} from '../src/provider-funding.mjs';
 import {providerBudgetPosition,reserveBudgetedMinutes} from '../src/provider-cost-reservations.mjs';
+import {reconcileProviderCost} from '../src/provider-cost-reconciliation.mjs';
+import {inspectCustomEvidence} from '../scripts/inspect-custom-evidence.mjs';
 const origin='https://app.example.invalid',other='77777777-7777-4777-8777-777777777777';
 const reviewer={id:'reviewer',globalRole:'super_admin',token_hash:'b'.repeat(64)};
 const bytes=new Uint8Array([0xff,0xfb,0x90,0x64,0,1,2,3,4,5,6,7]);
@@ -589,6 +591,23 @@ test('actual funded realtime job consent upgrade connects one provider, interrup
   const evidence=list.jobs.find(j=>j.id===s.id).voiceEvidence;
   assert.equal(evidence.state,'finished');assert.equal(evidence.providerBillingVerified,true);assert.equal(evidence.recognizedAudioMs,100);assert.equal(evidence.interruptions,2);assert.equal(evidence.timing.responseCount,2);
   assert.equal(JSON.stringify(evidence).includes('Model A'),false);assert.equal(JSON.stringify(evidence).includes(callUuid),false);
+  assert.equal(Object.hasOwn(list.jobs.find(j=>j.id===s.id),'providerEvidence'),false);
+  const adminGet=async()=>expect(await handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs?tenantId='+tid),f.env,admin,{now:now+111000}),200);
+  const before=(await adminGet()).jobs.find(j=>j.id===s.id).providerEvidence;
+  assert.equal(before.cdrVerified,true);assert.equal(before.cdrReportedAmount,'0.02');assert.equal(before.cdrCurrencyVerified,false);
+  assert.equal(before.clientSettlementVerified,true);assert.equal(before.clientChargedSeconds,60);assert.equal(before.speechUsageVerified,true);
+  assert.equal(before.plivo.actualMicros,null);assert.equal(before.sarvam.actualMicros,null);
+  // Existing exact per-call expense path; the new view never creates a charge.
+  f.c.db.prepare("INSERT INTO provider_financial_journal(id,provider,currency,kind,amount_micros,evidence_ref,reason,actor,created_at) VALUES('synthetic-real-cdr','plivo','USD','expense',10000,'synthetic-cdr-line','Synthetic fixture only','admin',?)").run(at);
+  assert.equal((await reconcileProviderCost(f.env.CONTROL_DB,{tenantId:tid,jobId:s.id,provider:'plivo',evidenceRef:'synthetic-cdr-line',zeroCost:false},admin.id,now+111000)).ok,true);
+  const after=(await adminGet()).jobs.find(j=>j.id===s.id).providerEvidence;
+  assert.equal(after.plivo.actualMicros,10000);assert.equal(after.plivo.state,'operator_reconciled');assert.equal(after.sarvam.actualMicros,null);
+  assert.equal(JSON.stringify(after).includes('synthetic-cdr-line'),false);assert.equal(JSON.stringify(after).includes(callUuid),false);
+  const diag=await inspectCustomEvidence(async(db,sql,params)=>(db==='crm'?f.r.db:f.c.db).prepare(sql).all(...params));
+  assert.equal(diag.totalReviewedJobs,1);assert.equal(diag.settledCdrJobs,1);assert.equal(diag.signedSessionMatched,1);assert.equal(diag.streamFinished,1);
+  assert.equal(diag.streamWithPlaybackAck,1);assert.equal(diag.streamWithMeasuredReply,1);assert.equal(diag.streamUsageVerified,1);assert.equal(diag.clientWalletMatched,1);
+  assert.equal(diag.plivoExpenseReconciled,1);assert.equal(diag.sarvamExpenseReconciled,0);assert.equal(diag.bothExpensesReconciled,0);assert.equal(diag.handsetQualityVerified,false);
+  assert.equal(JSON.stringify(diag).includes(callUuid),false);
  }finally{f.close()}
 });
 test('realtime STOP persists after revocation; missing matching provider duration retains the full cost reserve',async()=>{

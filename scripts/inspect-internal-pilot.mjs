@@ -2,6 +2,7 @@
 // destinations, survey contents, credentials, or raw provider/Cloudflare errors.
 import {readFileSync} from 'node:fs';
 import {getCredentials,inspectCloudflare,verifiedSchemaState} from './main-cloudflare.mjs';
+import {inspectCustomEvidence} from './inspect-custom-evidence.mjs';
 async function run(){
  const c=getCredentials(process.env);
  const template=JSON.parse(readFileSync('wrangler.example.jsonc','utf8'));
@@ -17,6 +18,10 @@ async function run(){
    throw Error('query failed');
   return d.result[0].results;
  }
+ try{
+  const summary=await inspectCustomEvidence((db,sql,params)=>select(db==='crm'?c.crm:c.control,sql,params));
+  console.log('Custom call production evidence: '+JSON.stringify(summary));
+ }catch{console.log('Custom call production evidence unavailable; no identifiers logged.')}
  const rows=await select(c.control,`SELECT p.id,p.tenant_id,p.lead_id,p.destination,p.phase,p.turn,
   p.language,p.duration_seconds,p.hangup_at IS NOT NULL AS signed_hangup,
   CASE WHEN json_valid(p.survey_json) THEN json_extract(p.survey_json,'$.attempts') END AS attempts,
