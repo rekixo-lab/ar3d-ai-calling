@@ -1,0 +1,99 @@
+// Super Admin management of immutable custom behavior drafts and fictional rehearsals.
+import {industryEditorDenied} from './industry-editor-access.mjs';
+import {mutationOriginAllowed} from './human-auth.mjs';
+import {sha256hex} from './core.mjs';
+import {validateBehaviorConfig,runBehaviorRehearsal} from './ai-behavior-core.mjs';
+const BASE='/v1/human/ai-behaviors',MAX_BYTES=56000;
+const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
+const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+const error=(code,status=400)=>json({error:code},status);
+const revision=x=>Number.isInteger(x)&&x>=1&&x<=100;
+const digest=(tid,id,rev,configJson)=>sha256hex('ar3d:behavior:v1:'+JSON.stringify([tid,id,rev,configJson]));
+async function body(req){
+ if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json'||Number(req.headers.get('content-length'))>MAX_BYTES||!req.body)
+  throw Error('invalid_behavior_payload');
+ const reader=req.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+ let size=0,raw='';
+ try{
+  while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_BYTES){await reader.cancel();throw Error('invalid_behavior_payload')}raw+=decoder.decode(value,{stream:true})}
+  raw+=decoder.decode();
+ }finally{reader.releaseLock()}
+ try{const d=JSON.parse(raw);if(!d||typeof d!=='object'||Array.isArray(d))throw Error();return d}catch{throw Error('invalid_behavior_payload')}
+}
+async function verify(row){
+ if(!row||!revision(row.revision)||await digest(row.tenant_id,row.agent_id,row.revision,row.config_json)!==row.config_sha256)
+  throw Error('behavior_version_integrity');
+ let config;
+ try{config=validateBehaviorConfig(JSON.parse(row.config_json))}catch{throw Error('behavior_version_integrity')}
+ if(JSON.stringify(config)!==row.config_json)throw Error('behavior_version_integrity');
+ return {id:row.agent_id,revision:row.revision,digest:row.config_sha256,createdAt:row.created_at,config,callable:false,published:false};
+}
+function summary(v){const c=v.config;return {id:v.id,revision:v.revision,digest:v.digest,createdAt:v.createdAt,category:c.category,purpose:c.purpose,name:c.name,mode:c.mode,callable:false,published:false}}
+async function row(db,tid,id,rev=null){
+ return rev===null?db.prepare('SELECT * FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=? ORDER BY revision DESC LIMIT 1').bind(tid,id).first():
+  db.prepare('SELECT * FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=? AND revision=?').bind(tid,id,rev).first();
+}
+export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
+ const url=new URL(req.url),path=url.pathname;
+ if(path!==BASE&&!path.startsWith(BASE+'/'))return null;
+ const matched=path===BASE?null:path.match(/^\/v1\/human\/ai-behaviors\/([^/]+)(?:\/(rehearse))?$/);
+ if(path!==BASE&&(!matched||!uuid(matched[1])))return error('not_found',404);
+ const id=matched?.[1]||null,rehearse=matched?.[2]==='rehearse',method=req.method;
+ const allowed=rehearse?['POST']:id?['GET','PATCH']:['GET','POST'];
+ if(!allowed.includes(method))return error('method_not_allowed',405);
+ if(user?.globalRole!=='super_admin')return error('super_admin_required',403);
+ if(method!=='GET'&&(!mutationOriginAllowed(req)||url.search))return error('same_origin_required',403);
+ try{
+  const d=method==='GET'?Object.fromEntries(url.searchParams):await body(req),tid=d.tenantId;
+  if(!uuid(tid))return error('invalid_behavior_tenant');
+  if(method==='GET'){
+   const keys=id&&Object.hasOwn(d,'revision')?['tenantId','revision']:['tenantId'];
+   if(!exact(d,keys)||[...url.searchParams].length!==keys.length||
+    Object.hasOwn(d,'revision')&&(!/^[1-9]\d{0,2}$/.test(d.revision)||!revision(Number(d.revision))))return error('invalid_behavior_scope');
+  }
+  const db=env.CONTROL_DB,denied=await industryEditorDenied(db,user,tid,{write:method!=='GET',now});
+  if(denied)return error(denied.code,denied.status);
+  if(method==='GET'&&!id){
+   const records=await db.prepare("SELECT v.* FROM ai_behavior_versions v WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC,v.agent_id LIMIT 25").bind(tid).all();
+   const agents=await Promise.all(records.results.map(async r=>summary(await verify(r))));
+   return json({agents,callable:false,published:false});
+  }
+  if(method==='GET'){
+   const selected=await row(db,tid,id,Object.hasOwn(d,'revision')?Number(d.revision):null);
+   if(!selected)return error('behavior_version_not_found',404);
+   const version=await verify(selected),h=await db.prepare('SELECT revision,config_sha256 AS digest,created_at AS createdAt FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=? ORDER BY revision DESC LIMIT 100').bind(tid,id).all();
+   return json({version,latestRevision:h.results[0].revision,history:h.results});
+  }
+  if(rehearse){
+   if(!exact(d,['tenantId','revision','answers'])||!revision(d.revision))return error('invalid_behavior_rehearsal');
+   const selected=await row(db,tid,id,d.revision);
+   if(!selected)return error('behavior_version_not_found',404);
+   const v=await verify(selected);
+   return json({version:summary(v),...runBehaviorRehearsal(v.config,{answers:d.answers})});
+  }
+  if(!id&&!exact(d,['tenantId','config'])||id&&(!exact(d,['tenantId','baseRevision','config'])||!revision(d.baseRevision)))
+   return error('invalid_behavior_save');
+  const config=validateBehaviorConfig(d.config),configJson=JSON.stringify(config);
+  const agentId=id||crypto.randomUUID(),next=id?d.baseRevision+1:1,stamp=new Date(now).toISOString();
+  if(!revision(next))return error('behavior_version_limit_reached',409);
+  if(id&&!await row(db,tid,id))return error('behavior_version_not_found',404);
+  const hash=await digest(tid,agentId,next,configJson);
+  const values=[tid,agentId,next,configJson,hash,user.id,stamp];
+  const sql='INSERT INTO ai_behavior_versions(tenant_id,agent_id,revision,config_json,config_sha256,created_by,created_at) SELECT ?,?,?,?,?,?,? WHERE ';
+  const insert=id?db.prepare(sql+'(SELECT MAX(revision) FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=?)=?').bind(...values,tid,id,d.baseRevision):
+   db.prepare(sql+'(SELECT COUNT(DISTINCT agent_id) FROM ai_behavior_versions WHERE tenant_id=?)<25').bind(...values,tid);
+  const audit=db.prepare("INSERT INTO tenant_audit_events(id,tenant_id,actor,action,target_id,detail_json,created_at) SELECT ?,?,?,?,?,?,? WHERE changes()=1")
+   .bind(crypto.randomUUID(),tid,'human:'+user.id,id?'ai_behavior.version_saved':'ai_behavior.created',agentId,JSON.stringify({revision:next,digest:hash}),stamp);
+  const results=await db.batch([insert,audit]);
+  if(Number(results[0]?.meta?.changes)!==1)return error(id?'behavior_changed_refresh_first':'behavior_agent_limit_reached',409);
+  if(Number(results[1]?.meta?.changes)!==1)return error('behavior_save_unconfirmed_refresh',503);
+  return json({saved:true,version:{id:agentId,revision:next,digest:hash,createdAt:stamp,config,callable:false,published:false}},id?200:201);
+ }catch(e){
+  const code=String(e?.message||'');
+  if(code.startsWith('invalid_behavior_'))return error(code);
+  if(code==='behavior_version_integrity')return error(code,503);
+  console.error('Universal behavior request unavailable',String(e?.name||'error'));
+  return error('behavior_unavailable',503);
+ }
+}

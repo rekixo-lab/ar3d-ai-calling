@@ -74,6 +74,9 @@ jobs:
           else
             echo "::error::Unsupported operation"; exit 1
           fi
+      - name: Install immutable custom AI behavior versions (no calling activation)
+        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_ai_behavior_upgrade'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0043_ai_behavior_versions.sql
       - name: Install WhatsApp platform settings
         if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_whatsapp_platform_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0039_whatsapp_platform.sql
@@ -245,6 +248,7 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0037_calling_dispatch_pause.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0038_school_audio_preparation.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0039_whatsapp_platform.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0043_ai_behavior_versions.sql
       - name: Initialize NEW AR3D Calling Shared CRM D1 database
         if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: |
