@@ -324,6 +324,17 @@ export async function handleHumanRequest(req,env){
     if(path==='/v1/human/logout'&&method==='POST')return await logout(req,env);
     const user=await getSession(req,env.CONTROL_DB);
     if(!user)return fail('sign in required',401);
+    // Mandatory MFA for every Super Admin session. Only enrollment/status,
+    // identity bootstrap for the UI, and logout remain available beforehand.
+    if(user.globalRole==='super_admin'){
+      const mfa=await env.CONTROL_DB.prepare('SELECT enabled_at FROM human_mfa_settings WHERE user_id=?').bind(user.id).first();
+      const enabled=Boolean(mfa?.enabled_at);
+      if(path==='/v1/human/me'&&method==='GET')return response({...await userSummary(env.CONTROL_DB,user),mfaEnabled:enabled,securitySetupRequired:!enabled});
+      const enrollmentRoute=(path==='/v1/human/mfa'&&method==='GET')||
+        (path==='/v1/human/mfa/setup'&&method==='POST')||
+        (path==='/v1/human/mfa/enable'&&method==='POST');
+      if(!enabled&&!enrollmentRoute)return fail('Super Admin authenticator setup is required before accessing administrative features',403);
+    }
     if(path==='/v1/human/client-applications')return await listClientApplications(req,env,user);
     const properties=await handlePropertyCatalog(req,env,user);
     if(properties)return properties;
