@@ -3,7 +3,7 @@
 import {readBoundedBytes} from './scripted-speech.mjs';
 
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(x);
-const mobile=x=>typeof x==='string'&&/^\\+91[6-9]\\d{9}$/.test(x);
+const mobile=x=>typeof x==='string'&&/^\+91[6-9]\d{9}$/.test(x);
 const purpose=x=>typeof x==='string'&&/^[a-z0-9_]{3,64}$/.test(x);
 const exact=(x,keys)=>!!x&&typeof x==='object'&&!Array.isArray(x)&&
  Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
