@@ -71,6 +71,9 @@ test('reviewed general notice shares wallet, submits once, handles signed consen
   const ended=await handleScriptedPhoneCallback(signed('hangup',{Duration:'35'}),f.env,{now:now+40000});assert.equal(ended.status,204);
   const settled=await recoverNoticeJob(f.env,{...scope,now:now+110000,fetcher:async()=>Response.json({call_uuid:call,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'})});
   assert.equal(settled.state,'settled',JSON.stringify(settled));
+  const {readAllCallingReport}=await import('../src/operations-report-routes.mjs');
+  const report=await readAllCallingReport(f.env.CRM_DB,tid,{queued:0,reserved:0,submitted:0,completed:0,failed:0,blocked:0,unknown:0});
+  assert.equal(report.byEngine.finance.settled,1);assert.equal(report.byEngine.banking.total,0);assert.equal(report.totals.closedRecords,1);
   assert.equal(f.c.db.prepare('SELECT charged_seconds FROM tenant_minute_holds WHERE job_id=?').get(id).charged_seconds,60);
  }finally{f.close()}
 });

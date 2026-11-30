@@ -1,8 +1,8 @@
-export const aiBehaviorJs=String.raw`// Custom AI behavior editor and immutable-version rehearsal, Super Admin only.
-function customBehaviorPanel(tenantId,content,companyName=''){
+export const aiBehaviorJs=String.raw`// Custom AI behavior editor and immutable-version rehearsal.
+function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
  const endpoint='/v1/human/ai-behaviors',query='?tenantId='+encodeURIComponent(tenantId);
  const card=div('card custom-behavior-panel',title('Custom AI behavior','h3'),
-  node('p',{class:'note',text:'Create an AI for any business category. Configure information, questions, answer rules and voice preferences. Custom versions require independent script and audio review before the separate Custom AI calling campaigns workspace can authorize static recorded calls.'}));
+  node('p',{class:'note',text:admin?'Create an AI for any business category. Configure information, questions, answer rules and voice preferences. Custom versions require independent script and audio review before calling.':'Create and rehearse your company’s own draft AI. Approved agents cannot be changed from this workspace. Copy an approved agent into a separate draft to request an update. The central team still independently reviews the script, audio and recipient eligibility before calls.'}));
  content.append(card);
  const status=node('p',{class:'note',role:'status',text:'Loading custom agents…'}),list=node('select',{class:'field','aria-label':'Saved custom agents'});
  const history=node('select',{class:'field','aria-label':'Custom behavior version'});
@@ -32,7 +32,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
  const replies=area('Fictional custom conversation answers',10000,5);
  let agents=[],activeId='',selectedRevision=0,latestRevision=0,copyMode=false,dirty=false,busy=false,hasEditor=false,questionRows=[],faqRows=[];
  const connected=()=>card.isConnected&&content.isConnected;
- const readOnly=()=>selectedRevision>0&&selectedRevision!==latestRevision&&!copyMode;
+ const readOnly=()=>!!activeId&&(!admin&&savedVersion?.draftEditable!==true||selectedRevision>0&&selectedRevision!==latestRevision&&!copyMode);
  function dirtyEdit(){dirty=true;result.replaceChildren();voiceBox.replaceChildren();syncControls()}
  function canDiscard(){return !dirty||confirm('Discard unsaved custom AI behavior changes?')}
  function work(task){
@@ -52,8 +52,12 @@ function customBehaviorPanel(tenantId,content,companyName=''){
   await loadVersion(activeId,response.version.revision);
   if(connected())status.textContent='Custom behavior version '+response.version.revision+' saved. No live calls enabled.';
  }));
- const copy=btn('Use this historical draft as a new version',()=>{
+ const copy=btn(admin?'Use this historical draft as a new version':'Copy into a separate new draft',()=>{
   if(busy||!readOnly())return;
+  if(!admin){
+   const old=selectedRevision;activeId='';selectedRevision=0;latestRevision=0;savedVersion=null;copyMode=false;list.value='';history.replaceChildren();
+   dirty=true;historyNote.textContent='Separate draft copied from version '+old+'. The approved agent and its calls remain unchanged.';voiceBox.replaceChildren();syncControls();return;
+  }
   copyMode=true;dirty=true;historyNote.textContent='Editing a copy of version '+selectedRevision+'. Saving creates a new revision, not a live rollback.';syncControls();
  },true);
  const addQuestion=btn('Add custom question',()=>{
@@ -88,7 +92,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
   propertyInfo.textContent=fresh.length+' FAQ entries imported from CRM revision '+data.revision+'. Review the text, save a new version, and approve its audio. Not a live inventory feed.';
  }),true);
  const openVoice=btn('Open saved voice and review',()=>{
-  if(!savedVersion||dirty||busy)return;
+  if(!admin||!savedVersion||dirty||busy)return;
   voiceBox.replaceChildren();customBehaviorVoicePanel(tenantId,savedVersion,voiceBox);
  },true);
  const rehearse=btn('Rehearse saved custom version',()=>work(async()=>{
@@ -205,7 +209,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
   loadProperties.disabled=locked||!hasEditor||mode.value!=='conversational';propertySelect.disabled=loadProperties.disabled;importProperty.disabled=loadProperties.disabled||!propertySelect.value||faqRows.length>=20;
   questionRows.forEach((r,i)=>{r.up.disabled=locked||i===0;r.down.disabled=locked||i===questionRows.length-1;r.addRule.disabled=locked||r.rules.length>=12});
   rehearse.disabled=busy||!activeId||!selectedRevision||dirty;replies.disabled=busy||!selectedRevision||dirty;
-  openVoice.disabled=busy||dirty||!savedVersion;voiceBox.hidden=dirty||!savedVersion;consentVoice.disabled=locked||!companyName;recognition.disabled=locked||!(delivery.value==='live'&&streamAudio&&consentVoice.checked);
+  openVoice.hidden=!admin;openVoice.disabled=!admin||busy||dirty||!savedVersion;voiceBox.hidden=!admin||dirty||!savedVersion;consentVoice.disabled=locked||!companyName;recognition.disabled=locked||!(delivery.value==='live'&&streamAudio&&consentVoice.checked);
   modeHelp.textContent=mode.value==='announcement'?'Information is required. Remove all questions and FAQs.':
    mode.value==='conditional'?'Add at least one condition or answer-specific reply/action.':
    mode.value==='conversational'?'Add questions and/or approved FAQs with alternative phrases and optional topic-scoped follow-ups. Rehearsal and both calling paths use the saved reviewed answers; no unrestricted AI answer is generated.':
@@ -232,7 +236,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
   activeId=id;selectedRevision=r.version.revision;latestRevision=r.latestRevision;copyMode=false;
   list.value=id;history.replaceChildren(...r.history.map(v=>node('option',{value:String(v.revision),text:'Version '+v.revision+' · '+v.digest.slice(0,10)})));
   history.value=String(selectedRevision);
-  historyNote.textContent=selectedRevision===latestRevision?'Latest saved draft version '+selectedRevision+'. Changes create a new immutable version.':'Historical version '+selectedRevision+' (read only).';
+  historyNote.textContent=!admin&&!r.version.draftEditable?'Reviewed or centrally managed version '+selectedRevision+' (read only). Copy into a separate draft to propose changes.':selectedRevision===latestRevision?'Latest saved draft version '+selectedRevision+'. Changes create a new immutable version.':'Historical version '+selectedRevision+' (read only).';
   savedVersion=r.version;show(r.version.config);
  }
  list.addEventListener('change',()=>{

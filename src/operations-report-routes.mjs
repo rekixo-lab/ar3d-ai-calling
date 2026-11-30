@@ -64,6 +64,7 @@ export async function handleOperationsReportRequest(req,env,user){
    if(!Number.isSafeInteger(n)||n<0)throw Error('invalid operations counter');
    return n;
   };
+  const allCalling=await readAllCallingReport(db,tid,totals(jobs.results,JOB_STATES),member.storage_mode);
   const runs=totals(campaigns.results,RUN_STATES),
     v=totals(visits.results,VISIT_STATES),
     j=totals(jobs.results,JOB_STATES);
@@ -75,16 +76,16 @@ export async function handleOperationsReportRequest(req,env,user){
    leadPipeline:{...totals(interests.results,INTEREST_STATES),dueFollowups:number(dueFollowups?.total)},
    campaigns:{...runs},
    visits:{...v},
-   jobs:{...j},
+   jobs:{...j},allCalling,
    deliveryHealth:{overdueWhatsApp:number(whatsApp.overdue),oldestDueAt:whatsApp.oldestDueAt,
     openMinuteHolds:number(holds.held),oldestHeldAt:holds.oldestHeldAt},
    recentActivity:{auditEvents:number(audit?.total),
     simulatedCrmAutoSaves:number(audit?.simulatedSaved),optOutEvents:number(audit?.optOuts)},
-   providerReview:{needsManualReconciliation:j.unknown>0,unknownJobs:j.unknown,
-    inFlightJobs:j.reserved+j.submitted,
-    notice:j.unknown>0?
+   providerReview:{needsManualReconciliation:allCalling.totals.unknown>0,unknownJobs:allCalling.totals.unknown,
+    inFlightJobs:allCalling.totals.inFlight,receiptPending:allCalling.totals.receiptPending,releasePending:allCalling.totals.releasePending,
+    notice:allCalling.totals.unknown>0?
      'Unknown provider outcome: operator must reconcile before any new call. No automatic retry.':
-     'No unknown outcomes recorded. In-flight attempts still require verified provider completion.'},
+     'No unknown outcomes recorded in the covered engines. In-flight attempts and pending receipts still require verified completion.'},
    paidUsageVerified:false,customerCallsStartedByReport:0,crmWritesByReport:0,
    notice:'Read-only per-company CRM counts, not proof of delivered calls, provider minutes or charges.'
   });
@@ -95,4 +96,45 @@ export async function handleOperationsReportRequest(req,env,user){
   console.error('AR3D operations report unavailable');
   return fail('operations report temporarily unavailable',503);
  }
+}
+
+const engines=['property','school','custom','appointment','finance','banking','insurance'];
+const buckets=['awaitingApproval','queued','inFlight','unknown','receiptPending','releasePending','settled','legacyCompleted','blocked','failed','closedWithoutCall'];
+const blank=()=>Object.fromEntries(buckets.map(k=>[k,0]));
+const add=(record,k,n)=>{
+ if(!buckets.includes(k)||!Number.isSafeInteger(n)||n<0||!Number.isSafeInteger(record[k]+n))throw Error('invalid calling engine count');
+ record[k]+=n;
+};
+const finish=v=>{
+ const total=Object.values(v).reduce((s,n)=>s+n,0),closedRecords=v.settled+v.legacyCompleted;
+ if(!Number.isSafeInteger(total)||!Number.isSafeInteger(closedRecords))throw Error('invalid calling engine total');
+ return {...v,total,closedRecords};
+};
+const legacyMap={queued:'queued',reserved:'inFlight',submitted:'inFlight',completed:'legacyCompleted',failed:'failed',blocked:'blocked',unknown:'unknown'};
+const modernMap={reviewed:'awaitingApproval',authorized:'queued',claiming:'inFlight',funded:'inFlight',claimed:'inFlight',posting:'inFlight',submitted:'inFlight',unknown:'unknown',no_post:'releasePending',not_submitted:'closedWithoutCall',blocked:'blocked',revoked:'closedWithoutCall',receipt:'receiptPending',settled:'settled'};
+export async function readAllCallingReport(db,tid,legacy,storageMode='shared'){
+ if(!id.test(tid)||!['shared','dedicated'].includes(storageMode))throw Error('invalid report scope');
+ const shared=storageMode==='shared',raw=Object.fromEntries((shared?engines:['property']).map(k=>[k,blank()]));
+ for(const [state,bucket] of Object.entries(legacyMap))add(raw.property,bucket,legacy[state]);
+ let openCustomFollowups=null;
+ if(shared){
+  const {results}=await db.prepare(
+   "SELECT 'custom' AS engine,state,COUNT(*) AS n FROM ai_behavior_call_jobs WHERE tenant_id=? GROUP BY state"+
+   " UNION ALL SELECT CASE template_id WHEN 'appointment_reminder_v1' THEN 'appointment' WHEN 'finance_due_notice_v1' THEN 'finance' WHEN 'banking_service_v1' THEN 'banking' WHEN 'insurance_renewal_v1' THEN 'insurance' ELSE 'invalid' END AS engine,state,COUNT(*) AS n FROM industry_notice_jobs WHERE tenant_id=? GROUP BY engine,state"+
+   " UNION ALL SELECT 'school' AS engine,CASE WHEN z.job_id IS NOT NULL THEN 'settled' WHEN c.job_id IS NOT NULL THEN 'receipt' WHEN d.state='unknown' OR a.state='unknown' THEN 'unknown' WHEN d.state='no_post' THEN 'no_post' WHEN d.state='not_submitted' THEN 'not_submitted' WHEN d.state IN('claimed','posting','submitted') OR a.state IN('claiming','funded') THEN 'funded' WHEN a.state='blocked' THEN 'blocked' WHEN j.state='cancelled' THEN 'revoked' WHEN d.state='authorized' OR a.state='released' THEN 'authorized' WHEN j.state='prepared' THEN 'reviewed' ELSE 'invalid' END AS state,COUNT(*) AS n FROM industry_call_jobs j LEFT JOIN industry_funded_admissions a ON a.tenant_id=j.tenant_id AND a.job_id=j.id LEFT JOIN industry_dispatch_releases d ON d.tenant_id=j.tenant_id AND d.job_id=j.id LEFT JOIN verified_industry_call_costs c ON c.tenant_id=j.tenant_id AND c.job_id=j.id LEFT JOIN industry_terminal_closures z ON z.tenant_id=j.tenant_id AND z.job_id=j.id WHERE j.tenant_id=? GROUP BY state"+
+   " UNION ALL SELECT 'custom_followups' AS engine,'open' AS state,COUNT(*) AS n FROM ai_behavior_followups WHERE tenant_id=? AND state='open'"
+  ).bind(tid,tid,tid,tid).all();
+  openCustomFollowups=0;
+  for(const row of results){
+   const n=Number(row.n);
+   if(row.engine==='custom_followups'&&row.state==='open'){
+    if(!Number.isSafeInteger(n)||n<0)throw Error('invalid followup count');
+    openCustomFollowups=n;continue;
+   }
+   if(!Object.hasOwn(raw,row.engine)||row.engine==='property'||!Object.hasOwn(modernMap,row.state))throw Error('invalid calling engine state');
+   add(raw[row.engine],modernMap[row.state],n);
+  }
+ }
+ const sum=blank();for(const record of Object.values(raw))for(const k of buckets)add(sum,k,record[k]);
+ return {coverage:shared?'shared_all_engines':'dedicated_legacy_only',byEngine:Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,finish(v)])),totals:finish(sum),openCustomFollowups};
 }

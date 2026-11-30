@@ -1832,12 +1832,12 @@ async function renderClient(id,content){
  const overview=clientDashboardOverview(d,()=>renderClient(id,content));
  const grid=overview.querySelector('.client-metrics');
  const current=()=>content.isConnected&&content.renderVersion===version;
- const campaignMetric=overviewMetric('Completed calls','Loading…','phone');
+ const campaignMetric=overviewMetric('Closed call records','Loading…','phone');
  const interestedMetric=overviewMetric('Interested customers','Loading…','spark');
  grid.append(campaignMetric,interestedMetric);
  const reportRefresh=()=>api('/v1/human/operations/report?tenantId='+encodeURIComponent(id)).then(report=>{
   if(!current())return;
-  campaignMetric.querySelector('strong').textContent=safeCount(report.jobs?.completed);
+  campaignMetric.querySelector('strong').textContent=safeCount(report.allCalling?.totals.closedRecords??report.jobs?.completed);
   interestedMetric.querySelector('strong').textContent=safeCount(report.leadPipeline?.interested);
  }).catch(()=>{if(current()){campaignMetric.querySelector('strong').textContent='Unavailable';interestedMetric.querySelector('strong').textContent='Unavailable'}});
  reportRefresh();
@@ -1909,7 +1909,10 @@ async function renderClient(id,content){
    if(d.role==='client_admin')section.append(manualCustomerPanel(id,content));
    await crmWorkflow(id,section,d.role,content);
   },
-  agents:section=>industryAgentPanel(id,section,d.role),
+  agents:section=>{
+   industryAgentPanel(id,section,d.role);
+   if(d.role==='client_admin')customBehaviorPanel(id,section,String(d.tenant.name||'').normalize('NFC').trim(),{admin:false});
+  },
   calling:section=>{
    const controls=customerCallingPanel(id,section,d.role,content.openView,openResults,()=>creditSnapshot);
    const practice=node('details',{class:'card'},node('summary',{text:'Practice with AI'}));
@@ -2233,16 +2236,23 @@ function operationsReportPanel(tenantId,content){
   try{
    const data=await api('/v1/human/operations/report?tenantId='+encodeURIComponent(tenantId));
    if(!card.isConnected)return;
-   const jobs=data.jobs;
+   const jobs=data.jobs,all=data.allCalling,totals=all?.totals;
+   const engineLabels={property:'Property survey',school:'School admission',custom:'Custom AI',appointment:'Appointment notices',finance:'Finance notices',banking:'Banking notices',insurance:'Insurance notices'};
    view.replaceChildren(
     node('p',{class:'muted',text:'Updated '+formatIst(data.asOf)}),
     div('chart-grid',
      countChart('Lead pipeline · CRM counts',[['Interested',data.leadPipeline.interested],['Follow-up',data.leadPipeline.followup],['Not interested',data.leadPipeline.not_interested]]),
-     countChart('Call job outcomes · recorded counts',[['Completed',jobs.completed],['Failed',jobs.failed],['Unknown',jobs.unknown],['Queued',jobs.queued],['In flight',jobs.reserved+jobs.submitted]])),
+     countChart('Property survey · legacy job counts',[['Completed',jobs.completed],['Failed',jobs.failed],['Unknown',jobs.unknown],['Queued',jobs.queued],['In flight',jobs.reserved+jobs.submitted]])),
+    ...(all?[div('card',title('All calling engines','h3'),
+     node('p',{class:'muted',text:all.coverage==='shared_all_engines'?'All supported calling paths in this company. Settled records include unanswered calls; they do not prove successful conversations.':'Dedicated storage: only legacy property records are covered.'}),
+     countChart('All calling · recorded workflow states',[['Awaiting review',totals.awaitingApproval],['Queued',totals.queued],['In flight',totals.inFlight],['Unknown',totals.unknown],['Settlement pending',totals.receiptPending+totals.releasePending],['Settled',totals.settled],['Legacy completed',totals.legacyCompleted],['Blocked / closed without call / failed',totals.blocked+totals.closedWithoutCall+totals.failed]]),
+     ...Object.entries(all.byEngine).map(([key,v])=>node('p',{class:'muted',text:engineLabels[key]+': '+v.total+' records · '+v.closedRecords+' closed call records · '+v.unknown+' unknown · '+(v.receiptPending+v.releasePending)+' settlement / release pending'})),
+     node('p',{class:'muted',text:'Open Custom AI staff follow-ups: '+(all.openCustomFollowups??'not covered')}))]:[]),
     node('section',{class:'chart-panel','aria-label':'Action required'},[
      title('Action required','h3'),
      actionNotice('Follow-ups already due',data.leadPipeline.dueFollowups),
-     actionNotice('Unknown provider outcomes requiring manual review',jobs.unknown)
+     actionNotice('Unknown provider outcomes requiring manual review',totals?.unknown??jobs.unknown),
+     ...(totals?[actionNotice('Receipt or unused reservation awaiting closure',totals.receiptPending+totals.releasePending)]:[])
     ]),
     ...(data.deliveryHealth?[node('p',{role:'status',text:'WhatsApp due: '+data.deliveryHealth.overdueWhatsApp+
       (data.deliveryHealth.oldestDueAt?' · oldest due '+formatIst(data.deliveryHealth.oldestDueAt):'')+

@@ -16,6 +16,7 @@ const enabled=behaviorCallsEnabled;
 export async function behaviorDispatchReadiness(baseEnv,{now=Date.now()}={}){
  const blocked=reason=>({ready:null,reason,windowOpen:inCallingWindow(now)});
  try{
+  if(typeof baseEnv?.CALLING_DND_SERVICE?.fetch!=='function')return blocked('suppression_service_required');
   if(!enabled(baseEnv))return blocked('custom_call_configuration_required');
   const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env);
   if(!config)return blocked('carrier_approval_required');
