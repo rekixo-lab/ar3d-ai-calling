@@ -3,6 +3,13 @@ const allowed={plivo:new Set(['http_401','http_402','http_403']),sarvam:new Set(
 export async function recordProviderFault(db,provider,status,evidenceRef,now=Date.now()){
  const code='http_'+status;
  if(!Object.hasOwn(allowed,provider)||!allowed[provider].has(code))return false;
+ return writeProviderBlock(db,provider,code,evidenceRef,now);
+}
+export async function recordSarvamSocketFault(db,status,evidenceRef,now=Date.now()){
+ if(![401,402,403].includes(status))return false;
+ return writeProviderBlock(db,'sarvam','ws_'+status,evidenceRef,now);
+}
+async function writeProviderBlock(db,provider,code,evidenceRef,now){
  if(typeof evidenceRef!=='string'||!/^[-a-zA-Z0-9:_]{4,160}$/.test(evidenceRef))throw Error('invalid provider evidence');
  await db.prepare("INSERT INTO provider_safety_events(provider,kind,code,evidence_ref,actor,created_at) VALUES(?,'blocked',?,?,'system',?) ON CONFLICT(provider,kind,evidence_ref) DO NOTHING").bind(provider,code,evidenceRef,new Date(now).toISOString()).run();
  return true;

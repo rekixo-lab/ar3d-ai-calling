@@ -33,6 +33,12 @@ export function behaviorRealtimePolicy(env={}){
  return {maxSeconds:extended?600:REALTIME_CALL_SECONDS,activeQueries:extended?320:28,extended};
 }
 export const realtimeDurationAllowed=(env,seconds)=>callSeconds(seconds)&&seconds<=behaviorRealtimePolicy(env).maxSeconds;
+// Default preserves the initial shared ceiling; change only to an operator-reviewed
+// actual provider account limit. No automatic plan activation or capacity claim.
+export function realtimeConcurrencyLimit(env={}){
+ const raw=env.AR3D_REALTIME_REVIEWED_STREAM_SLOTS;
+ return typeof raw==='string'&&/^[1-9]\d{0,2}$/.test(raw)&&Number(raw)<=100?Number(raw):20;
+}
 export const realtimeBehaviorPack=p=>p?.config?.voice?.delivery==='live'&&p.config.voice.streamAudio==='mulaw8k';
 export const realtimeBudgetOkay=c=>c?.sarvam?.currency==='INR'&&c.sarvam.pulseMicros>=289100;
 export async function validatePublicCallPack(pack){

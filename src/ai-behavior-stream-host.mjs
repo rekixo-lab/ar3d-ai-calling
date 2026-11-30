@@ -7,7 +7,7 @@ import {readBehaviorPackPrompt} from './ai-behavior-voice-routes.mjs';
 import {createBehaviorRealtimeBridge,behaviorRealtimeRecognitionURL} from './ai-behavior-realtime-bridge.mjs';
 import {industryActorPredicate} from './industry-dispatch-authority.mjs';
 import {dispatchPausePredicate} from './calling-dispatch-pause.mjs';
-import {recordProviderFault} from './provider-safety.mjs';
+import {recordProviderFault,recordSarvamSocketFault} from './provider-safety.mjs';
 import {signalProviderThrottle} from './capacity-signals.mjs';
 const ROOT='/v1/provider/plivo/scripted-pilot/',enc=new TextEncoder();
 const deny=(status=403)=>new Response('Streaming session unavailable',{status,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
@@ -146,6 +146,17 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
    if(changed.meta.changes===1&&phase==='suppressing')await finishOptOut(env,{...s,phase,survey_json:raw},clock());
   }catch{/* Unknown reservation was durable before opening the socket. */}
  };
+ // Each session writes at most one signal of each kind. Never retain the
+ // provider's error message, close reason or customer speech.
+ const providerSignals=new Set();
+ const onProviderSignal=async signal=>{
+  if(!['throttle','blocked'].includes(signal.kind)||providerSignals.has(signal.kind))return;
+  providerSignals.add(signal.kind);
+  try{
+   if(signal.kind==='throttle')await signalProviderThrottle(env,'sarvam',clock());
+   else await recordSarvamSocketFault(db,signal.status,'behavior-stream-ws:'+row.id,clock());
+  }catch{/* Preserve conservative reservation and close even if signaling fails. */}
+ };
  const fail=async()=>{try{if(bridge)await bridge.abort();else await onFinish({reason:'needs_review'})}catch{close(sarvam);close(local)}};
  async function connect(){
   if(closed||connecting)return;connecting=true;
@@ -154,20 +165,20 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
    const res=await fetcher(behaviorRealtimeRecognitionURL(pack.config.language,pack.config.voice.recognitionKeyterms),{headers:{Upgrade:'websocket','api-subscription-key':env.SARVAM_API_KEY},redirect:'manual',signal:AbortSignal.timeout(5000)});
    if(!res.webSocket||res.status!==101){
     if([401,402,403].includes(res.status))await recordProviderFault(db,'sarvam',res.status,'behavior-stream:'+row.id,clock());
-    if(res.status===429)await signalProviderThrottle(env,'sarvam',clock());
+    if(res.status===429||res.status===503)await onProviderSignal({kind:'throttle'});
     throw Error('provider_upgrade');
    }
    if(closed){close(res.webSocket);return}
    sarvam=res.webSocket;
    sarvam.addEventListener('message',e=>{void bridge.onSarvam(e.data).catch(fail)});
-   sarvam.addEventListener('error',()=>{void fail()});sarvam.addEventListener('close',()=>{if(!closed)void fail()});
+   sarvam.addEventListener('error',()=>{void fail()});sarvam.addEventListener('close',e=>{if(!closed)void (async()=>{if(e.code===1003)await onProviderSignal({kind:'throttle'});await fail()})()});
    sarvam.accept();
   }catch{await fail()}
  }
  try{
   const [client,server]=makePair();local=server;
   bridge=await createBehaviorRealtimeBridge({pack,callId:row.provider_call_id,accountId:config.authId,maxSeconds:j.max_seconds,deadlineAt:deadline,now:clock,
-   authorize,readClip:p=>readBehaviorPackPrompt(env,pack,p),commitTurn,recordOptOut,sendPlivo:x=>local.send(x),sendSarvam:x=>{if(!sarvam)throw Error('provider_not_connected');sarvam.send(x)},onFinish});
+   authorize,readClip:p=>readBehaviorPackPrompt(env,pack,p),commitTurn,recordOptOut,sendPlivo:x=>local.send(x),sendSarvam:x=>{if(!sarvam)throw Error('provider_not_connected');sarvam.send(x)},onFinish,onProviderSignal});
   local.addEventListener('message',e=>{void bridge.onPlivo(e.data).then(s=>{if(s.carrierStarted&&!connecting&&!closed)void connect()}).catch(fail)});
   local.addEventListener('error',()=>{void fail()});
   local.addEventListener('close',()=>{if(!closed)void bridge.stop().catch(fail)});

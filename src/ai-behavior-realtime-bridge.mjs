@@ -33,9 +33,9 @@ export function behaviorRealtimeRecognitionURL(language,recognitionKeyterms=unde
  if(recognitionKeyterms!==undefined)url.searchParams.set('keyterms',JSON.stringify(validateBehaviorRecognitionKeyterms(recognitionKeyterms)));
  return url.toString();
 }
-export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSeconds,authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,now=Date.now,deadlineAt=null}){
+export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSeconds,authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,onProviderSignal=async()=>{},now=Date.now,deadlineAt=null}){
  if(pack?.config?.voice?.delivery!=='live'||pack.config.voice.streamAudio!=='mulaw8k'||!uuid(callId)||!id(accountId)||
-  !Number.isInteger(maxSeconds)||maxSeconds<90||maxSeconds>600||![authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,now].every(f=>typeof f==='function'))invalid();
+  !Number.isInteger(maxSeconds)||maxSeconds<90||maxSeconds>600||![authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,onProviderSignal,now].every(f=>typeof f==='function'))invalid();
  let view=await beginBehaviorCall(pack);
  const started=now(),deadline=Math.min(started+maxSeconds*1000,deadlineAt??Infinity);
  if(!int(started)||deadlineAt!==null&&(!int(deadlineAt)||deadlineAt<=started))invalid();
@@ -160,6 +160,15 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
    }
    billed=n;return finish(finishReason||'ended');
   }
+  // Explicit provider capacity/authentication signals are accepted only from
+  // the authenticated STT socket, never from transcripts or carrier events.
+  if(m.event==='error'){
+   const status=m.status_code;
+   if(status===429||status===503)await onProviderSignal({kind:'throttle'});
+   else if(m.is_fatal===true&&((status===401||status===403)&&['invalid_subscription_key','invalid_api_key_error'].includes(m.code)||status===402&&['insufficient_quota','insufficient_quota_error'].includes(m.code)))await onProviderSignal({kind:'blocked',status});
+   if(!ending)await endingRequest('needs_review');
+   return;
+  }
   // During graceful end, Sarvam may deliver the last finalized utterance.
   // Honor STOP, but never advance business fields or enqueue new speech.
   if(ending&&m.event!=='transcript.final')return;
@@ -169,7 +178,6 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
    await authorized();request=m.request_id;lastActivity=now();recognitionReadyMs=elapsed(carrierAt);await playView();return;
   }
   if(!request)invalid();
-  if(m.event==='error')throw Error('behavior_stream_provider_error');
   if(m.event==='pong')return;
   if(m.event==='vad.speech_start'){
    if(!spoken)speechAt=now();

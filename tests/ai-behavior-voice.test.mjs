@@ -7,7 +7,7 @@ import {fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTi
 import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE,prioritizeBehaviorRecovery} from '../src/ai-behavior-queue.mjs';
 import {handleScriptedPhoneCallback,finishCampaignOptOut} from '../src/scripted-phone-pilot.mjs';
 import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
-import {behaviorRealtimePolicy,realtimeDurationAllowed} from '../src/ai-behavior-jobs-common.mjs';
+import {behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit} from '../src/ai-behavior-jobs-common.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
 import {handleAiBehaviorVoiceRequest,readApprovedBehaviorPack,readPinnedBehaviorPrompt} from '../src/ai-behavior-voice-routes.mjs';
 import {behaviorVoicePlan,sarvamSpeechRequest} from '../src/ai-behavior-voice-plan.mjs';
@@ -473,7 +473,7 @@ class SocketFixture{
  addEventListener(event,fn){const f=this.listeners.get(event)||[];f.push(fn);this.listeners.set(event,f)}
  accept(){this.accepted=true}
  send(raw){assert.equal(this.closed,false);this.sent.push(JSON.parse(raw))}
- emit(event,data){for(const f of this.listeners.get(event)||[])f(event==='message'?{data:JSON.stringify(data)}:{code:1000})}
+ emit(event,data){for(const f of this.listeners.get(event)||[])f(event==='message'?{data:JSON.stringify(data)}:data??{code:1000})}
  close(){if(!this.closed){this.closed=true;this.emit('close')}}
 }
 async function until(predicate,label){
@@ -500,7 +500,7 @@ async function approvedLivePack(f,recognitionKeyterms=undefined,customConfig=liv
 async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,customConfig=liveConfig}={}){
  setupCallFixture(f);const {v,pack}=await approvedLivePack(f,recognitionKeyterms,customConfig);
  const selected=await expect(await jobReq(f,{action:'pack',agentId:v.id,revision:v.revision}),200);
- assert.equal(selected.deliveryMode,'realtime');assert.equal(selected.maxSeconds,behaviorRealtimePolicy(f.env).maxSeconds);
+ assert.equal(selected.deliveryMode,'realtime');assert.equal(selected.maxSeconds,behaviorRealtimePolicy(f.env).maxSeconds);assert.equal(selected.realtimeSharedSlots,realtimeConcurrencyLimit(f.env));
  if(selected.maxSeconds===90)assert.equal((await jobReq(f,reviewData(v,pack))).status,409);
  const r=await expect(await jobReq(f,reviewData(v,pack,{maxSeconds})),201),id=r.jobIds[0];
  assert.equal((await jobReq(f,{action:'start',jobIds:[id],confirmDialing:true},clientActor,now+1000)).status,409);
@@ -785,5 +785,45 @@ test('funded extended realtime session survives the former 90s ceiling, commits 
   const cdr=async()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:120,call_duration:110,total_amount:'0.04'});
   assert.equal((await recoverBehaviorJob(f.env,{tenantId:tid,jobId:s.id,now:now+180000,fetcher:cdr})).state,'settled');
   const job=jobRow(f,s.id);assert.equal(job.result,'completed');assert.equal(Object.keys(JSON.parse(job.result_json).fields).length,12);
+ }finally{f.close()}
+});
+
+test('reviewed realtime capacity stays conservative by default and is bounded',()=>{
+ assert.equal(realtimeConcurrencyLimit({}),20);
+ for(const raw of ['', '0','101','1000','1e2','020','20junk',100])assert.equal(realtimeConcurrencyLimit({AR3D_REALTIME_REVIEWED_STREAM_SLOTS:raw}),20);
+ for(const raw of ['1','10','100'])assert.equal(realtimeConcurrencyLimit({AR3D_REALTIME_REVIEWED_STREAM_SLOTS:raw}),Number(raw));
+});
+test('authenticated realtime rate rejection records shared backoff without redial',async()=>{
+ const f=fixture();try{
+  f.env.AR3D_REALTIME_REVIEWED_STREAM_SLOTS='10';
+  const s=await liveFixture(f);
+  s.sendSarvam('error',{code:'rate_limit_exceeded_error',status_code:429,is_fatal:true,message:'private provider detail'});
+  await until(()=>f.c.db.prepare("SELECT throttled_until FROM calling_capacity_signals WHERE provider='sarvam'").get()?.throttled_until>now,'shared backoff');
+  await until(()=>s.sarvam.sent.some(x=>x.event==='end'),'provider ends');
+  s.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0});
+  await until(()=>s.doc().phoneMeta.streamState==='finished','terminal accounting');
+  assert.equal(s.row().phase,'needs_review');assert.equal(s.requests(),1);
+  assert.equal(JSON.stringify(s.doc()).includes('private provider detail'),false);
+ }finally{f.close()}
+});
+test('explicit fatal realtime authentication error records a durable operator-review block',async()=>{
+ const f=fixture();try{
+  const s=await liveFixture(f);
+  s.sendSarvam('error',{code:'invalid_api_key_error',status_code:401,is_fatal:true,message:'private provider detail'});
+  await until(()=>f.c.db.prepare("SELECT code FROM provider_safety_events WHERE provider='sarvam' AND kind='blocked'").get()?.code==='ws_401','durable auth fault');
+  await until(()=>s.sarvam.sent.some(x=>x.event==='end'),'provider ends');
+  s.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0});
+  await until(()=>s.doc().phoneMeta.streamState==='finished','terminal accounting');
+  assert.equal(s.row().phase,'needs_review');assert.equal(s.requests(),1);
+  assert.equal(JSON.stringify(s.doc()).includes('private provider detail'),false);
+ }finally{f.close()}
+});
+test('provider close 1003 conservatively backs off and preserves unknown cost evidence',async()=>{
+ const f=fixture();try{
+  const s=await liveFixture(f);
+  s.sarvam.emit('close',{code:1003,reason:'provider refusal'});
+  await until(()=>s.doc().phoneMeta.streamState==='finished','terminal accounting after provider close');
+  assert.ok(f.c.db.prepare("SELECT throttled_until FROM calling_capacity_signals WHERE provider='sarvam'").get()?.throttled_until>now);
+  assert.equal(s.row().phase,'needs_review');assert.equal(s.doc().phoneMeta.sttDurationUnknown,1);assert.equal(s.requests(),1);
  }finally{f.close()}
 });
