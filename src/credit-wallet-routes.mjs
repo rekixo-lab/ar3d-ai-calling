@@ -17,7 +17,7 @@ import {readPlivoBalance} from './provider-balance.mjs';
 import {readManualBalances,syncManualBalance,validManualBalanceSync,setManualFundingEnabled} from './manual-provider-balances.mjs';
 import {MANUAL_CALLING_COSTS} from './manual-calling-costs.mjs';
 import {handleCreditTopups} from './credit-topup-routes.mjs';
-import {handleRazorpayTopup} from './razorpay-topups.mjs';
+import {handleRazorpayTopup,handleRazorpayMonthlyPlans} from './razorpay-topups.mjs';
 import {handleCreditPackages} from './credit-packages.mjs';
 import {handleCreditReceipt} from './credit-receipts.mjs';
 import {handleCreditGstDraft} from './credit-gst-drafts.mjs';
@@ -310,6 +310,7 @@ export async function handleCreditWalletRequest(req,env,user,{fetcher=fetch}={})
  const url=new URL(req.url);
  if(!url.pathname.startsWith(base+'/'))return null;
  if(url.pathname===base+'/topups')return handleCreditTopups(req,env,user);
+ if(url.pathname===base+'/razorpay-monthly-plans')return handleRazorpayMonthlyPlans(req,env,user);
  if(url.pathname===base+'/razorpay')return handleRazorpayTopup(req,env,user);
  if(url.pathname===base+'/packages')return handleCreditPackages(req,env,user);
  if(url.pathname===base+'/receipt')return handleCreditReceipt(req,env,user);
