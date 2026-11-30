@@ -95,7 +95,7 @@ function reviewCollection(data){
  return data.items;
 }
 const moneyWithin=(value,max)=>Number.isSafeInteger(value)&&value>=0&&value<=max;
-async function reviewPayment(row,c,{now,fetcher}){
+async function reviewPayment(row,c,{now,fetcher,offset=0}){
  if(row.account_id!==c.account||!validId(row.payment_id,'pay_')||!validId(row.order_id,'order_'))throw Error('razorpay_review_identity_mismatch');
  const pid=row.payment_id;
  const p=await vendor(c,'payments/'+pid,{fetcher});
@@ -105,14 +105,15 @@ async function reviewPayment(row,c,{now,fetcher}){
  // Only fixed GET paths. The account-wide dispute page is filtered server-side
  // before returning any information; absence from this bounded page proves nothing.
  const [refundResult,disputeResult]=await Promise.allSettled([
-  vendor(c,'payments/'+pid+'/refunds?count='+REVIEW_PAGE+'&skip=0',{fetcher}).then(data=>{
+  vendor(c,'payments/'+pid+'/refunds?count='+REVIEW_PAGE+'&skip='+offset,{fetcher}).then(data=>{
    const items=reviewCollection(data),seen=new Set();
-   return items.map(r=>{
+   const rows=items.map(r=>{
     if(r?.entity!=='refund'||!validId(r.id,'rfnd_')||seen.has(r.id)||r.payment_id!==pid||r.currency!=='INR'||!moneyWithin(r.amount,p.amount)||r.amount===0||!['pending','processed','failed'].includes(r.status))throw Error('razorpay_review_refund_mismatch');
     seen.add(r.id);return {id:r.id,amountPaise:r.amount,status:r.status};
    });
+   return {rows,hasMore:items.length===REVIEW_PAGE};
   }),
-  vendor(c,'disputes?count='+REVIEW_PAGE+'&skip=0',{fetcher}).then(data=>{
+  vendor(c,'disputes?count='+REVIEW_PAGE+'&skip='+offset,{fetcher}).then(data=>{
    const items=reviewCollection(data),seen=new Set(),matches=[];
    for(const d of items){
     if(d?.entity!=='dispute'||!validId(d.id,'disp_')||seen.has(d.id)||!validId(d.payment_id,'pay_'))throw Error('razorpay_review_dispute_mismatch');
@@ -120,12 +121,14 @@ async function reviewPayment(row,c,{now,fetcher}){
     if(d.currency!=='INR'||!moneyWithin(d.amount,p.amount)||d.amount===0||!moneyWithin(d.amount_deducted,p.amount)||!['open','under_review','won','lost','closed'].includes(d.status)||!['fraud','retrieval','chargeback','pre_arbitration','arbitration'].includes(d.phase))throw Error('razorpay_review_dispute_mismatch');
     matches.push({id:d.id,amountPaise:d.amount,amountDeductedPaise:d.amount_deducted,status:d.status,phase:d.phase});
    }
-   return matches;
+   return {rows:matches,hasMore:items.length===REVIEW_PAGE};
   })
  ]);
- const refunds=refundResult.status==='fulfilled'?refundResult.value:null,disputes=disputeResult.status==='fulfilled'?disputeResult.value:null;
+ const refundPage=refundResult.status==='fulfilled'?refundResult.value:null,disputePage=disputeResult.status==='fulfilled'?disputeResult.value:null;
+ const refunds=refundPage?.rows??null,disputes=disputePage?.rows??null;
  return {paymentId:pid,currency:'INR',amountPaise:p.amount,paymentStatus:p.status,refundedPaise:refunded,refundStatus,refunds,disputes,
   refundCoverage:refunds===null?'unavailable':'bounded_page',disputeCoverage:disputes===null?'unavailable':'bounded_account_page',
+  providerPage:{offset,limit:REVIEW_PAGE,refundHasMore:refundPage?.hasMore??null,disputeHasMore:disputePage?.hasMore??null},
   checkedAt:iso(now),creditsAllocated:row.state==='credited',walletChanged:false,settlementVerified:false};
 }
 async function authorized(db,user,tid,now){
@@ -139,13 +142,18 @@ export async function handleRazorpayTopup(req,env,user,{now=Date.now(),fetcher=f
  const url=new URL(req.url);if(url.pathname!==BASE)return null;
  if(req.method!=='POST')return err('method not allowed',405);
  if(url.search||!mutationOriginAllowed(req))return err('same origin required',403);
- const db=env.CONTROL_DB,c=config(env);if(!db||!c)return err('Razorpay live configuration is not connected',503);
+ const db=env.CONTROL_DB,c=config(env);if(!db)return err('Payment data unavailable',503);
  let d;
  try{
   if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return err('invalid request');
   d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,2048)));
  }catch{return err('invalid request')}
- if(!exact(d,['tenantId','id','action'])||typeof d.tenantId!=='string'||typeof d.id!=='string'||!UUID.test(d.tenantId)||!UUID.test(d.id)||!['create','refresh','reconcile','adjustments'].includes(d.action))return err('invalid request');
+ const historyAction=d?.action==='adjustments',pageAction=d?.action==='reconcile';
+ const keys=['tenantId','id','action',...(historyAction&&Object.hasOwn(d,'cursor')?['cursor']:[]),...(pageAction&&Object.hasOwn(d,'offset')?['offset']:[])];
+ if(!exact(d,keys)||typeof d.tenantId!=='string'||typeof d.id!=='string'||!UUID.test(d.tenantId)||!UUID.test(d.id)||!['create','refresh','reconcile','adjustments'].includes(d.action))return err('invalid request');
+ if(historyAction&&Object.hasOwn(d,'cursor')&&(!exact(d.cursor,['beforeAt','beforeDigest'])||!Number.isSafeInteger(d.cursor.beforeAt)||d.cursor.beforeAt<1||typeof d.cursor.beforeDigest!=='string'||!/^[a-f0-9]{64}$/.test(d.cursor.beforeDigest)))return err('invalid history cursor');
+ if(pageAction&&Object.hasOwn(d,'offset')&&(!Number.isSafeInteger(d.offset)||d.offset<0||d.offset>10000||d.offset%REVIEW_PAGE!==0))return err('invalid provider page');
+ if(!historyAction&&!c)return err('Razorpay live configuration is not connected',503);
  try{
   if(!await authorized(db,user,d.tenantId,now))return err('forbidden',403);
   const q=await db.prepare('SELECT * FROM tenant_credit_topups WHERE tenant_id=? AND id=?').bind(d.tenantId,d.id).first();
@@ -155,9 +163,9 @@ export async function handleRazorpayTopup(req,env,user,{now=Date.now(),fetcher=f
   if(d.action==='reconcile'||d.action==='adjustments'){
    if(user.globalRole!=='super_admin')return err('forbidden',403);
    if(!row||!['captured','credited'].includes(row.state))return err('A verified capture is required for review',409);
-   const history=await adjustmentHistory(db,row);
+   const history=await adjustmentHistory(db,row,d.cursor??null);
    if(d.action==='adjustments')return json({adjustmentHistory:history,walletChanged:false,settlementVerified:false});
-   return json({...await reviewPayment(row,c,{now,fetcher}),adjustmentHistory:history});
+   return json({...await reviewPayment(row,c,{now,fetcher,offset:d.offset??0}),adjustmentHistory:history});
   }
   if(row){
    // Creating, ready and captured links are recovered via read-only API.
@@ -203,11 +211,15 @@ async function recordAdjustment(db,c,event,bytes,now){
  await db.prepare("INSERT INTO razorpay_adjustment_events(account_id,event_digest,topup_id,tenant_id,payment_id,object_id,kind,amount_paise,provider_created_at,received_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,event_digest) DO NOTHING").bind(c.account,digest,row.topup_id,row.tenant_id,row.payment_id,v.id,event.event,v.amount,event.created_at,iso(now)).run();
  return json({received:true,walletChanged:false});
 }
-async function adjustmentHistory(db,row){
- const data=await db.prepare("SELECT object_id,kind,amount_paise,provider_created_at,received_at FROM razorpay_adjustment_events WHERE tenant_id=? AND topup_id=? AND account_id=? AND payment_id=? ORDER BY provider_created_at DESC,event_digest LIMIT 51").bind(row.tenant_id,row.topup_id,row.account_id,row.payment_id).all();
- const rows=data.results;
- return {events:rows.slice(0,50).map(v=>({objectId:v.object_id,kind:v.kind,amountPaise:v.amount_paise,providerCreatedAt:v.provider_created_at,receivedAt:v.received_at})),hasMore:rows.length>50};
+async function adjustmentHistory(db,row,cursor=null){
+ const args=[row.tenant_id,row.topup_id,row.account_id,row.payment_id];
+ const where=cursor?' AND (provider_created_at<? OR (provider_created_at=? AND event_digest>?))':'';
+ if(cursor)args.push(cursor.beforeAt,cursor.beforeAt,cursor.beforeDigest);
+ const data=await db.prepare("SELECT object_id,kind,amount_paise,provider_created_at,received_at,event_digest FROM razorpay_adjustment_events WHERE tenant_id=? AND topup_id=? AND account_id=? AND payment_id=?"+where+" ORDER BY provider_created_at DESC,event_digest LIMIT 51").bind(...args).all();
+ const rows=data.results,visible=rows.slice(0,50),last=visible.at(-1),hasMore=rows.length>50;
+ return {events:visible.map(v=>({objectId:v.object_id,kind:v.kind,amountPaise:v.amount_paise,providerCreatedAt:v.provider_created_at,receivedAt:v.received_at})),hasMore,nextCursor:hasMore?{beforeAt:last.provider_created_at,beforeDigest:last.event_digest}:null};
 }
+
 export async function handleRazorpayWebhook(req,env,{now=Date.now(),fetcher=fetch}={}){
  const url=new URL(req.url);if(url.pathname!==HOOK)return null;
  if(req.method!=='POST')return err('method not allowed',405);

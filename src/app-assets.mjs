@@ -1383,28 +1383,31 @@ function creditTopupPanel(main,tenantId,admin){
    details.append(node('p',{class:'note',text:states[rp.state]||'Razorpay payment status'}));
    if(rp.checkoutUrl&&!admin&&rp.state==='ready'&&rp.checkoutUrl.startsWith('https://rzp.io/')&&Date.parse(r.quoteExpiresAt)>Date.now())details.append(node('a',{class:'button',href:rp.checkoutUrl,target:'_blank',rel:'noopener noreferrer',text:'Pay with Razorpay'}));
    if(admin&&['captured','credited'].includes(rp.state)){
-    const history=div('stack');
-    details.append(btn('View signed payment event history',()=>work(async()=>{
-     history.replaceChildren();
-     const d=await api('/v1/human/credits/razorpay','POST',{tenantId,id:r.id,action:'adjustments'});
-     const h=d.adjustmentHistory;
+    const history=div('stack');let cursor=null,historyRows=[];
+    const loadHistory=async(reset=false)=>{
+     const d=await api('/v1/human/credits/razorpay','POST',{tenantId,id:r.id,action:'adjustments',...(!reset&&cursor?{cursor}:{})});
+     const h=d.adjustmentHistory;historyRows=reset?h.events:[...historyRows,...h.events];cursor=h.nextCursor;
      history.replaceChildren(node('p',{class:'note',text:'Signed historical events only; not current refund or settlement status. Events before capture or webhook activation may be missing. Wallet unchanged.'}),
-      node('p',{class:'muted',text:h.events.length+' recent events'+(h.hasMore?' · older records exist':'')}),
-      ...h.events.map(x=>node('p',{text:formatIst(x.providerCreatedAt*1000)+' · '+x.kind+' · '+x.objectId+' · ₹'+(x.amountPaise/100).toFixed(2)})));
-    }),true),history);
+      node('p',{class:'muted',text:historyRows.length+' historical events loaded'+(h.hasMore?' · older records exist':'')}),
+      ...historyRows.map(x=>node('p',{text:formatIst(x.providerCreatedAt*1000)+' · '+x.kind+' · '+x.objectId+' · ₹'+(x.amountPaise/100).toFixed(2)})),
+      ...(h.hasMore?[btn('Load older payment events',()=>work(()=>loadHistory(false)),true)]:[]));
+    };
+    details.append(btn('View signed payment event history',()=>work(()=>loadHistory(true)),true),history);
     const review=div('stack');
-    details.append(btn('Review Razorpay refunds and disputes',()=>work(async()=>{
+    const reviewPage=async(offset=0)=>{
      review.replaceChildren(node('p',{class:'muted',text:'Checking provider evidence…'}));
-     const d=await api('/v1/human/credits/razorpay','POST',{tenantId,id:r.id,action:'reconcile'});
-     const cash=p=>'₹'+(p/100).toFixed(2);
+     const d=await api('/v1/human/credits/razorpay','POST',{tenantId,id:r.id,action:'reconcile',offset});
+     const cash=p=>'₹'+(p/100).toFixed(2),page=d.providerPage;
      review.replaceChildren(node('p',{text:'Payment '+d.paymentId+' · '+d.paymentStatus+' · '+cash(d.amountPaise)}),
       node('p',{text:'Provider-reported refunded amount: '+cash(d.refundedPaise)}),
       node('p',{class:'note',text:'Read-only snapshot '+formatIst(d.checkedAt)+'. Wallet unchanged. Merchant settlement not verified.'}),
-      node('p',{class:'muted',text:'Refund records: '+(d.refunds===null?'Unavailable':'First page only ('+d.refunds.length+')')}),
+      node('p',{class:'muted',text:'Refund records: '+(d.refunds===null?'Unavailable':'Page '+(offset/page.limit+1)+' ('+d.refunds.length+')')}),
       ...(d.refunds||[]).map(x=>node('p',{text:x.id+' · '+cash(x.amountPaise)+' · '+x.status})),
-      node('p',{class:'note',text:'Disputes: '+(d.disputes===null?'Unavailable':'Matches in first 20 account records only ('+d.disputes.length+'). No match does not rule out a dispute.')}),
-      ...(d.disputes||[]).map(x=>node('p',{text:x.id+' · '+x.phase+' · '+x.status+' · '+cash(x.amountPaise)+' · deducted '+cash(x.amountDeductedPaise)})));
-    }),true),review);
+      node('p',{class:'note',text:'Disputes: '+(d.disputes===null?'Unavailable':'Matches in account page '+(offset/page.limit+1)+' ('+d.disputes.length+'). No match does not rule out a dispute.')}),
+      ...(d.disputes||[]).map(x=>node('p',{text:x.id+' · '+x.phase+' · '+x.status+' · '+cash(x.amountPaise)+' · deducted '+cash(x.amountDeductedPaise)})),
+      div('formrow',...(offset>0?[btn('Previous provider page',()=>work(()=>reviewPage(offset-page.limit)),true)]:[]),...(offset<10000&&(page.refundHasMore||page.disputeHasMore)?[btn('Next provider page',()=>work(()=>reviewPage(offset+page.limit)),true)]:[])));
+    };
+    details.append(btn('Review Razorpay refunds and disputes',()=>work(()=>reviewPage(0)),true),review);
    }
    if(!['credited','closed'].includes(rp.state))details.append(btn('Refresh Razorpay payment status',()=>work(async()=>{await api('/v1/human/credits/razorpay','POST',{tenantId,id:r.id,action:'refresh'});await load()}),true));
   }
