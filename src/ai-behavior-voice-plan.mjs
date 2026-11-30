@@ -9,10 +9,10 @@ export function behaviorVoiceSettings(c){
  const model=classic.has(speaker)?'bulbul:v3':/^[a-z][a-z0-9]*_(?:hi|en|enhi)_[a-z][a-z0-9_]{1,40}$/.test(speaker)?'bulbul:v4-flash':null;
  return {model,speaker,languageCode:lang,pace:v.pace,style:v.style,pauseMs:v.pauseMs,bargeIn:v.bargeIn,delivery:v.delivery,...(v.streamAudio?{streamAudio:v.streamAudio}:{})};
 }
-// Published pay-as-you-go input-character rates on 2026-11-30, with 18% tax allowance.
+// Published pay-as-you-go input-character rates checked 2026-11-30, with 18% tax allowance: https://docs.sarvam.ai/api/getting-started/pricing
 // An estimate only; not a provider invoice or account-specific tariff.
 export function speechEstimateMicros(text,model){
- return model==='bulbul:v4-flash'?text.length*1180:model==='bulbul:v3'?text.length*3540:null;
+ return model==='bulbul:v4-flash'?text.length*2360:model==='bulbul:v3'?text.length*3540:null;
 }
 // The pre-consent wording is system-owned; an editor can select the voice,
 // but cannot remove AI disclosure, recording information or the opt-out choice.

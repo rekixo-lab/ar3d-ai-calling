@@ -34,8 +34,8 @@ function customBehaviorVoicePanel(tenantId,version,container){
   panel.append(node('p',{class:'muted',text:'Version '+state.revision+' · '+state.digest.slice(0,12)+' · '+(state.isLatest?'latest':'historical')}),
    node('p',{text:'Script review: '+(state.review?.decision||'awaiting independent review')}),
    node('p',{class:'muted',text:'Voice: '+(v.model||'unsupported speaker for synthesis')+' · '+v.speaker+' · '+v.languageCode+' · speed '+v.pace}),
-   node('p',{class:'muted',text:stream?'Stream-ready G.711 mu-law, 8 kHz mono. Listen to the exact converted telephony audio before approval. Streaming calls are not connected yet.':'Recorded MP3 package.'}),
-   node('p',{class:'muted',text:'Style '+v.style+' · pause '+v.pauseMs+' ms · interruptions '+(v.bargeIn?'requested':'off')+'. Live pause/interrupt controls are not wired yet.'}));
+   node('p',{class:'muted',text:stream?'Stream-ready G.711 mu-law, 8 kHz mono. Listen to the exact converted telephony audio before approval. Reviewed packages can be selected in the bounded real-time calling path.':'Recorded MP3 package.'}),
+   node('p',{class:'muted',text:'Style '+v.style+' · pause '+v.pauseMs+' ms · interruptions '+(v.bargeIn?'requested':'off')+(stream?'. Real-time pause and interruption settings apply on a streaming call.':'. These controls do not change recorded calls.')}));
   if(state.review?.reason)panel.append(node('p',{class:'muted',text:state.review.reason}));
   if(state.canReview){
    panel.append(reviewFields('script review reason','I checked the script, answer rules, AI disclosure and privacy. This is not approval to call.',
@@ -45,7 +45,7 @@ function customBehaviorVoicePanel(tenantId,version,container){
   }
   const balance=state.availableSarvamMicros===null?'Unavailable':rupees(state.availableSarvamMicros);
   panel.append(node('p',{class:'muted',text:'Shared estimated Sarvam balance: '+balance+'. A generated clip uses this balance, not client calling minutes. Prices include an estimated tax allowance.'}),
-   node('p',{class:'note',text:state.approvedPrompts+' of '+state.prompts.length+' clips independently approved. '+(state.allAudioReviewed?'Audio preparation complete. ':'')+'This panel never starts calls. '+(stream?'Approved telephony audio is prepared for the future streaming adapter, not callable yet.':'Complete approved static packages can be selected in Custom AI calling campaigns.')}));
+   node('p',{class:'note',text:state.approvedPrompts+' of '+state.prompts.length+' clips independently approved. '+(state.allAudioReviewed?'Audio preparation complete. ':'')+'This panel never starts calls. '+(stream?'Complete approved telephony audio can be selected in Custom AI calling campaigns (initial 90-second limit; telephone acceptance not yet verified).':'Complete approved static packages can be selected in Custom AI calling campaigns.')}));
   if(!state.generationConfigured)panel.append(node('p',{class:'muted',text:'Paid generation needs the existing approved Sarvam account and synced provider balances. File upload remains available after script review.'}));
   const pick=node('select',{class:'field','aria-label':'Saved voice prompt'},state.prompts.map(p=>node('option',{value:p.id,text:p.label+' · '+(p.asset?.state||'not prepared')})));
   if(!state.prompts.some(p=>p.id===promptId))promptId=state.prompts[0]?.id||'';

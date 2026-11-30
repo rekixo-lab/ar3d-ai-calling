@@ -5,6 +5,7 @@ import {signalProviderThrottle} from './capacity-signals.mjs';
 import {isSchoolVoiceSession,serveSchoolVoiceAudio,handleSchoolVoiceCallback} from './industry-school-voice-callback.mjs';
 import {isBehaviorCallSession} from './ai-behavior-jobs-common.mjs';
 import {serveBehaviorVoiceAudio,handleBehaviorVoiceCallback} from './ai-behavior-phone-callback.mjs';
+import {handleBehaviorStreamUpgrade} from './ai-behavior-stream-host.mjs';
 import {isNoticeSession} from './industry-notice-common.mjs';
 import {handleNoticeVoiceCallback} from './industry-notice-voice.mjs';
 import {resolveCrmDb,parseJsonBody,sha256hex} from './core.mjs';
@@ -890,6 +891,7 @@ export async function handleScriptedPhoneCallback(req,env,{now=Date.now(),fetche
  try{
   if(step==='industry-audio')return serveSchoolVoiceAudio(req,env,config,id,arg,now);
   if(step==='behavior-audio')return serveBehaviorVoiceAudio(req,env,config,id,arg,now);
+  if(step==='behavior-stream'&&!arg)return handleBehaviorStreamUpgrade(req,env,config,id,{now,fetcher,finishOptOut:finishCampaignOptOut});
   if(step==='audio'){
    if(!arg?.endsWith('.mp3')||!AUDIO_PROMPTS.has(arg.slice(0,-4))||url.search)return error('not_found',404);
    // Scoped to the random pilot ID; serves prerecorded questions only.
