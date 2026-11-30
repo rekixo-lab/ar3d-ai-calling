@@ -25,7 +25,9 @@ const sources=[
  ['whatsAppPermissions','whatsapp_permissions'],
  ['whatsAppThreads','whatsapp_threads'],
  ['whatsAppMessages','whatsapp_messages'],
- ['whatsAppInboundMessages','whatsapp_inbound_messages']
+ ['whatsAppInboundMessages','whatsapp_inbound_messages'],
+ ['aiBehaviorCallJobs','ai_behavior_call_jobs'],
+ ['aiBehaviorFollowups','ai_behavior_followups']
 ];
 
 export async function handleDeletionReadiness(req,env,user){
