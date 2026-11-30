@@ -29,7 +29,7 @@ test('Super Admin can configure any active client, freeze and rehearse the exact
   assert.equal((await call(f,token,endpoint,'POST',{tenantId:other,config},false)).status,403);
   const changed={...config,questions:['Which class?','Would you like a callback?']};
   assert.equal((await ok(await call(f,token,endpoint+'/'+id,'PATCH',{tenantId:other,baseRevision:1,config:changed}),200)).revision,2);
-  assert.equal((await call(f,token,endpoint+'/'+id,'PATCH',{tenantId:other,baseRevision:1,config}),409);
+  assert.equal((await call(f,token,endpoint+'/'+id,'PATCH',{tenantId:other,baseRevision:1,config})).status,409);
   const list=await ok(await call(f,token,endpoint+'?tenantId='+other),200);
   assert.equal(list.drafts.length,1);
   assert.equal((await ok(await call(f,token,endpoint+'?tenantId='+tid),200)).drafts.length,0);
