@@ -499,7 +499,7 @@ async function approvedLivePack(f,recognitionKeyterms=undefined,customConfig=liv
  }
  return {v,pack:await readApprovedBehaviorPack(f.env,{tenantId:tid,agentId:v.id,revision:v.revision})};
 }
-async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,customConfig=liveConfig}={}){
+async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,customConfig=liveConfig,fetcherOverride=null}={}){
  setupCallFixture(f);const {v,pack}=await approvedLivePack(f,recognitionKeyterms,customConfig);
  const selected=await expect(await jobReq(f,{action:'pack',agentId:v.id,revision:v.revision}),200);
  assert.equal(selected.deliveryMode,'realtime');assert.equal(selected.maxSeconds,behaviorRealtimePolicy(f.env).maxSeconds);assert.equal(selected.realtimeSharedSlots,realtimeConcurrencyLimit(f.env));
@@ -531,7 +531,9 @@ async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,custom
  const phone={authId:f.env.PLIVO_AUTH_ID,token:f.env.PLIVO_AUTH_TOKEN,caller:f.env.AR3D_PLIVO_CALLER_NUMBER,origin};
  const opts={now:clock,clock:()=>clock,finishOptOut:finishCampaignOptOut,makePair:()=>[{},plivo],upgrade:()=>({status:101}),
   schedule:fn=>{tick=fn;return 1},unschedule:()=>{tick=null},fetcher:async(u,o)=>{
-   requests++;assert.match(u,/^https:\/\/api\.sarvam\.ai\/speech-to-text-realtime\/ws\?/);
+   requests++;
+   if(fetcherOverride)return fetcherOverride(u,o,{sarvam,plivo});
+   assert.match(u,/^https:\/\/api\.sarvam\.ai\/speech-to-text-realtime\/ws\?/);
    assert.equal(o.headers.Upgrade,'websocket');assert.equal(o.headers['api-subscription-key'],f.env.SARVAM_API_KEY);
    const hints=new URL(u).searchParams.get('keyterms');assert.deepEqual(hints===null?undefined:JSON.parse(hints),recognitionKeyterms);
    return {status:101,webSocket:sarvam}
