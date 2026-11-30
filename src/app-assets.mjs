@@ -330,9 +330,10 @@ function dashboard(){
  const admin=state.me.superAdmin;
  state.clientSetTab=null;
  if(admin&&state.me.securitySetupRequired){
-  root.replaceChildren(div('auth',div('card security-card',title('Secure your Super Admin account','h1'),
-   node('p',{class:'note',text:'Authenticator MFA is mandatory. Administrative features remain locked until setup is completed and recovery codes are saved.'}),
-   (async()=>{const area=div('stack');try{await mfaPanel(area)}catch(e){area.append(node('p',{class:'err',text:'Authenticator setup unavailable. Refresh after checking Worker secrets.'}))}return area})())));
+  const area=div('auth',div('card security-card',title('Secure your Super Admin account','h1'),
+   node('p',{class:'note',text:'Authenticator MFA is mandatory. Administrative features remain locked until setup is completed and recovery codes are saved.'})));
+  root.replaceChildren(area);
+  mfaPanel(area).catch(()=>area.append(node('p',{class:'err',text:'Authenticator setup unavailable. Refresh after checking Worker secrets.'})));
   return;
  }
  const items=admin?[
