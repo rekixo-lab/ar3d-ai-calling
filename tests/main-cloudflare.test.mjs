@@ -152,7 +152,7 @@ test('ready requires every required migration table', () => {
 });
 
 const mockTriggers=Object.entries({...REQUIRED_BILLING_RECONCILE_TRIGGERS,...REQUIRED_GST_DOCUMENT_TRIGGERS,...REQUIRED_RAZORPAY_SUBSCRIPTION_TRIGGERS,...REQUIRED_RAZORPAY_MONTHLY_PLAN_TRIGGERS,...REQUIRED_RAZORPAY_ADJUSTMENT_TRIGGERS,...REQUIRED_CREDIT_PACKAGE_TRIGGERS,...REQUIRED_RAZORPAY_TRIGGERS,...REQUIRED_TOPUP_TRIGGERS,...REQUIRED_SAFETY_TRIGGERS,...REQUIRED_AI_BEHAVIOR_TRIGGERS,...REQUIRED_AI_BEHAVIOR_VOICE_TRIGGERS,...REQUIRED_INDUSTRY_SNAPSHOT_TRIGGERS,...REQUIRED_INDUSTRY_LAUNCH_TRIGGERS,...REQUIRED_DISPATCH_PAUSE_TRIGGERS,...REQUIRED_SCHOOL_AUDIO_TRIGGERS,...REQUIRED_INDUSTRY_CAMPAIGN_TRIGGERS,...REQUIRED_INDUSTRY_JOB_TRIGGERS,...REQUIRED_INDUSTRY_ADMISSION_TRIGGERS,...REQUIRED_INDUSTRY_CDR_TRIGGERS,...REQUIRED_INDUSTRY_TERMINAL_TRIGGERS,...REQUIRED_INDUSTRY_DISPATCH_TRIGGERS,...REQUIRED_NOTICE_JOB_TRIGGERS,...REQUIRED_BEHAVIOR_CALL_JOB_TRIGGERS,...REQUIRED_BEHAVIOR_FOLLOWUP_TRIGGERS,...REQUIRED_MINUTE_LEDGER_TRIGGERS,...REQUIRED_HOLD_TRIGGERS,...REQUIRED_PROVIDER_JOURNAL_TRIGGERS,...REQUIRED_PURCHASE_TRIGGERS,...REQUIRED_PROVIDER_SAFETY_TRIGGERS,...REQUIRED_PROVIDER_RESERVE_TRIGGERS,...REQUIRED_PROVIDER_RECONCILE_TRIGGERS,...REQUIRED_FUNDING_SETTINGS_TRIGGERS,...REQUIRED_MANUAL_BALANCE_TRIGGERS}).map(([name,parts])=>
-  ({name,sql:'CREATE TRIGGER '+name+' '+parts.join(' ')+(name==='trg_razorpay_purchase_guard'?' razorpay_subscription_charges c':'')+' BEGIN SELECT RAISE(ABORT, "deny"); END'}));
+  ({name,sql:'CREATE TRIGGER '+name+' '+parts.join(' ')+(name==='trg_razorpay_purchase_guard'?' razorpay_subscription_charges c':name==='trg_razorpay_refund_recovery_update'?' razorpay_chargeback_recoveries c':'')+' BEGIN SELECT RAISE(ABORT, "deny"); END'}));
 function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-calling-control',crmName='ar3d-calling-shared-crm',leadColumns=['tenant_id','consent_status','dnd_status','interest_status','followup_at','customer_segment','plot_size_preference','visit_date_preference'],bucketName='ar3d-calling-recordings',triggers=mockTriggers }={}) {
   return async (url,opts) => {
     const control=url.includes(env.CONTROL_DB_ID);
@@ -196,7 +196,7 @@ function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-callin
         else if(sql.includes('provider_cost_reservations')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_cost_reservations.map(name=>({name}));
         else if(sql.includes('provider_safety_events')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_safety_events.map(name=>({name}));
         else if(sql.includes('credit_packages')||sql.includes('credit_package_orders')) rows=REQUIRED_COLUMNS.CONTROL_DB[table].map(name=>({name}));
-        else if(['razorpay_reconcile_jobs','razorpay_subscription_adjustment_events'].includes(table)) rows=REQUIRED_COLUMNS.CONTROL_DB[table].map(name=>({name}));
+        else if(['razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries'].includes(table)) rows=REQUIRED_COLUMNS.CONTROL_DB[table].map(name=>({name}));
         else if(table==='credit_gst_documents') rows=REQUIRED_COLUMNS.CONTROL_DB[table].map(name=>({name}));
         else if(['razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries'].includes(table)) rows=REQUIRED_COLUMNS.CONTROL_DB[table].map(name=>({name}));
         else if(sql.includes('razorpay_monthly_plans')) rows=REQUIRED_COLUMNS.CONTROL_DB.razorpay_monthly_plans.map(name=>({name}));
@@ -833,7 +833,7 @@ test('numbered GST documents require the exact migration and immutable record gu
 });
 
 test('billing recovery migration requires tenant-scoped jobs and immutable adjustment event guards',async()=>{
- const old=REQUIRED_TABLES.CONTROL_DB.filter(x=>!['razorpay_reconcile_jobs','razorpay_subscription_adjustment_events'].includes(x));
+ const old=REQUIRED_TABLES.CONTROL_DB.filter(x=>!['razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries'].includes(x));
  assert.equal(checkTables(old,'CONTROL_DB','preflight'),'control_billing_reconcile_upgrade');
  assert.equal(verifiedSchemaState({CONTROL_DB:'control_billing_reconcile_upgrade',CRM_DB:'ready'}),'control_billing_reconcile_upgrade');
  const result=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,apiFetch:cloudflareMock({controlTables:old,crmTables:REQUIRED_TABLES.CRM_DB})});

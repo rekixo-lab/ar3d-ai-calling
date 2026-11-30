@@ -1162,7 +1162,7 @@ async function adminMinuteWallet(main,client=null){
   if(client)company.value=client.id;else if(d.tenants.some(t=>t.id===previous))company.value=previous;
   await select();
  };
- async function select(){detail.replaceChildren();if(company.value){const selected=company.value;const credits=div('stack'),costs=div('stack'),minutes=div('stack');detail.append(credits,costs,minutes);manualMinuteLedger(credits,selected,true);creditTopupPanel(credits,selected,true);recurringSubscriptionsPanel(credits,selected,true);gstDocumentsPanel(credits,selected,true);callCostIntelligence(costs,selected);providerCostReconciliation(costs,selected);await minuteUsagePanel(minutes,selected,true)}}
+ async function select(){detail.replaceChildren();if(company.value){const selected=company.value;const credits=div('stack'),costs=div('stack'),minutes=div('stack');detail.append(credits,costs,minutes);manualMinuteLedger(credits,selected,true);creditTopupPanel(credits,selected,true);recurringSubscriptionsPanel(credits,selected,true);gstDocumentsPanel(credits,selected,true);billingRecoveryStatusPanel(credits,selected);callCostIntelligence(costs,selected);providerCostReconciliation(costs,selected);await minuteUsagePanel(minutes,selected,true)}}
  company.addEventListener('change',()=>select().catch(asError));
  if(!client)card.append(div('formrow',lab('Search clients',search),btn('Find company',()=>find().catch(asError),true)),
   lab('Client company',company));card.append(detail);main.append(card);
@@ -1392,6 +1392,39 @@ function creditGstDraftPanel(tenantId,id){
  box.append(node('p',{class:'note',text:'Domestic regular forward-charge services only. Enter accountant-reviewed details. The draft does not assign an invoice number, save billing information, or issue a tax document.'}),div('formrow',lab('Document type',kind),lab('Supplier name',supplierName),lab('Supplier GSTIN',supplierGstin),lab('Supplier address',supplierAddress),lab('Recipient name',recipientName),lab('Recipient GSTIN',recipientGstin),lab('Recipient address',recipientAddress),lab('Place of supply state code',pos),lab('SAC',sac),lab('GST %',rate)),node('label',{},confirmed,node('span',{text:' I confirm the supplied amount includes GST and the document type, tax rate and place of supply have been reviewed for domestic regular forward-charge services.'})),preview,result);
  return box;
 }
+function chargebackRecoveryPanel(tenantId,purchaseId){
+ const box=div('stack'),ids=node('input',{class:'field',type:'text',maxlength:'410','aria-label':'Lost dispute IDs separated by commas'}),loss=node('input',{class:'field',type:'text',maxlength:'12','aria-label':'Accountant-reviewed combined net loss INR'}),reference=node('input',{class:'field',type:'text',maxlength:'160','aria-label':'Bank settlement reconciliation reference'}),status=node('p',{class:'note',role:'status'});
+ const endpoint='/v1/human/credits/chargeback-recovery',fmt=p=>'₹'+(p/100).toFixed(2);let evidence=null,busy=false,pending=null;
+ const disputeIds=()=>ids.value.split(',').map(x=>x.trim()).filter(Boolean);
+ async function work(apply){
+  if(busy)return;busy=true;try{
+   if(!apply){
+    evidence=await api(endpoint,'POST',{tenantId,purchaseId,action:'verify',disputeIds:disputeIds()});pending=null;
+    status.textContent='Processed refunds '+fmt(evidence.processedRefundPaise)+' · reported dispute deductions '+fmt(evidence.providerDeductedPaise)+' · reviewed combined net loss must be '+fmt(evidence.minimumNetLossPaise)+' to '+fmt(evidence.maximumNetLossPaise)+'. Already recovered '+evidence.recoveredSeconds+' sec.';
+   }else{
+    if(!evidence)throw Error('Verify matching lost disputes first');
+    const raw=loss.value.trim();if(!/^\d{1,8}(?:\.\d{1,2})?$/.test(raw))throw Error('Enter reviewed cumulative net loss in INR');
+    const [a,b='']=raw.split('.'),netLossPaise=Number(a)*100+Number(b.padEnd(2,'0'));
+    if(!pending){if(!confirm('Confirm actual cumulative bank/merchant settlement loss, net of overlapping refunds and chargebacks. Confirm that any previous manual deductions have been reconciled. Only uncommitted credits may be recovered.'))return;pending={tenantId,purchaseId,action:'recover',disputeIds:evidence.disputes.map(x=>x.id),recoveryId:crypto.randomUUID(),netLossPaise,expectedEvidenceDigest:evidence.evidenceDigest,expectedRefundedPaise:evidence.processedRefundPaise,settlementReference:reference.value.trim(),confirmed:true}}
+    const r=await api(endpoint,'POST',pending);pending=null;evidence=null;status.textContent='Recorded reviewed recovery: '+r.appliedDeltaSeconds+' sec. No provider refund or dispute acceptance was initiated.';
+   }
+  }catch(e){status.textContent=e.message+'. Refresh before retrying.'}finally{busy=false}
+ }
+ box.append(node('p',{class:'note',text:'Final lost chargebacks only. A provider-reported deduction is not proof of net bank loss. Verify the actual settlement and refund overlap before confirming. Do not use for a pending dispute or subsequent reversal.'}),lab('Lost dispute IDs',ids),btn('Verify lost disputes and refund overlap',()=>work(false),true),lab('Reviewed cumulative net loss (INR)',loss),lab('Bank / settlement review reference',reference),btn('Apply reviewed net credit recovery',()=>work(true),true),status);
+ return box;
+}
+function billingRecoveryStatusPanel(main,tenantId){
+ const card=div('card',title('Automatic billing recovery','h3')),body=div('stack'),status=node('p',{class:'note',role:'status'});let busy=false,offset=0,more=false;
+ async function load(){
+  if(busy)return;busy=true;try{
+   const d=await api('/v1/human/credits/billing-recovery?'+new URLSearchParams({tenantId,offset:String(offset)}));more=d.hasMore;
+   body.replaceChildren(...d.jobs.map(x=>div('card',node('p',{text:x.kind+' · '+(x.outcome||'not checked')+' · '+x.id}),node('p',{class:'muted',text:'Next: '+(x.dueMs===null?'No automatic retry':formatIst(x.dueMs))+' · failures '+x.attempts+(x.leased?' · checking':'')+(x.eligible?'':' · configuration or policy required')}))));
+   status.textContent=(d.gatewayConfigured&&d.queueConfigured?'Recovery queue configured. ':'Recovery configuration unavailable. ')+(d.refundRecoveryEnabled?'Automatic refund policy enabled.':'Automatic refund policy not activated.')+' No new provider checkout is created by recovery.';
+  }catch(e){status.textContent=e.message}finally{busy=false;prev.disabled=offset===0;next.disabled=!more}
+ }
+ const prev=btn('Previous recovery records',()=>{if(!busy){offset=Math.max(0,offset-50);return load()}},true),next=btn('More recovery records',()=>{if(!busy&&more){offset+=50;return load()}},true);
+ card.append(status,body,div('formrow',btn('Refresh recovery records',load,true),prev,next));main.append(card);load();
+}
 function purchaseAdjustmentReviewPanel(tenantId,purchaseId){
  const box=div('stack'),history=div('stack'),status=node('p',{class:'note',role:'status'}),dispute=node('input',{class:'field',type:'text',maxlength:'80','aria-label':'Razorpay dispute ID'}),result=div('stack');
  let busy=false,cursor=null,rows=[];
@@ -1406,7 +1439,7 @@ function purchaseAdjustmentReviewPanel(tenantId,purchaseId){
   const d=await api(endpoint,'POST',{tenantId,purchaseId,action:'dispute',disputeId:dispute.value.trim()}),x=d.dispute;
   result.replaceChildren(node('p',{text:x.id+' · '+x.status+' · '+x.phase}),node('p',{text:'Disputed '+money(x.amountPaise)+' · provider-reported deduction '+money(x.amountDeductedPaise)}),node('p',{class:'note',text:'Provider dispute verified at '+formatIst(d.checkedAt)+'. Bank settlement and any overlap with processed refunds require separate reconciliation. Wallet unchanged.'}));
  }
- box.append(node('p',{class:'muted',text:'Razorpay payment adjustments — signed history and exact dispute verification for this purchase.'}),btn('Load signed payment adjustment history',()=>work(()=>load(true)),true),history,div('formrow',lab('Exact dispute ID',dispute),btn('Verify current dispute',()=>work(verify),true)),result,status);
+ box.append(node('p',{class:'muted',text:'Razorpay payment adjustments — signed history and exact dispute verification for this purchase.'}),btn('Load signed payment adjustment history',()=>work(()=>load(true)),true),history,div('formrow',lab('Exact dispute ID',dispute),btn('Verify current dispute',()=>work(verify),true)),result,status,chargebackRecoveryPanel(tenantId,purchaseId));
  return box;
 }
 function refundRecoveryPanel(tenantId,purchaseId){

@@ -31,7 +31,7 @@ export const REQUIRED_TABLES = Object.freeze({
     ...CONTROL_WHATSAPP_TABLES,...INDUSTRY_DRAFT_TABLES,...INDUSTRY_SNAPSHOT_TABLES,'ai_behavior_versions','ai_behavior_reviews','ai_behavior_audio_assets','industry_launch_requests','calling_dispatch_pause_events','school_audio_preparations','whatsapp_platform',
     'tenants','tenant_keys','project_links','tenant_numbers','tenant_audit_events',
     'human_users','tenant_memberships','human_sessions','human_invitations',
-    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','tenant_credit_topups','razorpay_topup_links','razorpay_adjustment_events','razorpay_monthly_plans','razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries','credit_gst_documents','razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','credit_packages','credit_package_orders','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control'
+    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','tenant_credit_topups','razorpay_topup_links','razorpay_adjustment_events','razorpay_monthly_plans','razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries','credit_gst_documents','razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries','credit_packages','credit_package_orders','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control'
   ]),
   CRM_DB: Object.freeze([
     ...PROPERTY_TABLES,...WHATSAPP_TABLES,...INDUSTRY_CAMPAIGN_TABLES,'industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','ai_behavior_call_jobs','ai_behavior_followups',
@@ -71,6 +71,7 @@ export const REQUIRED_COLUMNS = Object.freeze({
     provider_cost_reconciliations: Object.freeze(['tenant_id','job_id','provider','currency','actual_micros','journal_id','evidence_ref','actor','created_at']),
     provider_cost_reservations: Object.freeze(['tenant_id','job_id','reserved_seconds','plivo_currency','plivo_micros','sarvam_currency','sarvam_micros','created_at']),
     provider_safety_events: Object.freeze(['sequence','provider','kind','code','evidence_ref','actor','created_at']),
+    razorpay_chargeback_recoveries: Object.freeze(['id','purchase_id','tenant_id','account_id','payment_id','refunded_paise','deducted_paise','net_loss_paise','target_seconds','applied_delta_seconds','evidence_json','evidence_digest','settlement_ref','actor','created_at']),
     razorpay_reconcile_jobs: Object.freeze(['kind','object_id','tenant_id','account_id','due_ms','generation','attempts','lease_id','lease_until','last_outcome','checked_ms']),
     razorpay_subscription_adjustment_events: Object.freeze(['account_id','event_digest','charge_id','tenant_id','payment_id','object_id','kind','amount_paise','provider_created_at','received_at']),
     credit_gst_documents: Object.freeze(['id','purchase_id','tenant_id','kind','supplier_gstin','fiscal_year','series','serial_no','document_no','issue_date','gross_paise','snapshot_json','snapshot_sha256','linked_voucher_id','approval_ref','reviewed_by','numbered_at','state','finalized_at','finalized_by','finalization_ref','pdf_base64','pdf_sha256']),
@@ -346,6 +347,10 @@ export function checkCreditPackageTriggers(records){
  for(const [name,parts] of Object.entries(REQUIRED_CREDIT_PACKAGE_TRIGGERS))if(parts.some(part=>!map.get(name)?.includes(part)))throw Error('Credit package safety trigger missing or invalid: '+name);
 }
 export const REQUIRED_BILLING_RECONCILE_TRIGGERS=Object.freeze({
+ trg_razorpay_chargeback_insert:['before insert on razorpay_chargeback_recoveries','new.target_seconds=(p.purchased_seconds*new.net_loss_paise)/p.paid_paise','sum(r.applied_delta_seconds)','sum(c.applied_delta_seconds)','raise(abort'],
+ trg_razorpay_chargeback_update:['before update on razorpay_chargeback_recoveries','raise(abort'],
+ trg_razorpay_chargeback_delete:['before delete on razorpay_chargeback_recoveries','raise(abort'],
+ trg_razorpay_chargeback_ledger:['after insert on razorpay_chargeback_recoveries','insert into tenant_minute_ledger','new.applied_delta_seconds>0'],
  trg_razorpay_reconcile_insert:['before insert on razorpay_reconcile_jobs','p.tenant_id=new.tenant_id','p.account_id=new.account_id','raise(abort'],
  trg_razorpay_reconcile_update:['before update on razorpay_reconcile_jobs','new.generation<old.generation','new.account_id<>old.account_id','raise(abort'],
  trg_razorpay_reconcile_delete:['before delete on razorpay_reconcile_jobs','raise(abort'],
@@ -359,6 +364,7 @@ export const REQUIRED_BILLING_RECONCILE_TRIGGERS=Object.freeze({
 export function checkBillingReconcileTriggers(records){
  const map=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\s+/g,' ')]));
  for(const [name,parts] of Object.entries(REQUIRED_BILLING_RECONCILE_TRIGGERS))if(parts.some(part=>!map.get(name)?.includes(part)))throw Error('Billing reconciliation safety trigger missing or invalid: '+name);
+ if(!map.get('trg_razorpay_refund_recovery_update')?.includes('razorpay_chargeback_recoveries c'))throw Error('Billing reconciliation safety trigger missing combined recovery guard');
 }
 export const REQUIRED_GST_DOCUMENT_TRIGGERS=Object.freeze({
  trg_credit_gst_document_insert:['before insert on credit_gst_documents','new.serial_no<>1+coalesce','p.tenant_id=new.tenant_id','new.linked_voucher_id','raise(abort'],
@@ -628,7 +634,7 @@ export function checkTables(tables, binding, mode) {
   const missing = expected.filter(name => !present.has(name));
   if(mode==='preflight'){
     const exact=names=>missing.length===names.length&&names.every(name=>missing.includes(name));
-    if(binding==='CONTROL_DB'&&exact(['razorpay_reconcile_jobs','razorpay_subscription_adjustment_events']))return 'control_billing_reconcile_upgrade';
+    if(binding==='CONTROL_DB'&&exact(['razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries']))return 'control_billing_reconcile_upgrade';
     if(binding==='CONTROL_DB'&&exact(['credit_gst_documents']))return 'control_gst_document_upgrade';
     if(binding==='CONTROL_DB'&&exact(['razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries']))return 'control_razorpay_subscriptions_upgrade';
     if(binding==='CONTROL_DB'&&exact(['razorpay_monthly_plans']))return 'control_razorpay_monthly_upgrade';
@@ -851,7 +857,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
       }
       for (const table of Object.keys(REQUIRED_COLUMNS[binding])) {
         if(messagingMissingTables(state).includes(table))continue;
-        if(state==='control_billing_reconcile_upgrade'&&['razorpay_reconcile_jobs','razorpay_subscription_adjustment_events'].includes(table))continue;
+        if(state==='control_billing_reconcile_upgrade'&&['razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries'].includes(table))continue;
         if(state==='control_gst_document_upgrade'&&table==='credit_gst_documents')continue;
         if(state==='control_razorpay_subscriptions_upgrade'&&['razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries'].includes(table))continue;
         if(state==='control_razorpay_monthly_upgrade'&&table==='razorpay_monthly_plans')continue;

@@ -3,7 +3,7 @@
 import {currentSuperAdminMfa,requireMembership,mutationOriginAllowed} from './human-auth.mjs';
 import {readBoundedBytes} from './scripted-speech.mjs';
 import {handleSubscriptions,subscriptionWebhook,reconcileSubscriptionJob} from './razorpay-subscriptions.mjs';
-import {handleRefundRecovery,automaticRefundRecovery,reconcileRefundJob} from './razorpay-refund-recovery.mjs';
+import {handleRefundRecovery,automaticRefundRecovery,reconcileRefundJob,handleChargebackRecovery} from './razorpay-refund-recovery.mjs';
 import {runReconcileJob} from './razorpay-reconcile-work.mjs';
 import {readRecordedCreditPurchase} from './credit-receipts.mjs';
 const BASE='/v1/human/credits/razorpay',HOOK='/v1/provider/razorpay/webhook';
@@ -366,4 +366,21 @@ export async function handleRazorpayPurchaseAdjustments(req,env,user,{now=Date.n
   if(x?.id!==d.disputeId||x.entity!=='dispute'||x.payment_id!==row.payment_id||x.currency!=='INR'||!moneyWithin(x.amount,row.amount_paise)||x.amount===0||!moneyWithin(x.amount_deducted,x.amount)||!['open','under_review','won','lost','closed'].includes(x.status)||!['fraud','retrieval','chargeback','pre_arbitration','arbitration'].includes(x.phase))return err('dispute identity or evidence mismatch',409);
   return json({dispute:{id:x.id,paymentId:x.payment_id,amountPaise:x.amount,amountDeductedPaise:x.amount_deducted,status:x.status,phase:x.phase,respondBy:Number.isSafeInteger(x.respond_by)?x.respond_by:null},checkedAt:iso(now),walletChanged:false,settlementVerified:false});
  }catch{console.error('Payment adjustment review unavailable');return err('Payment adjustment review unavailable',503)}
+}
+
+export function handleRazorpayChargebackRecovery(req,env,user,{now=Date.now(),fetcher=fetch}={}){
+ return handleChargebackRecovery(req,env,user,{now,fetcher,c:config(env),vendor});
+}
+export async function handleRazorpayRecoveryStatus(req,env,user,{now=Date.now()}={}){
+ const u=new URL(req.url);if(u.pathname!=='/v1/human/credits/billing-recovery')return null;
+ if(req.method!=='GET')return err('method not allowed',405);
+ const db=env.CONTROL_DB,c=config(env);
+ if(!db)return err('billing recovery unavailable',503);
+ if(user?.globalRole!=='super_admin'||!user.id||!await currentSuperAdminMfa(db,user,now))return err('current Super Admin MFA required',403);
+ const tid=u.searchParams.get('tenantId'),offset=u.searchParams.get('offset')??'0',keys=[...u.searchParams.keys()];
+ if(!UUID.test(tid||'')||!/^\d{1,6}$/.test(offset)||keys.some(k=>!['tenantId','offset'].includes(k)||u.searchParams.getAll(k).length!==1))return err('invalid recovery query');
+ try{
+  const rows=(await db.prepare("SELECT kind,object_id,account_id,due_ms,attempts,lease_until,last_outcome,checked_ms FROM razorpay_reconcile_jobs WHERE tenant_id=? ORDER BY CASE WHEN due_ms IS NULL THEN 1 ELSE 0 END,due_ms,kind,object_id LIMIT 51 OFFSET ?").bind(tid,Number(offset)).all()).results;
+  return json({jobs:rows.slice(0,50).map(x=>({kind:x.kind,id:x.object_id,dueMs:x.due_ms,attempts:x.attempts,leased:x.lease_until!==null&&x.lease_until>now,outcome:x.last_outcome,checkedMs:x.checked_ms,merchantMatched:c?.account===x.account_id,eligible:!!c&&c.account===x.account_id&&(x.kind!=='refund'||env.AR3D_RAZORPAY_REFUND_RECOVERY_ENABLED==='true')})),hasMore:rows.length>50,gatewayConfigured:!!c,queueConfigured:typeof env.BEHAVIOR_TICKS?.send==='function',refundRecoveryEnabled:env.AR3D_RAZORPAY_REFUND_RECOVERY_ENABLED==='true'});
+ }catch{return err('billing recovery unavailable',503)}
 }
