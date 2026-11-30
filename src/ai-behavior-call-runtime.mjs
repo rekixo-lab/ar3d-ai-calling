@@ -4,7 +4,7 @@
 import {validateBehaviorConfig} from './ai-behavior-core.mjs';
 import {behaviorVoicePlan} from './ai-behavior-voice-plan.mjs';
 import {sha256hex} from './core.mjs';
-import {behaviorStopRequested,behaviorEndRequested,behaviorRepeatRequested,behaviorSkipRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge} from './ai-behavior-language.mjs';
+import {behaviorStopRequested,behaviorEndRequested,behaviorRepeatRequested,behaviorSkipRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,behaviorContextOnlyQuestion} from './ai-behavior-language.mjs';
 const digest=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x);
 const exact=(x,k)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(y=>Object.hasOwn(x,y));
@@ -149,10 +149,13 @@ export async function advanceBehaviorCall(pack,state,input){
  else if(input.technicalFailure)kind='failure';
  else if(end.test(n)||behaviorEndRequested(speech)||!q&&c.mode==='conversational'&&normalizeBehaviorAnswer({type:'yes_no'},speech)==='no')kind='end';
  else {
-  const faq=c.mode==='conversational'?matchBehaviorKnowledge(c.faq,speech):-1;
+  // Derive the scoped topic from the immediately preceding persisted event.
+  // Do not trust a client-supplied topic or keep context after an answer/retry.
+  const previous=state.events.at(-1),lastFaq=previous?.kind==='faq'?previous.value:-1;
+  const faq=c.mode==='conversational'?matchBehaviorKnowledge(c.faq,speech,lastFaq):-1;
   if(faq>=0){kind='faq';value=faq}
   else if(q?.optional&&(skip.test(n)||behaviorSkipRequested(speech)))kind='skip';
-  else if(q&&!repeat.test(n)&&!skip.test(n)&&!behaviorRepeatRequested(speech)&&!behaviorSkipRequested(speech)){
+  else if(q&&!behaviorContextOnlyQuestion(c.faq,speech)&&!repeat.test(n)&&!skip.test(n)&&!behaviorRepeatRequested(speech)&&!behaviorSkipRequested(speech)){
    const v=normalizeBehaviorAnswer(q,speech);
    // Validate canonical recorded values using the historical event contract.
    // Old pinned sessions and already stored progress remain readable.

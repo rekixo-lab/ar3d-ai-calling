@@ -63,6 +63,7 @@ test('CRM property FAQ preview is read-only, tenant-scoped, role-gated, and excl
   assert.equal((await call(f,admin,base+'&propertyId='+id+'&language=hi&tenantId='+tid)).status,400);
   const preview=await ok(await call(f,admin,base+'&propertyId='+id+'&language=hi'),200);
   assert.equal(preview.revision,1);assert.equal(preview.faq.length,2);assert.equal(preview.callsStarted,0);
+  assert.equal(preview.faq[0].context.topic,preview.faq[1].context.topic);assert.ok(preview.faq[1].context.followUps.includes('और इसका साइज?'));
   assert.match(JSON.stringify(preview),/Central Area/);assert.match(JSON.stringify(preview),/1000/);
   for(const forbidden of ['PRIVATE DESCRIPTION','Private Person','9123456789','1234567','Other project'])assert.equal(JSON.stringify(preview).includes(forbidden),false);
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_versions').get().n,0);

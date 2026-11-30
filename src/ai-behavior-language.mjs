@@ -164,9 +164,21 @@ function knowledgeSignature(s,version=1){
  if(tokens.filter(w=>interrogative.test(w)).length!==1||tokens.some(w=>!/^(?:@?[a-z][a-z0-9_]*|[\p{L}\p{M}]+)$/u.test(w)))return null;
  return tokens.sort().join(' ');
 }
-export function matchBehaviorKnowledge(faq,s){
+// Context-only questions are exact, reviewed aliases. Context expires after
+// any non-FAQ turn. Never turn a missing or ambiguous context into a guess.
+const contextualMatches=(faq,s)=>faq.flatMap((f,i)=>(f.context?.followUps||[]).some(v=>behaviorSpokenKey(v)===behaviorSpokenKey(s))?[i]:[]);
+export const behaviorContextOnlyQuestion=(faq,s)=>valid(s)&&contextualMatches(faq,s).length>0;
+export const safeBehaviorContextAlias=s=>safeRetrieval(s)&&!uncertain.test(behaviorSpokenKey(s).replace(/[,.!?।]+/gu,' '))&&
+ (questionLikeText(s)||/(?:^|\s)(?:it|its|this|that|iska|iski|iske|uska|uski|uske|यह|इसका|इसकी|इसके|उसका|उसकी|उसके)(?=\s|$)/iu.test(behaviorSpokenKey(s)))&&
+ /^[\p{L}\p{M} .?'’,-]+$/u.test(s);
+export function matchBehaviorKnowledge(faq,s,lastFaqIndex=-1){
  if(!valid(s)||behaviorReservedPhrase(s)||privateValue.test(s))return -1;
- const n=behaviorSpokenKey(s),matches=[];
+ const n=behaviorSpokenKey(s),scoped=contextualMatches(faq,s),matches=[];
+ if(scoped.length){
+  const topic=Number.isInteger(lastFaqIndex)&&lastFaqIndex>=0?faq[lastFaqIndex]?.context?.topic:null;
+  const candidates=topic?scoped.filter(i=>faq[i].context.topic===topic):[];
+  return candidates.length===1?candidates[0]:-1;
+ }
  for(const [i,f] of faq.entries())if([f.question,...(f.aliases||[])].some(v=>behaviorSpokenKey(v)===n))matches.push(i);
  if(matches.length)return matches.length===1?matches[0]:-1;
  const candidatesFor=version=>{

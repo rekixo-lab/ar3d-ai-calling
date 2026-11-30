@@ -12,6 +12,7 @@ function faq(language,questions,en,hi){
 export function buildPropertyKnowledgeFaq(p,language){
  if(!['hi','en','hi-en'].includes(language)||!nameOk(p?.name)||!locationOk(p.city)||p.locality&&!locationOk(p.locality))return null;
  const n=p.name.trim(),place=[p.locality?.trim(),p.city.trim()].filter(Boolean).join(', ');
+ const topic=typeof p.id==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(p.id)?'p_'+p.id.toLowerCase().replaceAll('-',''):null;
  const rows=[faq(language,['Where is '+n+' located?',n+' कहाँ है?',n+' kaha hai?'],n+' is located in '+place+'.',n+' '+place+' में स्थित है।')];
  const lo=p.size_min,hi=p.size_max,unit=units[p.size_unit];
  if(unit&&typeof lo==='number'&&typeof hi==='number'&&Number.isFinite(lo)&&Number.isFinite(hi)&&lo>0&&hi>=lo&&hi<=1e8){
@@ -19,6 +20,10 @@ export function buildPropertyKnowledgeFaq(p,language){
   rows.push(faq(language,['What is the size of '+n+'?',n+' का साइज कितना है?',n+' ka size kitna hai?'],
    'The catalog lists the size as '+range+' '+unit[0]+'. Please confirm current details with the team.',
    'कैटलॉग में साइज '+rangeHi+' '+unit[1]+' दिया गया है। कृपया टीम से वर्तमान जानकारी की पुष्टि करें।'));
+ }
+ if(topic){
+  rows[0].context={topic,followUps:['Where is it?','और इसका पता क्या है?','iska address kya hai?']};
+  if(rows[1])rows[1].context={topic,followUps:['What is its size?','और इसका साइज?','aur iska size?','इसका साइज कितना है?','iska size kitna hai?']};
  }
  if(rows.some(f=>f.question.length>160||f.answer.length>450||!f.aliases.every(safeBehaviorKnowledgeAlias)))return null;
  return rows;

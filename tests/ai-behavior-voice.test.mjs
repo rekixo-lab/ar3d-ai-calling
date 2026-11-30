@@ -827,3 +827,20 @@ test('provider close 1003 conservatively backs off and preserves unknown cost ev
   assert.equal(s.row().phase,'needs_review');assert.equal(s.doc().phoneMeta.sttDurationUnknown,1);assert.equal(s.requests(),1);
  }finally{f.close()}
 });
+
+test('Super Admin sees configuration readiness reasons without exposing credentials or claiming actual provider verification',async()=>{
+ const f=fixture();try{
+  setupCallFixture(f);
+  const get=async(user=admin)=>expect(await handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs?tenantId='+tid),f.env,user,{now}),200);
+  const before=await get();
+  assert.equal(before.carrierReady,true);assert.equal(before.readiness.realtimeMaxSeconds,90);assert.equal(before.readiness.configuredSharedSlots,20);
+  assert.equal(before.readiness.providerAccountLiveVerified,false);
+  const client=await get(clientActor);assert.equal(Object.hasOwn(client,'readiness'),false);
+  const key=f.env.SARVAM_API_KEY;delete f.env.SARVAM_API_KEY;
+  const noKey=await get();assert.equal(noKey.carrierReady,false);assert.equal(noKey.readiness.reason,'custom_call_configuration_required');
+  f.env.SARVAM_API_KEY=key;
+  f.env.AR3D_REALTIME_REVIEWED_STREAM_SLOTS='10';f.env.AR3D_REALTIME_EXTENDED_APPROVED='approved';f.env.AR3D_DISPATCH_QUERY_BUDGET='400';
+  const configured=await get();assert.equal(configured.readiness.realtimeMaxSeconds,600);assert.equal(configured.readiness.configuredSharedSlots,10);assert.equal(configured.readiness.providerAccountLiveVerified,false);
+  assert.equal(JSON.stringify(configured.readiness).includes(key),false);
+ }finally{f.close()}
+});

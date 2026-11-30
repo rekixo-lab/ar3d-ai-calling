@@ -127,3 +127,26 @@ test('bilingual FAQ rehearsal uses the reviewed answer and recognizes a negative
  const result=runBehaviorRehearsal(raw,{answers:['शोरूम कहाँ है','नहीं जी']});
  assert.equal(result.status,'completed');assert.equal(result.transcript.filter(t=>t.text==='City center.').length,1);assert.equal(result.providerRequests,0);
 });
+
+test('context FAQ groups preserve old packages, reject conflicts and use the same topic in rehearsal',()=>{
+ const raw=config({mode:'conversational',questions:[],faq:[
+  {question:'Where is Alpha?',answer:'Durg',context:{topic:'alpha',followUps:[]}},
+  {question:'What is the size of Alpha?',answer:'1000 square feet',context:{topic:'alpha',followUps:['और इसका साइज?']}},
+  {question:'Where is Beta?',answer:'Bhilai',context:{topic:'beta',followUps:[]}},
+  {question:'What is the size of Beta?',answer:'2000 square feet',context:{topic:'beta',followUps:['और इसका साइज?']}}
+ ]});
+ assert.deepEqual(validateBehaviorConfig(raw),raw);
+ const r=runBehaviorRehearsal(raw,{answers:['Where is Alpha?','और इसका साइज','Where is Beta?','और इसका साइज','done']});
+ assert.equal(r.status,'completed');assert.deepEqual(r.transcript.filter(t=>t.speaker==='draft_ai'&&/square feet/.test(t.text)).map(t=>t.text),['1000 square feet','2000 square feet']);
+ const missing=runBehaviorRehearsal(raw,{answers:['और इसका साइज','Where is Beta?','unknown','और इसका साइज']});
+ assert.equal(missing.transcript.some(t=>/square feet/.test(t.text)),false);
+ for(const bad of [
+  {topic:'Alpha City',followUps:['और इसका साइज?']},
+  {topic:'alpha',followUps:['stop calling']},
+  {topic:'alpha',followUps:['my password is abc?']},
+  {topic:'alpha',followUps:['maybe its size?']},
+  {topic:'alpha',followUps:['Where is Beta?']},
+  {topic:'alpha',followUps:['और इसका साइज?','और इसका साइज']},
+  {topic:'beta',followUps:['और इसका साइज?']}
+ ])assert.throws(()=>validateBehaviorConfig({...raw,faq:raw.faq.map((f,i)=>i===1?{...f,context:bad}:f)}),/invalid_behavior_faq_context/);
+});

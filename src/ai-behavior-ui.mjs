@@ -153,8 +153,10 @@ function customBehaviorPanel(tenantId,content,companyName=''){
  function appendFaq(f){
   const box=div('card'),question=area('FAQ question',250,2),answer=area('Approved FAQ answer',450,2),aliases=area('Alternative customer questions',1931,4);question.value=f.question;answer.value=f.answer;aliases.value=(f.aliases||[]).join('\n');
   const retrieval=options('FAQ recognition mode',[['0','Exact approved phrases'],['1','Conservative paraphrases'],['2','Bilingual business vocabulary']]);retrieval.value=String(f.retrievalVersion||0);
-  const row={box,question,answer,aliases,retrieval};
-  box.append(lab('FAQ question',question),lab('Alternative customer questions',aliases),node('p',{class:'muted',text:'Add up to 12 equivalent Hindi, English or Hinglish phrases, one per line. Every phrase plays this same approved answer; duplicate or conflicting aliases are rejected.'}),lab('FAQ recognition mode',retrieval),node('p',{class:'muted',text:'Bilingual business vocabulary adds reviewed Hindi, Hinglish and English equivalents for common business nouns. Ambiguous questions are rejected; never generates a new answer.'}),lab('Approved FAQ answer',answer),btn('Remove FAQ',()=>{faqRows.splice(faqRows.indexOf(row),1);renderFaqs();dirtyEdit()},true));
+  const topic=field('FAQ context topic',40,'e.g. metro_city'),followUps=area('Context-only follow-up questions',1287,3);
+  topic.value=f.context?.topic||'';followUps.value=(f.context?.followUps||[]).join('\n');
+  const row={box,question,answer,aliases,retrieval,topic,followUps};
+  box.append(lab('FAQ question',question),lab('Alternative customer questions',aliases),node('p',{class:'muted',text:'Add up to 12 equivalent Hindi, English or Hinglish phrases, one per line. Every phrase plays this same approved answer; duplicate or conflicting aliases are rejected.'}),lab('FAQ recognition mode',retrieval),node('p',{class:'muted',text:'Bilingual business vocabulary adds reviewed Hindi, Hinglish and English equivalents for common business nouns. Ambiguous questions are rejected; never generates a new answer.'}),lab('FAQ context topic',topic),lab('Context-only follow-up questions',followUps),node('p',{class:'muted',text:'Optional. Use the same lowercase topic ID for FAQs about the same public project or service. Up to 8 exact follow-up questions per FAQ, one per line. These phrases can only match immediately after an approved answer with that topic, never from another project.'}),lab('Approved FAQ answer',answer),btn('Remove FAQ',()=>{faqRows.splice(faqRows.indexOf(row),1);renderFaqs();dirtyEdit()},true));
   faqRows.push(row);
  }
  function renderQuestions(){questions.replaceChildren(...questionRows.map((r,i)=>{r.heading.textContent='Question '+(i+1);return r.box}));refreshConditions()}
@@ -175,6 +177,12 @@ function customBehaviorPanel(tenantId,content,companyName=''){
   const answerAliases=lines.map(line=>{const parts=line.split('=>').map(v=>v.trim());if(parts.length!==2||!parts[0]||!parts[1])throw Error('Use phrase => exact stored value for each answer alias.');return {phrase:parts[0],value:parts[1]}});
   return {answerAliases};
  }
+ function collectFaqContext(r){
+  const topic=r.topic.value.trim(),followUps=r.followUps.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  if(!topic&&!followUps.length)return {};
+  if(!topic)throw Error('Set a topic ID for context-only follow-up questions.');
+  return {context:{topic,followUps}};
+ }
  function collect(){
   const recognitionKeyterms=recognition.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
   if(recognitionKeyterms.length&&!(delivery.value==='live'&&streamAudio&&consentVoice.checked))throw Error('Public speech recognition terms require real-time voice and approved consent.');
@@ -183,7 +191,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
     field:r.field.value.trim(),text:r.prompt.value.trim(),type:r.type.value,choices:r.type.value==='choice'?r.choices.value.split(',').map(v=>v.trim()).filter(Boolean):[],
     when:r.when.value?{field:r.when.value,equals:r.equals.value.trim()}:null,
     rules:r.rules.map(v=>({equals:v.match.value.trim(),reply:v.reply.value.trim(),action:v.action.value})),retries:Number(r.retries.value),optional:r.optional.checked,...collectAnswerAliases(r)
-   })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{}),...(r.retrieval.value!=='0'?{retrievalVersion:Number(r.retrieval.value)}:{})}}),closing:closing.value.trim(),
+   })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{}),...(r.retrieval.value!=='0'?{retrievalVersion:Number(r.retrieval.value)}:{}),...collectFaqContext(r)}}),closing:closing.value.trim(),
    voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,prosodyVersion:1,...(consentVoice.checked?{consentCompany:companyName}:{}),...(delivery.value==='live'&&streamAudio?{streamAudio:'mulaw8k',...(consentVoice.checked?{streamConsentVersion:1}:{})}:{}),...(recognitionKeyterms.length?{recognitionKeyterms}:{})}};
  }
  function syncControls(){
@@ -200,7 +208,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
   openVoice.disabled=busy||dirty||!savedVersion;voiceBox.hidden=dirty||!savedVersion;consentVoice.disabled=locked||!companyName;recognition.disabled=locked||!(delivery.value==='live'&&streamAudio&&consentVoice.checked);
   modeHelp.textContent=mode.value==='announcement'?'Information is required. Remove all questions and FAQs.':
    mode.value==='conditional'?'Add at least one condition or answer-specific reply/action.':
-   mode.value==='conversational'?'Add questions and/or approved FAQs with alternative spoken phrases. Rehearsal and both calling paths use approved exact phrases and optionally conservative paraphrase retrieval; no unrestricted AI answer is generated.':
+   mode.value==='conversational'?'Add questions and/or approved FAQs with alternative phrases and optional topic-scoped follow-ups. Rehearsal and both calling paths use the saved reviewed answers; no unrestricted AI answer is generated.':
    mode.value==='hybrid'?'Add information followed by at least one question.':'Add at least one question.';
  }
  function show(c){

@@ -2,7 +2,7 @@ export const behaviorCallJobsJs=String.raw`
 // Client/Super Admin workspace: explicit recipient review and funded release.
 function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={}){
  const base='/v1/human/ai-behavior-jobs',query='?tenantId='+encodeURIComponent(tenantId),card=div('card'),body=div('stack');
- const status=node('p',{class:'note',role:'status',text:'Open to load reviewed custom call jobs.'}),jobs=div('stack'),leads=div('stack'),packInfo=div('stack');
+ const status=node('p',{class:'note',role:'status',text:'Open to load reviewed custom call jobs.'}),readinessInfo=div('stack'),jobs=div('stack'),leads=div('stack'),packInfo=div('stack');
  const versions=node('select',{class:'field','aria-label':'Custom calling agent version'});
  const field=(label,max,placeholder='')=>node('input',{class:'field',type:'text','aria-label':label,maxlength:String(max),placeholder});
  const search=field('Find custom calling contacts',80,'Name or mobile'),purpose=field('Approved provider purpose code',64,'Exact carrier/DND purpose code');
@@ -52,6 +52,11 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
   if(!connected()||busy)return;
   for(const c of body.querySelectorAll('button,input,select,textarea'))c.disabled=false;
   if(!state){checkPack.disabled=true;review.disabled=true;return}
+  readinessInfo.replaceChildren();
+  if(admin&&state.readiness){
+   const r=state.readiness,labels={configured:'Configuration gates satisfied',outside_calling_hours:'Outside permitted calling hours',custom_call_configuration_required:'Custom calling and speech provider configuration required',carrier_approval_required:'Reviewed carrier setup or internal pilot required',funding_setup_required:'Sync provider balances and review funding setup',settlement_setup_required:'Automatic verified CDR settlement approval required',dispatch_paused:'Emergency dispatch pause is active',provider_review_required:'Provider billing or authentication fault requires review',provider_backoff:'Temporary provider capacity backoff is active',readiness_unavailable:'Readiness check unavailable — refresh or inspect configuration'};
+   readinessInfo.append(title('Calling readiness and capacity','h4'),node('p',{class:'note',text:labels[r.reason]||'Readiness unavailable'}),node('p',{class:'muted',text:'Configured real-time limit: '+r.realtimeMaxSeconds+' seconds · '+r.configuredSharedSlots+' shared slots · '+(r.extendedCapacityConfigured?'Extended duration configured':'Default duration policy')}),node('p',{class:'muted',text:'These are local configuration checks, not a provider account probe, real call, measured concurrency limit or invoice verification.'}));
+  }
   checkPack.disabled=!versions.value;
   review.disabled=!pack;
   const cap=pack?.deliveryMode==='realtime'?(Number.isInteger(pack.maxSeconds)&&pack.maxSeconds>=90&&pack.maxSeconds<=600?pack.maxSeconds:90):600;
@@ -138,7 +143,7 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
    lab('Custom call consent reference',consent),lab('Custom call DND reference',dnd),lab('Custom call carrier approval reference',provider),lab('Custom call duration limit',seconds),
    lab('Custom calling review expiry',expiry),node('label',{class:'row'},[attest,'I reviewed this exact public/static script and audio, and verified current purpose-specific consent, DND and provider route authorization for every selected recipient. No private customer data will be spoken.']),review);
  }
- body.append(status,jobs,refresh);body.hidden=true;
+ body.append(status,readinessInfo,jobs,refresh);body.hidden=true;
  card.append(title('Custom AI calling campaigns','h3'),node('p',{class:'note',text:'Use an independently reviewed custom AI with its complete approved audio package. Calls use consent and shared credits. Approved MP3 packages use recorded answers; reviewed G.711 packages use a bounded real-time connection. Extended duration is available only after operator review of actual Worker capacity and an adequate configured query ceiling. Actual provider telephone acceptance still needs verification. Private dynamic records and automatic human transfer remain separate.'}),open,body);
  content.append(card);
 }
