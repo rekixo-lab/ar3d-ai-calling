@@ -12,6 +12,7 @@ import {resolve} from 'node:path';
 import {getCredentials} from './main-cloudflare.mjs';
 
 export const WHATSAPP_QUEUE_NAME='ar3d-calling-whatsapp';
+export const BEHAVIOR_QUEUE_NAME='ar3d-calling-behavior';
 export const CALLING_WORKER_NAME='ar3d-ai-calling';
 const API='https://api.cloudflare.com/client/v4';
 const ID=/^[a-f0-9]{32}$/i;
@@ -41,35 +42,36 @@ function checkedCredentials(value){
  if(!record(value))stop('Cloudflare queue credentials are missing.');
  return getCredentials({CLOUDFLARE_API_TOKEN:value.token,CLOUDFLARE_ACCOUNT_ID:value.account,CONTROL_DB_ID:value.control,CRM_DB_ID:value.crm});
 }
+function queueEnsurer(queueName,label){
 function relationshipList(queue,field){
  const count=queue[field+'_total_count'];
  const entries=(queue[field]===undefined||queue[field]===null)&&count===0?[]:queue[field];
  if(!Array.isArray(entries)||!Number.isSafeInteger(count)||count<0||count!==entries.length)
-  stop('WhatsApp queue ownership metadata is incomplete; deployment was stopped.');
+  stop(label+' queue ownership metadata is incomplete; deployment was stopped.');
  return entries;
 }
 /** Pure, fail-closed validation of the queue detail returned by Cloudflare. */
-export function validateWhatsAppQueue(queue,{expectedId}={}){
- if(!record(queue)||queue.queue_name!==WHATSAPP_QUEUE_NAME||!ID.test(queue.queue_id||'')||
+function validateWhatsAppQueue(queue,{expectedId}={}){
+ if(!record(queue)||queue.queue_name!==queueName||!ID.test(queue.queue_id||'')||
   expectedId!==undefined&&queue.queue_id!==expectedId)
   stop('Cloudflare returned a different or invalid WhatsApp queue; deployment was stopped.');
  const consumers=relationshipList(queue,'consumers'),producers=relationshipList(queue,'producers');
  for(const consumer of consumers){
   const kind=!record(consumer)?'invalid':consumer.type===undefined?'missing':consumer.type==='worker'?'worker':'other';
   const owner=!record(consumer)?'invalid':consumer.script_name===undefined?'missing':consumer.script_name===CALLING_WORKER_NAME?'expected':'other';
-  const boundQueue=!record(consumer)?'invalid':consumer.queue_name===undefined?'missing':consumer.queue_name===WHATSAPP_QUEUE_NAME?'expected':'other';
+  const boundQueue=!record(consumer)?'invalid':consumer.queue_name===undefined?'missing':consumer.queue_name===queueName?'expected':'other';
   const deadLetter=!record(consumer)?'invalid':consumer.dead_letter_queue===undefined?'missing':consumer.dead_letter_queue===null?'null':consumer.dead_letter_queue===''?'empty':'configured';
   if(kind!=='worker'||owner!=='expected'||!['expected','missing'].includes(boundQueue)||!['missing','null','empty'].includes(deadLetter))
-   stop('WhatsApp queue has an unexpected consumer or dead-letter destination; deployment was stopped. [type='+kind+'; worker='+owner+'; queue='+boundQueue+'; dead_letter='+deadLetter+']');
+   stop(label+' queue has an unexpected consumer or dead-letter destination; deployment was stopped. [type='+kind+'; worker='+owner+'; queue='+boundQueue+'; dead_letter='+deadLetter+']');
  }
  for(const producer of producers){
   if(!record(producer)||producer.type!=='worker'||producer.script!==CALLING_WORKER_NAME)
-   stop('WhatsApp queue has an unexpected producer; deployment was stopped.');
+   stop(label+' queue has an unexpected producer; deployment was stopped.');
  }
  if(queue.settings!==undefined&&(!record(queue.settings)||queue.settings.delivery_paused===true||
   queue.settings.delivery_delay!==undefined&&queue.settings.delivery_delay!==0))
-  stop('WhatsApp queue delivery settings require review; no queue settings were changed.');
- return {queueId:queue.queue_id,queueName:WHATSAPP_QUEUE_NAME,consumerCount:consumers.length,producerCount:producers.length};
+  stop(label+' queue delivery settings require review; no queue settings were changed.');
+ return {queueId:queue.queue_id,queueName:queueName,consumerCount:consumers.length,producerCount:producers.length};
 }
 async function responseJson(response){
  const length=response.headers?.get('content-length');
@@ -117,7 +119,7 @@ async function request(credentials,path,{fetcher,method='GET',body,stage}={}){
  return data;
 }
 /** Uses the documented page/per_page parameters; there is no name filter. */
-export async function findWhatsAppQueue(credentials,{fetcher=fetch}={}){
+async function findWhatsAppQueue(credentials,{fetcher=fetch}={}){
  const checked=checkedCredentials(credentials);let found=null;
  const seen=new Set();
  for(let page=1;page<=MAX_PAGES;page++){
@@ -133,8 +135,8 @@ export async function findWhatsAppQueue(credentials,{fetcher=fetch}={}){
   for(const queue of data.result){
    if(!record(queue)||typeof queue.queue_name!=='string'||!ID.test(queue.queue_id||''))stop('Cloudflare queue listing was invalid; deployment was stopped.');
    if(seen.has(queue.queue_id))stop('Cloudflare queue listing repeated a resource; deployment was stopped.');seen.add(queue.queue_id);
-   if(queue.queue_name===WHATSAPP_QUEUE_NAME){
-    if(found)stop('More than one queue matched the WhatsApp name; deployment was stopped.');found={queue_id:queue.queue_id,queue_name:queue.queue_name};
+   if(queue.queue_name===queueName){
+    if(found)stop('More than one queue matched the dedicated queue name; deployment was stopped.');found={queue_id:queue.queue_id,queue_name:queue.queue_name};
    }
   }
   const last=info?.total_pages!==undefined?page>=Math.max(1,info.total_pages):data.result.length<actualPageSize;
@@ -148,28 +150,28 @@ function consumerShape(value,expectedId){
  return ' [id='+label(value?.consumer_id,expectedId)+
   '; type='+label(value?.type,'worker')+
   '; worker='+label(value?.script_name,CALLING_WORKER_NAME)+
-  '; queue='+label(value?.queue_name,WHATSAPP_QUEUE_NAME)+
+  '; queue='+label(value?.queue_name,queueName)+
   '; dead_letter='+(value?.dead_letter_queue===undefined?'missing':value?.dead_letter_queue===null?'null':value.dead_letter_queue===''?'empty':'configured')+']';
 }
 function safeConsumerFields(value,consumerId){
  return record(value)&&
   (value.consumer_id===undefined||value.consumer_id===consumerId)&&
   (value.type===undefined||value.type==='worker')&&
-  (value.queue_name===undefined||value.queue_name===WHATSAPP_QUEUE_NAME)&&
+  (value.queue_name===undefined||value.queue_name===queueName)&&
   [undefined,null,''].includes(value.dead_letter_queue);
 }
 async function detail(credentials,queue,{fetcher}){
  const data=await request(credentials,'/'+queue.queue_id,{fetcher,stage:'detail'});
  const value=data.result;
- if(!record(value)||value.queue_id!==queue.queue_id||value.queue_name!==WHATSAPP_QUEUE_NAME)
+ if(!record(value)||value.queue_id!==queue.queue_id||value.queue_name!==queueName)
   stop('Cloudflare returned a different queue identity; deployment was stopped.');
  const consumers=relationshipList(value,'consumers');
- if(consumers.length>2)stop('WhatsApp queue has too many consumers to safely verify.');
+ if(consumers.length>2)stop(label+' queue has too many consumers to safely verify.');
  const verified=[];
  let listed;
  for(const consumer of consumers){
   if(!record(consumer)||consumer.type!=='worker')
-   stop('WhatsApp queue has an unexpected consumer type.');
+   stop(label+' queue has an unexpected consumer type.');
   if(consumer.script_name!==undefined){verified.push(consumer);continue;}
   if(!ID.test(consumer.consumer_id||''))
    stop('Cloudflare queue consumer identity was omitted; deployment was stopped.');
@@ -205,7 +207,7 @@ async function detail(credentials,queue,{fetcher}){
     // named as our own Worker. A foreign name, a second consumer, any DLQ or
     // unknown producer still stops the deployment.
     const producers=relationshipList(value,'producers');
-    if(consumers.length!==1||item.queue_name!==WHATSAPP_QUEUE_NAME||
+    if(consumers.length!==1||item.queue_name!==queueName||
        !safeConsumerFields(full,consumer.consumer_id)||
        producers.length!==1||producers[0]?.type!=='worker'||
        producers[0]?.script!==CALLING_WORKER_NAME)
@@ -218,12 +220,12 @@ async function detail(credentials,queue,{fetcher}){
  return validateWhatsAppQueue({...value,consumers:verified},{expectedId:queue.queue_id});
 }
 /** The only write is POST /queues with this one fixed queue_name. */
-export async function ensureWhatsAppQueue(credentials,{fetcher=fetch}={}){
+async function ensureWhatsAppQueue(credentials,{fetcher=fetch}={}){
  const checked=checkedCredentials(credentials);
  const existing=await findWhatsAppQueue(checked,{fetcher});
  if(existing)return {...await detail(checked,existing,{fetcher}),created:false,reconciled:false};
  let created;
- try{created=await request(checked,'',{fetcher,method:'POST',body:{queue_name:WHATSAPP_QUEUE_NAME},stage:'create'});}
+ try{created=await request(checked,'',{fetcher,method:'POST',body:{queue_name:queueName},stage:'create'});}
  catch(error){
   // Concurrent creation or a lost acknowledgement can be resolved with reads.
   // Never repeat the POST, and never reinterpret an access denial as absence.
@@ -233,19 +235,24 @@ export async function ensureWhatsAppQueue(credentials,{fetcher=fetch}={}){
   }
   throw error;
  }
- if(!record(created.result)||created.result.queue_name!==WHATSAPP_QUEUE_NAME||!ID.test(created.result.queue_id||''))
+ if(!record(created.result)||created.result.queue_name!==queueName||!ID.test(created.result.queue_id||''))
   stop('Cloudflare did not return the requested queue identity; no additional changes were attempted.');
  return {...await detail(checked,created.result,{fetcher}),created:true,reconciled:false};
 }
-export async function runEnsureWhatsAppQueueCli(environment=process.env,{fetcher=fetch,log=console.log,error=console.error}={}){
+async function runEnsureWhatsAppQueueCli(environment=process.env,{fetcher=fetch,log=console.log,error=console.error}={}){
  try{
   const result=await ensureWhatsAppQueue(getCredentials(environment),{fetcher});
-  log('WhatsApp queue ready: '+WHATSAPP_QUEUE_NAME+' ('+(result.created?'created':result.reconciled?'verified after creation response':'existing')+').');
+  log(label+' queue ready: '+queueName+' ('+(result.created?'created':result.reconciled?'verified after creation response':'existing')+').');
   return 0;
  }catch(e){
   const message=e instanceof QueueEnsureError?e.message:'Cloudflare queue setup could not be verified. Check the deployment credentials and identity preflight.';
-  error('WhatsApp queue setup stopped: '+message);return 1;
+  error(label+' queue setup stopped: '+message);return 1;
  }
 }
+return {validate:validateWhatsAppQueue,find:findWhatsAppQueue,ensure:ensureWhatsAppQueue,cli:runEnsureWhatsAppQueueCli};
+}
+const whatsapp=queueEnsurer(WHATSAPP_QUEUE_NAME,'WhatsApp'),behavior=queueEnsurer(BEHAVIOR_QUEUE_NAME,'Behavior');
+export const validateWhatsAppQueue=whatsapp.validate,findWhatsAppQueue=whatsapp.find,ensureWhatsAppQueue=whatsapp.ensure,runEnsureWhatsAppQueueCli=whatsapp.cli;
+export const validateBehaviorQueue=behavior.validate,findBehaviorQueue=behavior.find,ensureBehaviorQueue=behavior.ensure,runEnsureBehaviorQueueCli=behavior.cli;
 if(process.argv[1]&&fileURLToPath(import.meta.url)===resolve(process.argv[1]))
  process.exitCode=await runEnsureWhatsAppQueueCli();

@@ -55,9 +55,9 @@ export async function fundBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Date.no
  if(!j||j.state!=='authorized'||j.release_expires_at<=now+behaviorDeadline(j))return state('release_unavailable');
  const approved=await currentBehaviorJob(env,j,now,{latest:true});
  if(!approved||realtimeBehaviorPack(approved.pack)&&!realtimeBudgetOkay(moneyBudgetConfig(env)))return state('release_unavailable');
- const settings=await dispatchSettings(env),stamp=clock();
+ const settings=await dispatchSettings(env),stamp=clock(),liveCap=realtimeBehaviorPack(approved.pack)?Math.min(20,settings.maxConcurrent):settings.maxConcurrent;
  if(!inCallingWindow(stamp)||j.release_expires_at<=stamp+behaviorDeadline(j))return state('release_unavailable');
- const claim=await db.prepare("UPDATE ai_behavior_call_jobs SET state='claiming',claimed_at=?,updated_at=? WHERE tenant_id=? AND id=? AND state='authorized' AND updated_at=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<? AND "+sharedCapacityCount+"<? AND NOT EXISTS(SELECT 1 FROM ("+commercialCapacityRows+") occupied WHERE occupied.tenant_id=ai_behavior_call_jobs.tenant_id AND occupied.lead_id=ai_behavior_call_jobs.lead_id)").bind(stamp,stamp,tid,id,j.updated_at,stamp+behaviorDeadline(j),tid,tid,settings.maxPerCompany,settings.maxConcurrent).run();
+ const claim=await db.prepare("UPDATE ai_behavior_call_jobs SET state='claiming',claimed_at=?,updated_at=? WHERE tenant_id=? AND id=? AND state='authorized' AND updated_at=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<? AND "+sharedCapacityCount+"<? AND NOT EXISTS(SELECT 1 FROM ("+commercialCapacityRows+") occupied WHERE occupied.tenant_id=ai_behavior_call_jobs.tenant_id AND occupied.lead_id=ai_behavior_call_jobs.lead_id)").bind(stamp,stamp,tid,id,j.updated_at,stamp+behaviorDeadline(j),tid,tid,Math.min(liveCap,settings.maxPerCompany),liveCap).run();
  if(claim.meta.changes!==1)return state('capacity_or_scope_changed');
  j={...j,state:'claiming',claimed_at:stamp,updated_at:stamp};
  try{
@@ -85,8 +85,8 @@ export async function dispatchBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Dat
  let approved;try{approved=await currentBehaviorJob(env,j,now,{hold:true,latest:true,pack:true})}catch{}
  if(j.release_expires_at<=now+behaviorDeadline(j)||!approved?.pack)return noPost(env,j,clock());
  try{
-  const settings=await dispatchSettings(env),sessionId=crypto.randomUUID(),stamp=clock();
-  const claim=await db.prepare("UPDATE ai_behavior_call_jobs SET state='claimed',session_id=?,updated_at=? WHERE tenant_id=? AND id=? AND state='funded' AND updated_at=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<=? AND "+sharedCapacityCount+"<=?").bind(sessionId,stamp,tid,id,j.updated_at,stamp+behaviorDeadline(j),tid,tid,settings.maxPerCompany,settings.maxConcurrent).run();
+  const settings=await dispatchSettings(env),sessionId=crypto.randomUUID(),stamp=clock(),liveCap=realtimeBehaviorPack(approved.pack)?Math.min(20,settings.maxConcurrent):settings.maxConcurrent;
+  const claim=await db.prepare("UPDATE ai_behavior_call_jobs SET state='claimed',session_id=?,updated_at=? WHERE tenant_id=? AND id=? AND state='funded' AND updated_at=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<=? AND "+sharedCapacityCount+"<=?").bind(sessionId,stamp,tid,id,j.updated_at,stamp+behaviorDeadline(j),tid,tid,Math.min(liveCap,settings.maxPerCompany),liveCap).run();
   if(claim.meta.changes!==1)return state('claim_unavailable');
   owner={...j,state:'claimed',session_id:sessionId,updated_at:stamp};
   const inserted=await c.prepare("INSERT INTO scripted_phone_pilots(id,tenant_id,lead_id,lead_updated_at,actor_id,language,destination,caller,expires_at,phase,survey_json,created_at,provider_account_id,job_id) SELECT ?,?,?,?,?,?,?,?,?,'requested',?,?,?,? WHERE EXISTS(SELECT 1 FROM tenant_minute_holds h WHERE h.tenant_id=? AND h.job_id=? AND h.state='held' AND h.reserved_seconds=?) ON CONFLICT(tenant_id,job_id) DO NOTHING").bind(sessionId,tid,j.lead_id,j.lead_updated_at,j.actor_id,j.language,j.destination,config.caller,stamp+behaviorDeadline(j),JSON.stringify(await behaviorSessionDoc(owner,approved.pack)),iso(stamp),config.authId,id,tid,id,j.max_seconds).run();
@@ -94,7 +94,7 @@ export async function dispatchBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Dat
   const beforeSubmit=async()=>{
    const ts=clock(),fresh=await behaviorJob(db,tid,id);
    if(!fresh||fresh.state!=='claimed'||fresh.session_id!==sessionId||fresh.release_expires_at<=ts+behaviorDeadline(j)||!enabled(env)||!inCallingWindow(ts)||await providerThrottledUntil(env)>ts||!await currentBehaviorJob(env,fresh,ts,{hold:true,session:true,latest:true}))return false;
-   const changed=await db.prepare("UPDATE ai_behavior_call_jobs SET state='posting',updated_at=? WHERE tenant_id=? AND id=? AND state='claimed' AND updated_at=? AND session_id=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<=? AND "+sharedCapacityCount+"<=?").bind(ts,tid,id,fresh.updated_at,sessionId,ts+behaviorDeadline(j),tid,tid,settings.maxPerCompany,settings.maxConcurrent).run();
+   const changed=await db.prepare("UPDATE ai_behavior_call_jobs SET state='posting',updated_at=? WHERE tenant_id=? AND id=? AND state='claimed' AND updated_at=? AND session_id=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<=? AND "+sharedCapacityCount+"<=?").bind(ts,tid,id,fresh.updated_at,sessionId,ts+behaviorDeadline(j),tid,tid,Math.min(liveCap,settings.maxPerCompany),liveCap).run();
    return changed.meta.changes===1;
   };
   const result=await submitScriptedPhone(c,config,sessionId,j.destination,j.max_seconds,fetcher,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,tenantId:tid,purpose:j.purpose_code},beforeSubmit});
@@ -160,19 +160,30 @@ export async function recoverBehaviorJob(env,{tenantId:tid,jobId:id,now=Date.now
  if(saved.meta.changes!==1)return state('locked');
  return closeReceipt(env,await behaviorJob(db,tid,id),now);
 }
-// At most one custom job per allocated cron lane, with a hard D1 budget.
+// Fixed predicates shared by the cron fallback and the dedicated job queue.
+export function behaviorQueueSelection(mode,now){
+ if(!['fund','dial','recover'].includes(mode)||!Number.isSafeInteger(now)||now<0)throw Error('invalid_behavior_queue_selection');
+ const predicate=mode==='fund'?"state='authorized' AND revoked_at IS NULL AND release_expires_at>?+max_seconds*1000+25000":mode==='dial'?"state='funded' AND revoked_at IS NULL AND release_expires_at>?+max_seconds*1000+25000":"state IN('receipt','no_post','posting','submitted','unknown') OR (state IN('authorized','funded') AND (release_expires_at<=?+max_seconds*1000+25000 OR revoked_at IS NOT NULL)) OR (state IN('claiming','claimed') AND updated_at<=?) OR (state='reviewed' AND review_expires_at<=?)";
+ return {predicate,args:mode==='recover'?[now,now-120000,now]:[now]};
+}
+// At most one custom job per allocated cron or queue invocation, with a hard D1 budget.
 // Existing property/School work keeps its own independent lanes.
-export async function runBehaviorCallTick(baseEnv,{now=Date.now(),apiFetch=fetch,cdrFetch=fetch,maxQueries=40,lane=null}={}){
+export async function runBehaviorCallTick(baseEnv,{now=Date.now(),apiFetch=fetch,cdrFetch=fetch,maxQueries=40,lane=null,jobScope=null}={}){
  if(!Number.isSafeInteger(now)||now<0||!Number.isSafeInteger(maxQueries)||maxQueries<20||maxQueries>950)return null;
  let used=0;const take=n=>{if(used+n>maxQueries)throw Error('behavior_query_budget');used+=n};
  const wrap=db=>({prepare(sql){const bound=s=>({bind(...args){return bound(s.bind(...args))},async first(...args){take(1);return s.first(...args)},async all(...args){take(1);return s.all(...args)},async run(...args){take(1);return s.run(...args)},inner:s});return bound(db.prepare(sql))},async batch(rows){take(rows.length);return db.batch(rows.map(x=>x.inner))}});
  const env={...baseEnv,CRM_DB:wrap(baseEnv.CRM_DB),CONTROL_DB:wrap(baseEnv.CONTROL_DB)},db=env.CRM_DB;
  const mode=enabled(env)?lane??['fund','dial','recover'][Math.floor(now/360000)%3]:'recover';
  if(!['fund','dial','recover'].includes(mode))return null;
- const predicate=mode==='fund'?"state='authorized' AND revoked_at IS NULL AND release_expires_at>?+max_seconds*1000+25000":mode==='dial'?"state='funded' AND revoked_at IS NULL AND release_expires_at>?+max_seconds*1000+25000":"state IN('receipt','no_post','posting','submitted','unknown') OR (state IN('authorized','funded') AND (release_expires_at<=?+max_seconds*1000+25000 OR revoked_at IS NOT NULL)) OR (state IN('claiming','claimed') AND updated_at<=?) OR (state='reviewed' AND review_expires_at<=?)";
+ if(jobScope&&(!uuid(jobScope.tenantId)||!uuid(jobScope.jobId)||!lane||mode!==lane))return {lane:'behavior_'+String(lane),state:'not_ready',queriesUsed:0};
+ const {predicate,args}=behaviorQueueSelection(mode,now);
  let selected=false;
  try{
-  const args=mode==='recover'?[now,now-120000,now]:[now];
+  if(jobScope){
+   selected=true;const scope={tenantId:jobScope.tenantId,jobId:jobScope.jobId,now};
+   const out=mode==='fund'?await fundBehaviorJob(env,scope):mode==='dial'?await dispatchBehaviorJob(env,{...scope,fetcher:apiFetch}):await recoverBehaviorJob(env,{...scope,fetcher:cdrFetch});
+   return {lane:'behavior_'+mode,...out,queriesUsed:used};
+  }
   const count=(await db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_call_jobs WHERE '+predicate).bind(...args).first())?.n;
   if(!Number.isSafeInteger(count)||count<1)return null;
   const row=await db.prepare('SELECT tenant_id,id FROM ai_behavior_call_jobs WHERE '+predicate+' ORDER BY tenant_id,id LIMIT 1 OFFSET ?').bind(...args,Math.floor(now/720000)%count).first();

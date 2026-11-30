@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ensureWhatsAppQueue,findWhatsAppQueue,validateWhatsAppQueue,runEnsureWhatsAppQueueCli,
- WHATSAPP_QUEUE_NAME,CALLING_WORKER_NAME} from '../scripts/ensure-whatsapp-queue.mjs';
+ ensureBehaviorQueue,validateBehaviorQueue,BEHAVIOR_QUEUE_NAME,WHATSAPP_QUEUE_NAME,CALLING_WORKER_NAME} from '../scripts/ensure-whatsapp-queue.mjs';
 
 const credentials={account:'a'.repeat(32),token:'SYNTHETIC-PRIVATE-TOKEN-'+ 'x'.repeat(20),control:'11111111-1111-4111-8111-111111111111',crm:'22222222-2222-4222-8222-222222222222'};
 const Q='b'.repeat(32),OTHER='c'.repeat(32);
@@ -272,4 +272,18 @@ test('consumer diagnostics never reveal the actual foreign worker or queue ident
  assert.equal(messages.length,1);
  assert.match(messages[0],/worker=other; queue=other; dead_letter=configured/);
  for(const secret of ['private-other-worker','private-queue','secret-dlq',credentials.token,credentials.account,id])assert.ok(!messages[0].includes(secret));
+});
+
+test('dedicated behavior queue has isolated identity and never modifies the existing WhatsApp queue',async()=>{
+ const q=queue({queue_id:OTHER,queue_name:BEHAVIOR_QUEUE_NAME});
+ const s=scripted([list([queue()]),ok({queue_id:OTHER,queue_name:BEHAVIOR_QUEUE_NAME}),ok(q)]);
+ const created=await ensureBehaviorQueue(credentials,s);
+ assert.equal(created.created,true);assert.equal(created.queueName,BEHAVIOR_QUEUE_NAME);
+ assert.deepEqual(s.calls.map(c=>c.method),['GET','POST','GET']);
+ assert.deepEqual(JSON.parse(s.calls[1].body),{queue_name:BEHAVIOR_QUEUE_NAME});
+ assert.throws(()=>validateWhatsAppQueue(q));assert.throws(()=>validateBehaviorQueue(queue()));
+ assert.throws(()=>validateBehaviorQueue({...q,consumers:[{type:'worker',script_name:'foreign'}],consumers_total_count:1}));
+ const existing=scripted([list([queue(),q]),ok(q)]);
+ assert.equal((await ensureBehaviorQueue(credentials,existing)).created,false);
+ assert.deepEqual(existing.calls.map(c=>c.method),['GET','GET']);
 });

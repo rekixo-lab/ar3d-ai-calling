@@ -172,13 +172,15 @@ export function makeMainConfig(template, credentials) {
     template.triggers.crons[0] === '* * * * *';
   const exactRow=(row,expected)=>row&&Object.keys(row).length===Object.keys(expected).length&&
     Object.entries(expected).every(([key,value])=>row[key]===value);
-  const onlyWhatsAppQueue=template?.queues&&Object.keys(template.queues).length===2&&
-    Array.isArray(template.queues.producers)&&template.queues.producers.length===1&&
+  const onlyDedicatedQueues=template?.queues&&Object.keys(template.queues).length===2&&
+    Array.isArray(template.queues.producers)&&template.queues.producers.length===2&&
     exactRow(template.queues.producers[0],{binding:'WHATSAPP_TICKS',queue:'ar3d-calling-whatsapp'})&&
-    Array.isArray(template.queues.consumers)&&template.queues.consumers.length===1&&
-    exactRow(template.queues.consumers[0],{queue:'ar3d-calling-whatsapp',max_batch_size:1,max_batch_timeout:1,max_retries:2,max_concurrency:1,retry_delay:60});
+    exactRow(template.queues.producers[1],{binding:'BEHAVIOR_TICKS',queue:'ar3d-calling-behavior'})&&
+    Array.isArray(template.queues.consumers)&&template.queues.consumers.length===2&&
+    exactRow(template.queues.consumers[0],{queue:'ar3d-calling-whatsapp',max_batch_size:1,max_batch_timeout:1,max_retries:2,max_concurrency:1,retry_delay:60})&&
+    exactRow(template.queues.consumers[1],{queue:'ar3d-calling-behavior',max_batch_size:1,max_batch_timeout:1,max_retries:2,max_concurrency:4,retry_delay:60});
   if (template?.name !== 'ar3d-ai-calling' || template.main !== './src/index.mjs' ||
-      template.route || !onlyCallingDomain || !onlyCallingCrons || !onlyWhatsAppQueue || !onlyApprovedCaller || template.services ||
+      template.route || !onlyCallingDomain || !onlyCallingCrons || !onlyDedicatedQueues || !onlyApprovedCaller || template.services ||
       !Array.isArray(template.d1_databases) || template.d1_databases.length !== 2 ||
       !Array.isArray(template.r2_buckets) || template.r2_buckets.length !== 1) {
     throw Error('Unsafe Worker template: wrong project, routes, resources or entry point.');
