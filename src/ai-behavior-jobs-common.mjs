@@ -22,6 +22,17 @@ export const behaviorPin=j=>({tenantId:j.tenant_id,agentId:j.agent_id,revision:j
 const staticUnsafe=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\{\{|\$\{|\b(?:otp|password|cvv|aadhaar|aadhar|pin number|account number|card number|diagnosis|patient record)\b|ओटीपी|पासवर्ड|आधार/iu;
 // Initial production streaming lane deliberately fits the 50-query D1 ceiling.
 export const REALTIME_CALL_SECONDS=90;
+// Extended streaming requires an explicit operator review of actual Workers
+// plan capacity and a sufficient configured query ceiling. Never infer plan
+// access from provider credits, nor enable or purchase a plan here.
+// 600s: <=150 periodic reads, <=120 turn reads/writes, plus handshake
+// and safety headroom. Keep the existing free session's 28 active queries.
+export function behaviorRealtimePolicy(env={}){
+ const raw=env.AR3D_DISPATCH_QUERY_BUDGET;
+ const extended=env.AR3D_REALTIME_EXTENDED_APPROVED==='approved'&&typeof raw==='string'&&/^\d{3}$/.test(raw)&&Number(raw)>=400&&Number(raw)<=950;
+ return {maxSeconds:extended?600:REALTIME_CALL_SECONDS,activeQueries:extended?320:28,extended};
+}
+export const realtimeDurationAllowed=(env,seconds)=>callSeconds(seconds)&&seconds<=behaviorRealtimePolicy(env).maxSeconds;
 export const realtimeBehaviorPack=p=>p?.config?.voice?.delivery==='live'&&p.config.voice.streamAudio==='mulaw8k';
 export const realtimeBudgetOkay=c=>c?.sarvam?.currency==='INR'&&c.sarvam.pulseMicros>=289100;
 export async function validatePublicCallPack(pack){
@@ -36,7 +47,7 @@ export async function currentBehaviorPack(env,j,{latest=false}={}){
  const pin=behaviorPin(j);
  const pack=await readApprovedBehaviorPack(env,{tenantId:pin.tenantId,agentId:pin.agentId,revision:pin.revision,configDigest:pin.configDigest,manifestDigest:pin.manifestDigest,requireLatest:latest});
  if((pack.config.language==='en'?'en':'hi')!==j.language)throw Error('behavior_job_language_changed');
- if(realtimeBehaviorPack(pack)&&j.max_seconds!==REALTIME_CALL_SECONDS)throw Error('behavior_realtime_duration_invalid');
+ if(realtimeBehaviorPack(pack)&&!callSeconds(j.max_seconds))throw Error('behavior_realtime_duration_invalid');
  return validatePublicCallPack(pack);
 }
 export function isBehaviorCallSession(row){
@@ -81,6 +92,9 @@ export async function currentBehaviorJob(env,j,now,{hold=false,session=false,lat
   if(!exactBehaviorSession(j,s)||s.hangup_at!==null||s.expires_at<=now||now>=Date.parse(s.created_at)+behaviorDeadline(j))return null;
  }
  const approved=pack||latest?await currentBehaviorPack(env,j,{latest}):null;
+ // Only current active work is subject to the current duration policy.
+ // Terminal settlement must still read the historical pinned package.
+ if(realtimeBehaviorPack(approved)&&!realtimeDurationAllowed(env,j.max_seconds))return null;
  const company=t.display_name.normalize('NFC').trim();
  if(approved?.config.voice.consentCompany!==undefined&&approved.config.voice.consentCompany!==company)return null;
  if(hold&&realtimeBehaviorPack(approved)&&(h.sarvam_currency!=='INR'||h.sarvam_micros<j.max_seconds/30*289100))return null;

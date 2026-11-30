@@ -156,7 +156,7 @@ export async function handleBehaviorVoiceCallback(env,config,original,step,arg,p
    if(digit!=='1'){await change(db,row,'declined',parseBehaviorSession(j,row));return end()}
    const c=await current(env,row,clock());
    if(realtimeBehaviorPack(c.pack)){
-    const offer=await behaviorStreamOffer(config,row,c,clock());
+    const offer=await behaviorStreamOffer(config,row,c,clock(),env);
     const next=await change(db,row,'question',offer.doc);
     return next?xml('<Stream bidirectional="true" audioTrack="inbound" keepCallAlive="true" streamTimeout="'+offer.seconds+'" contentType="audio/x-mulaw;rate=8000">'+esc(offer.url)+'</Stream><Hangup/>'):end();
    }

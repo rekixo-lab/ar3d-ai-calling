@@ -7,6 +7,7 @@ import {fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTi
 import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE,prioritizeBehaviorRecovery} from '../src/ai-behavior-queue.mjs';
 import {handleScriptedPhoneCallback,finishCampaignOptOut} from '../src/scripted-phone-pilot.mjs';
 import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
+import {behaviorRealtimePolicy,realtimeDurationAllowed} from '../src/ai-behavior-jobs-common.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
 import {handleAiBehaviorVoiceRequest,readApprovedBehaviorPack,readPinnedBehaviorPrompt} from '../src/ai-behavior-voice-routes.mjs';
 import {behaviorVoicePlan,sarvamSpeechRequest} from '../src/ai-behavior-voice-plan.mjs';
@@ -485,8 +486,8 @@ function streamRequest(f,url,{valid=true,signWss=false}={}){
  const sig=createHmac('sha256',f.env.PLIVO_AUTH_TOKEN).update(origin+u.pathname+'?'+pairs.map(([k,v])=>k+'='+v).join('&')+'.'+nonce).digest('base64');
  return new Request(u,{headers:{Upgrade:'websocket',...(valid?{'X-Plivo-Signature-V3':sig,'X-Plivo-Signature-V3-Nonce':nonce}:{})}});
 }
-async function approvedLivePack(f,recognitionKeyterms=undefined){
- const v=await create(f,recognitionKeyterms===undefined?liveConfig:{...liveConfig,voice:{...liveConfig.voice,recognitionKeyterms}}),status=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
+async function approvedLivePack(f,recognitionKeyterms=undefined,customConfig=liveConfig){
+ const v=await create(f,recognitionKeyterms===undefined?customConfig:{...customConfig,voice:{...customConfig.voice,recognitionKeyterms}}),status=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
  const intro=status.prompts.find(p=>p.id==='system_consent');
  assert.match(intro.text,/लाइव सर्वम ए आई/);assert.match(intro.text,/जब ए आई बोल रही हो/);
  const wav=telephonyAudioPreview(syntheticMulaw),headers={headers:{'x-behavior-digest':v.digest,'content-type':'audio/wav'}};
@@ -496,18 +497,18 @@ async function approvedLivePack(f,recognitionKeyterms=undefined){
  }
  return {v,pack:await readApprovedBehaviorPack(f.env,{tenantId:tid,agentId:v.id,revision:v.revision})};
 }
-async function liveFixture(f,recognitionKeyterms=undefined){
- setupCallFixture(f);const {v,pack}=await approvedLivePack(f,recognitionKeyterms);
+async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,customConfig=liveConfig}={}){
+ setupCallFixture(f);const {v,pack}=await approvedLivePack(f,recognitionKeyterms,customConfig);
  const selected=await expect(await jobReq(f,{action:'pack',agentId:v.id,revision:v.revision}),200);
- assert.equal(selected.deliveryMode,'realtime');assert.equal(selected.maxSeconds,90);
- assert.equal((await jobReq(f,reviewData(v,pack))).status,409);
- const r=await expect(await jobReq(f,reviewData(v,pack,{maxSeconds:90})),201),id=r.jobIds[0];
+ assert.equal(selected.deliveryMode,'realtime');assert.equal(selected.maxSeconds,behaviorRealtimePolicy(f.env).maxSeconds);
+ if(selected.maxSeconds===90)assert.equal((await jobReq(f,reviewData(v,pack))).status,409);
+ const r=await expect(await jobReq(f,reviewData(v,pack,{maxSeconds})),201),id=r.jobIds[0];
  assert.equal((await jobReq(f,{action:'start',jobIds:[id],confirmDialing:true},clientActor,now+1000)).status,409);
  f.env.AR3D_SARVAM_BUDGET_PULSE_MICROS='306800';
  await releaseJob(f,id);
  assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
  assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async(url,o)=>{
-  assert.equal(JSON.parse(o.body).time_limit,90);return Response.json({request_uuid:requestUuid},{status:202})
+  assert.equal(JSON.parse(o.body).time_limit,maxSeconds);return Response.json({request_uuid:requestUuid},{status:202})
  }})).state,'submitted');
  const j=jobRow(f,id),row=()=>f.c.db.prepare('SELECT * FROM scripted_phone_pilots WHERE id=?').get(j.session_id),doc=()=>JSON.parse(row().survey_json);
  const answer=await handleScriptedPhoneCallback(signed(f,j,'answer'),f.env,{now:now+4000});
@@ -516,7 +517,7 @@ async function liveFixture(f,recognitionKeyterms=undefined){
  assert.deepEqual(new Uint8Array(await played.arrayBuffer()),telephonyAudioPreview(syntheticMulaw));
  assert.equal(doc().phoneMeta.streamState,'ready');
  const consent=await handleScriptedPhoneCallback(signed(f,j,'behavior-consent',{Digits:'1'}),f.env,{now:now+5000}),xml=await consent.text();
- assert.match(xml,/<Stream bidirectional="true" audioTrack="inbound"/);assert.doesNotMatch(xml,/<Record/);
+ assert.match(xml,/<Stream bidirectional="true" audioTrack="inbound"/);assert.doesNotMatch(xml,/<Record/);assert.ok(xml.includes('streamTimeout="'+maxSeconds+'"'));
  const url=xml.match(/<Stream[^>]*>([^<]+)<\/Stream>/)[1].replaceAll('&amp;','&');
  assert.equal(doc().phoneMeta.streamState,'offered');
  assert.equal((await handleScriptedPhoneCallback(streamRequest(f,url,{valid:false}),f.env,{now:now+5500})).status,403);
@@ -738,5 +739,51 @@ test('only the pinned independently approved public recognition terms reach the 
   s.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0});
   await until(()=>s.doc().phoneMeta.streamState==='finished','finish pinned vocabulary call');
   assert.equal(s.row().phase,'declined');
+ }finally{f.close()}
+});
+
+test('extended duration is fail-closed unless operator approval and bounded Worker query capacity are both configured',()=>{
+ assert.deepEqual(behaviorRealtimePolicy({}),{maxSeconds:90,activeQueries:28,extended:false});
+ for(const env of [{AR3D_DISPATCH_QUERY_BUDGET:'950'},{AR3D_REALTIME_EXTENDED_APPROVED:'approved'},{AR3D_REALTIME_EXTENDED_APPROVED:'approved',AR3D_DISPATCH_QUERY_BUDGET:'399'},{AR3D_REALTIME_EXTENDED_APPROVED:'approved',AR3D_DISPATCH_QUERY_BUDGET:'1000'},{AR3D_REALTIME_EXTENDED_APPROVED:'approved',AR3D_DISPATCH_QUERY_BUDGET:'400junk'}]){
+  assert.equal(realtimeDurationAllowed(env,90),true);assert.equal(realtimeDurationAllowed(env,120),false);
+ }
+ const env={AR3D_REALTIME_EXTENDED_APPROVED:'approved',AR3D_DISPATCH_QUERY_BUDGET:'400'};
+ assert.deepEqual(behaviorRealtimePolicy(env),{maxSeconds:600,activeQueries:320,extended:true});
+ assert.equal(realtimeDurationAllowed(env,600),true);assert.equal(realtimeDurationAllowed(env,630),false);assert.equal(realtimeDurationAllowed(env,91),false);
+});
+test('extended reviewed duration cannot be released after configured capacity is withdrawn',async()=>{
+ const f=fixture();try{
+  setupCallFixture(f);const {v,pack}=await approvedLivePack(f);
+  f.env.AR3D_REALTIME_EXTENDED_APPROVED='approved';f.env.AR3D_DISPATCH_QUERY_BUDGET='400';f.env.AR3D_SARVAM_BUDGET_PULSE_MICROS='306800';
+  const r=await expect(await jobReq(f,reviewData(v,pack,{maxSeconds:600})),201),id=r.jobIds[0];
+  delete f.env.AR3D_REALTIME_EXTENDED_APPROVED;
+  assert.equal((await jobReq(f,{action:'start',jobIds:[id],confirmDialing:true},clientActor,now+1000)).status,409);
+  assert.equal(jobRow(f,id).state,'reviewed');
+ }finally{f.close()}
+});
+test('funded extended realtime session survives the former 90s ceiling, commits each answer and settles after policy withdrawal',async()=>{
+ const f=fixture();try{
+  f.env.AR3D_REALTIME_EXTENDED_APPROVED='approved';f.env.AR3D_DISPATCH_QUERY_BUDGET='400';
+  const customConfig={...liveConfig,mode:'interactive',questions:Array.from({length:12},(_,i)=>question('answer_'+(i+1),'Question '+(i+1)+'?', 'yes_no'))};
+  const s=await liveFixture(f,undefined,{maxSeconds:180,customConfig});
+  for(let i=0;i<12;i++){
+   const checkpoint=s.checkpoint();
+   s.sendPlivo('playedStream',{name:checkpoint});
+   s.setClock(now+6000+(i+1)*8500);
+   s.sendPlivo('media',{media:{track:'inbound',chunk:i+1,payload:btoa(String.fromCharCode(...syntheticMulaw))}});
+   s.sendSarvam('transcript.final',{utterance_idx:i,text:'yes'});
+   await until(()=>s.row().turn===i+1&&s.checkpoint()!==checkpoint,'extended turn '+(i+1));
+  }
+  assert.equal(s.row().turn,12);assert.equal(s.requests(),1);
+  s.sendPlivo('playedStream',{name:s.checkpoint()});
+  await until(()=>s.sarvam.sent.some(x=>x.event==='end'),'extended graceful end');
+  s.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:12*syntheticMulaw.length/8000});
+  await until(()=>s.doc().phoneMeta.streamState==='finished','extended verified billing');
+  assert.equal(s.row().phase,'completed');assert.equal(s.doc().phoneMeta.sttDurationUnknown,0);
+  delete f.env.AR3D_REALTIME_EXTENDED_APPROVED;
+  const ended=await handleScriptedPhoneCallback(signed(f,s.j,'hangup',{Duration:'110'}),f.env,{now:now+114000});assert.equal(ended.status,204);
+  const cdr=async()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:120,call_duration:110,total_amount:'0.04'});
+  assert.equal((await recoverBehaviorJob(f.env,{tenantId:tid,jobId:s.id,now:now+180000,fetcher:cdr})).state,'settled');
+  const job=jobRow(f,s.id);assert.equal(job.result,'completed');assert.equal(Object.keys(JSON.parse(job.result_json).fields).length,12);
  }finally{f.close()}
 });
