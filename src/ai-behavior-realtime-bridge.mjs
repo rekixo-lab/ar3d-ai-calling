@@ -204,15 +204,17 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   let next=await advanceBehaviorCall(pack,view.state,input);
   if(pack.config.voice.semanticVersion===1&&next.state.events.at(-1)?.kind==='retry'&&now()+4000<deadline){
    let selection=null;try{selection=await selectSemanticFaq({turn:view.turn,transcript:m.text})}catch{}
-   await authorized();
+   // Persist metering before the post-provider authorization recheck. If a
+   // tenant is suspended mid-request, usage must still be charged conservatively.
    if(selection&&typeof selection==='object'&&!Array.isArray(selection)&&selection.requestCount===1){
     llmRequests++;
     if(selection.usageUnknown===1)llmUsageUnknown++;
-    else if(Number.isSafeInteger(selection.inputTokens)&&selection.inputTokens>=0&&selection.inputTokens<=100000&&
-     Number.isSafeInteger(selection.outputTokens)&&selection.outputTokens>=0&&selection.outputTokens<=100000){
+    else if(Number.isSafeInteger(selection.inputTokens)&&selection.inputTokens>=1&&selection.inputTokens<=100000&&
+     Number.isSafeInteger(selection.outputTokens)&&selection.outputTokens>=1&&selection.outputTokens<=100000){
      llmInputTokens+=selection.inputTokens;llmOutputTokens+=selection.outputTokens;
     }else llmUsageUnknown++;
    }
+   await authorized();
    const index=Number.isInteger(selection)?selection:selection?.index;
    if(Number.isInteger(index))next=await advanceBehaviorCall(pack,view.state,input,{semanticIndex:index});
   }
