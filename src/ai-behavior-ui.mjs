@@ -1,0 +1,210 @@
+export const aiBehaviorJs=String.raw`// Custom AI behavior editor and immutable-version rehearsal, Super Admin only.
+function customBehaviorPanel(tenantId,content){
+ const endpoint='/v1/human/ai-behaviors',query='?tenantId='+encodeURIComponent(tenantId);
+ const card=div('card custom-behavior-panel',title('Custom AI behavior','h3'),
+  node('p',{class:'note',text:'Create an AI for any business category. Configure information, questions, answer rules and voice preferences. Custom versions are saved drafts; live voice and calling are not connected yet.'}));
+ content.append(card);
+ const status=node('p',{class:'note',role:'status',text:'Loading custom agents…'}),list=node('select',{class:'field','aria-label':'Saved custom agents'});
+ const history=node('select',{class:'field','aria-label':'Custom behavior version'});
+ const editor=div('stack'),form=div('stack'),result=div('card'),preview=div('stack');
+ const modeHelp=node('p',{class:'muted'}),historyNote=node('p',{class:'muted'});
+ const options=(label,entries)=>node('select',{class:'field','aria-label':label},entries.map(([value,label])=>node('option',{value,text:label})));
+ const field=(label,max,placeholder='')=>node('input',{class:'field',type:'text','aria-label':label,maxlength:String(max),placeholder});
+ const area=(label,max,rows=3)=>node('textarea',{class:'field','aria-label':label,maxlength:String(max),rows:String(rows)});
+ const name=field('Custom AI name',120),category=field('Custom business category',100,'e.g. Automobile, Hotel, Hospital'),purpose=field('Calling purpose',300);
+ const mode=options('Behavior mode',[['announcement','Announcement — information only'],['interactive','Interactive — questions'],['hybrid','Hybrid — information and questions'],['conditional','Conditional — answer-dependent questions'],['conversational','Conversational — approved FAQ and questions']]);
+ const language=options('Custom AI language',[['hi','Hindi'],['en','English'],['hi-en','Hindi / English']]);
+ const greeting=area('Custom AI greeting',650),information=area('Information to speak',900),closing=area('Custom AI closing',450,2);
+ const questions=div('stack'),faqs=div('stack');
+ const delivery=options('Voice delivery preference',[['mp3','Existing recorded MP3'],['generated','Generate audio from text'],['live','Live synthesized voice'],['hybrid','Cached and live voice']]);
+ const style=options('Voice speaking style',[['friendly','Friendly'],['professional','Professional'],['calm','Calm']]);
+ const speaker=field('Requested voice identifier',64,'default');
+ const pace=node('input',{class:'field',type:'number',min:'0.8',max:'1.2',step:'0.05','aria-label':'Voice speaking speed'});
+ const pause=node('input',{class:'field',type:'number',min:'200',max:'900',step:'50','aria-label':'Natural pause milliseconds'});
+ const barge=node('input',{type:'checkbox','aria-label':'Allow customer interruptions'});
+ const replies=area('Fictional custom conversation answers',10000,5);
+ let agents=[],activeId='',selectedRevision=0,latestRevision=0,copyMode=false,dirty=false,busy=false,hasEditor=false,questionRows=[],faqRows=[];
+ const connected=()=>card.isConnected&&content.isConnected;
+ const readOnly=()=>selectedRevision>0&&selectedRevision!==latestRevision&&!copyMode;
+ function dirtyEdit(){dirty=true;result.replaceChildren();syncControls()}
+ function canDiscard(){return !dirty||confirm('Discard unsaved custom AI behavior changes?')}
+ function work(task){
+  if(busy||!connected())return;
+  busy=true;syncControls();
+  return Promise.resolve().then(task).catch(e=>{if(connected())status.textContent='Could not complete action: '+e.message}).finally(()=>{busy=false;if(connected())syncControls()});
+ }
+ const create=btn('Create custom behavior',()=>{if(busy||!canDiscard())return;activeId='';selectedRevision=0;latestRevision=0;copyMode=false;list.value='';history.replaceChildren();show(defaultConfig());dirty=true;status.textContent='Enter your business category and purpose, then save the new draft.';syncControls()},true);
+ const refresh=btn('Refresh custom agents',()=>{if(!canDiscard())return;return work(async()=>{await loadAgents();if(!connected())return;if(activeId&&agents.some(x=>x.id===activeId))await loadVersion(activeId);else clearEditor()})},true);
+ const save=btn('Save custom behavior version',()=>work(async()=>{
+  if(!hasEditor||readOnly())return;
+  const config=collect(),id=activeId,baseRevision=latestRevision;
+  const response=id?await api(endpoint+'/'+encodeURIComponent(id),'PATCH',{tenantId,baseRevision,config}):await api(endpoint,'POST',{tenantId,config});
+  if(!connected())return;
+  activeId=response.version.id;dirty=false;copyMode=false;
+  await loadAgents();if(!connected())return;
+  await loadVersion(activeId,response.version.revision);
+  if(connected())status.textContent='Custom behavior version '+response.version.revision+' saved. No live calls enabled.';
+ }));
+ const copy=btn('Use this historical draft as a new version',()=>{
+  if(busy||!readOnly())return;
+  copyMode=true;dirty=true;historyNote.textContent='Editing a copy of version '+selectedRevision+'. Saving creates a new revision, not a live rollback.';syncControls();
+ },true);
+ const addQuestion=btn('Add custom question',()=>{
+  if(busy||readOnly()||questionRows.length>=20)return;
+  let index=1;const names=new Set(questionRows.map(r=>r.field.value));
+  while(names.has('answer_'+index))index++;
+  appendQuestion(blankQuestion('answer_'+index));renderQuestions();dirtyEdit();
+ },true);
+ const addFaq=btn('Add approved FAQ',()=>{
+  if(busy||readOnly()||faqRows.length>=20)return;
+  appendFaq({question:'',answer:''});renderFaqs();dirtyEdit();
+ },true);
+ const rehearse=btn('Rehearse saved custom version',()=>work(async()=>{
+  if(!activeId||!selectedRevision||dirty)return;
+  const id=activeId,revision=selectedRevision;
+  const answers=replies.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(answers.length>60||answers.some(x=>x.length>160))throw Error('Enter up to 60 fictional answers of 160 characters each.');
+  const r=await api(endpoint+'/'+encodeURIComponent(id)+'/rehearse','POST',{tenantId,revision,answers});
+  if(!connected()||activeId!==id||selectedRevision!==revision)return;
+  result.replaceChildren(title('Custom behavior rehearsal','h4'),
+   node('p',{class:'note',text:'Rehearsal · '+r.status+' · '+r.providerRequests+' provider requests'}),
+   node('p',{class:'muted',text:'Saved version '+r.version.revision+' · '+r.answersUsed+' replies used · '+r.unusedAnswers+' unused'}),
+   ...r.transcript.map(t=>node('p',{text:(t.speaker==='draft_ai'?'AI: ':'Fictional customer: ')+t.text})),
+   title('Recognized fields (fictional only)','h4'),
+   ...Object.entries(r.fields).map(([k,v])=>node('p',{class:'muted',text:k+': '+v})),
+   ...r.skipped.map(k=>node('p',{class:'muted',text:'Skipped: '+k})),
+   ...r.effects.map(e=>node('p',{class:'muted',text:'Would do (not executed): '+e})),
+   node('p',{class:'muted',text:'No phone call, actual CRM update, audio generation or wallet charge.'}));
+ }));
+ function blankQuestion(id){return {field:id,text:'',type:'text',choices:[],when:null,rules:[],retries:1,optional:false}}
+ function defaultConfig(){
+  return {schemaVersion:1,category:'',purpose:'',name:'AI Assistant',mode:'interactive',language:'hi-en',
+   greeting:'नमस्ते, मैं आपकी कंपनी की AI सहायक हूँ।',information:'',questions:[{...blankQuestion('interest'),text:'क्या आप जानकारी लेना चाहेंगे?',type:'yes_no'}],
+   faq:[],closing:'धन्यवाद।',voice:{delivery:'hybrid',speaker:'default',style:'friendly',pace:0.95,pauseMs:450,bargeIn:true}};
+ }
+ function appendQuestion(q){
+  const box=div('card'),heading=title('Question','h4'),id=field('Question field',40),prompt=area('Question text',250,2);
+  const type=options('Answer type',[['text','Free text'],['yes_no','Yes / No'],['choice','Choices'],['number','Number'],['date','Date (YYYY-MM-DD)']]);
+  const choices=field('Choice options',500,'Separate choices with commas'),when=options('Ask only when earlier field',[['','Always ask']]),equals=field('Earlier answer equals',160);
+  const retries=options('Maximum retries',[['0','0'],['1','1'],['2','2']]),optional=node('input',{type:'checkbox','aria-label':'Allow skip'});
+  const rulesBox=div('stack'),rules=[];
+  id.value=q.field;prompt.value=q.text;type.value=q.type;choices.value=q.choices.join(', ');equals.value=q.when?.equals||'';
+  retries.value=String(q.retries);optional.checked=q.optional;
+  if(q.when)when.append(node('option',{value:q.when.field,text:q.when.field}));when.value=q.when?.field||'';
+  const r={box,heading,field:id,prompt,type,choices,when,equals,retries,optional,rules,renderRules:null,up:null,down:null,addRule:null};
+  function makeRule(rule){
+   const ruleBox=div('card'),match=field('Answer matches',160),reply=area('AI reply for this answer',450,2);
+   const action=options('Action after answer',[['continue','Continue'],['repeat','Repeat question'],['end','End conversation'],['callback','Request callback'],['transfer','Request human transfer'],['not_interested','Not interested'],['needs_review','Human review']]);
+   match.value=rule.equals;reply.value=rule.reply;action.value=rule.action;
+   const row={box:ruleBox,match,reply,action};
+   const remove=btn('Remove answer rule',()=>{rules.splice(rules.indexOf(row),1);r.renderRules();dirtyEdit()},true);
+   ruleBox.append(div('formrow',lab('Answer matches',match),lab('Action after answer',action)),lab('AI reply for this answer',reply),remove);
+   rules.push(row);
+  }
+  q.rules.forEach(makeRule);
+  r.renderRules=()=>{rulesBox.replaceChildren(...rules.map(x=>x.box));};
+  r.addRule=btn('Add answer rule',()=>{if(rules.length>=12)return;makeRule({equals:'',reply:'',action:'continue'});r.renderRules();dirtyEdit()},true);
+  const move=(step)=>{const i=questionRows.indexOf(r),next=i+step;if(next<0||next>=questionRows.length)return;questionRows.splice(i,1);questionRows.splice(next,0,r);renderQuestions();dirtyEdit()};
+  r.up=btn('Move question up',()=>move(-1),true);r.down=btn('Move question down',()=>move(1),true);
+  const remove=btn('Remove question',()=>{questionRows.splice(questionRows.indexOf(r),1);renderQuestions();dirtyEdit()},true);
+  r.choicesLabel=lab('Choice options (comma separated)',choices);r.equalsLabel=lab('Earlier answer equals',equals);
+  box.append(div('row between',heading,div('formrow',r.up,r.down,remove)),
+   lab('Question text',prompt),div('formrow',lab('Question field',id),lab('Answer type',type)),
+   r.choicesLabel,div('formrow',lab('Ask only when earlier field',when),r.equalsLabel),
+   div('formrow',lab('Maximum retries',retries),node('label',{class:'row'},[optional,'Allow skip'])),
+   title('Answer-specific replies and actions','h4'),rulesBox,r.addRule);
+  r.renderRules();questionRows.push(r);
+ }
+ function appendFaq(f){
+  const box=div('card'),question=area('FAQ question',250,2),answer=area('Approved FAQ answer',450,2);question.value=f.question;answer.value=f.answer;
+  const row={box,question,answer};
+  box.append(lab('FAQ question',question),lab('Approved FAQ answer',answer),btn('Remove FAQ',()=>{faqRows.splice(faqRows.indexOf(row),1);renderFaqs();dirtyEdit()},true));
+  faqRows.push(row);
+ }
+ function renderQuestions(){questions.replaceChildren(...questionRows.map((r,i)=>{r.heading.textContent='Question '+(i+1);return r.box}));refreshConditions()}
+ function renderFaqs(){faqs.replaceChildren(...faqRows.map(r=>r.box))}
+ function refreshConditions(){
+  for(let i=0;i<questionRows.length;i++){
+   const r=questionRows[i],prior=r.when.value,available=[...new Set(questionRows.slice(0,i).map(x=>x.field.value.trim()).filter(Boolean))];
+   // Preserve invalid selections so an edited or reordered dependency cannot silently disappear.
+   if(prior&&!available.includes(prior))r.when.replaceChildren(node('option',{value:'',text:'Always ask'}),node('option',{value:prior,text:'Invalid earlier field: '+prior}),...available.map(v=>node('option',{value:v,text:v})));
+   else r.when.replaceChildren(node('option',{value:'',text:'Always ask'}),...available.map(v=>node('option',{value:v,text:v})));
+   r.when.value=prior;r.equalsLabel.hidden=!prior;r.choicesLabel.hidden=r.type.value!=='choice';
+  }
+ }
+ function collect(){
+  return {schemaVersion:1,category:category.value.trim(),purpose:purpose.value.trim(),name:name.value.trim(),mode:mode.value,language:language.value,
+   greeting:greeting.value.trim(),information:information.value.trim(),questions:questionRows.map(r=>({
+    field:r.field.value.trim(),text:r.prompt.value.trim(),type:r.type.value,choices:r.type.value==='choice'?r.choices.value.split(',').map(v=>v.trim()).filter(Boolean):[],
+    when:r.when.value?{field:r.when.value,equals:r.equals.value.trim()}:null,
+    rules:r.rules.map(v=>({equals:v.match.value.trim(),reply:v.reply.value.trim(),action:v.action.value})),retries:Number(r.retries.value),optional:r.optional.checked
+   })),faq:faqRows.map(r=>({question:r.question.value.trim(),answer:r.answer.value.trim()})),closing:closing.value.trim(),
+   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked}};
+ }
+ function syncControls(){
+  const locked=busy||readOnly();
+  list.disabled=busy;history.disabled=busy||!activeId;create.disabled=busy;refresh.disabled=busy;
+  editor.hidden=!hasEditor;
+  for(const c of form.querySelectorAll('input,select,textarea,button'))c.disabled=locked;
+  save.disabled=locked||!hasEditor;copy.hidden=!readOnly();copy.disabled=busy;
+  addQuestion.disabled=locked||questionRows.length>=20||mode.value==='announcement';
+  addFaq.disabled=locked||faqRows.length>=20||mode.value!=='conversational';
+  questionRows.forEach((r,i)=>{r.up.disabled=locked||i===0;r.down.disabled=locked||i===questionRows.length-1;r.addRule.disabled=locked||r.rules.length>=12});
+  rehearse.disabled=busy||!activeId||!selectedRevision||dirty;replies.disabled=busy||!selectedRevision||dirty;
+  modeHelp.textContent=mode.value==='announcement'?'Information is required. Remove all questions and FAQs.':
+   mode.value==='conditional'?'Add at least one condition or answer-specific reply/action.':
+   mode.value==='conversational'?'Add questions and/or approved FAQs. Rehearsal matches FAQs exactly; no unrestricted model or phone call is used.':
+   mode.value==='hybrid'?'Add information followed by at least one question.':'Add at least one question.';
+ }
+ function show(c){
+  hasEditor=true;questionRows=[];faqRows=[];
+  name.value=c.name;category.value=c.category;purpose.value=c.purpose;mode.value=c.mode;language.value=c.language;
+  greeting.value=c.greeting;information.value=c.information;closing.value=c.closing;
+  delivery.value=c.voice.delivery;style.value=c.voice.style;speaker.value=c.voice.speaker;pace.value=String(c.voice.pace);pause.value=String(c.voice.pauseMs);barge.checked=c.voice.bargeIn;
+  c.questions.forEach(appendQuestion);c.faq.forEach(appendFaq);renderQuestions();renderFaqs();
+  replies.value='';result.replaceChildren();dirty=false;syncControls();
+ }
+ function clearEditor(){activeId='';selectedRevision=0;latestRevision=0;copyMode=false;dirty=false;hasEditor=false;history.replaceChildren();list.value='';syncControls()}
+ async function loadAgents(){
+  const r=await api(endpoint+query);if(!connected())return;
+  agents=r.agents;list.replaceChildren(node('option',{value:'',text:'Select a saved custom agent'}),...agents.map(a=>node('option',{value:a.id,text:a.name+' · '+a.category+' · r'+a.revision})));
+  list.value=agents.some(a=>a.id===activeId)?activeId:'';
+  status.textContent=agents.length+' saved custom agent(s). All are drafts; no calls enabled.';
+ }
+ async function loadVersion(id,revision=null){
+  const r=await api(endpoint+'/'+encodeURIComponent(id)+query+(revision?'&revision='+revision:''));
+  if(!connected())return;
+  activeId=id;selectedRevision=r.version.revision;latestRevision=r.latestRevision;copyMode=false;
+  list.value=id;history.replaceChildren(...r.history.map(v=>node('option',{value:String(v.revision),text:'Version '+v.revision+' · '+v.digest.slice(0,10)})));
+  history.value=String(selectedRevision);
+  historyNote.textContent=selectedRevision===latestRevision?'Latest saved draft version '+selectedRevision+'. Changes create a new immutable version.':'Historical version '+selectedRevision+' (read only).';
+  show(r.version.config);
+ }
+ list.addEventListener('change',()=>{
+  const id=list.value;
+  if(!canDiscard()){list.value=activeId;return}
+  if(!id){clearEditor();return}
+  work(()=>loadVersion(id));
+ });
+ history.addEventListener('change',()=>{
+  const revision=Number(history.value);if(!canDiscard()){history.value=String(selectedRevision);return}
+  work(()=>loadVersion(activeId,revision));
+ });
+ form.addEventListener('input',()=>dirtyEdit());
+ form.addEventListener('change',()=>{refreshConditions();dirtyEdit()});
+ // Update dependencies as field names are changed, without replacing text controls.
+ form.addEventListener('focusout',()=>refreshConditions());
+ form.append(title('Purpose and call flow','h4'),div('formrow',lab('Custom AI name',name),lab('Custom business category',category)),
+  lab('Calling purpose',purpose),div('formrow',lab('Behavior mode',mode),lab('Custom AI language',language)),modeHelp,
+  lab('Custom AI greeting',greeting),lab('Information to speak',information),
+  title('Questions — up to 20','h4'),node('p',{class:'muted',text:'Give each answer a unique field name. Conditions may refer only to an earlier question. Never request PINs, OTPs, passwords or private account details.'}),
+  questions,addQuestion,title('Approved questions and answers','h4'),faqs,addFaq,lab('Custom AI closing',closing),
+  title('Voice preferences','h4'),node('p',{class:'note',text:'These preferences are stored and versioned. Actual Sarvam voice generation, compatible speaker selection and live interruption support require the separate voice integration.'}),
+  div('formrow',lab('Voice delivery preference',delivery),lab('Voice speaking style',style)),lab('Requested voice identifier',speaker),
+  div('formrow',lab('Voice speaking speed',pace),lab('Natural pause milliseconds',pause)),node('label',{class:'row'},[barge,'Allow customer interruptions']));
+ preview.append(title('Rehearse an exact saved version','h4'),node('p',{class:'muted',text:'Use fictional answers only, one per line. Use yes/no for yes/no questions, a YYYY-MM-DD date for dates, skip for optional questions, and done after conversational FAQs.'}),lab('Fictional custom conversation answers',replies),rehearse,result);
+ editor.append(div('formrow',lab('Custom behavior version',history),copy),historyNote,form,save,preview);
+ card.append(div('formrow',lab('Saved custom agents',list),create,refresh),status,editor);
+ syncControls();work(loadAgents);
+}
+`;

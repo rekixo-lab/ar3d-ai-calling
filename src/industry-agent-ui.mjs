@@ -6,8 +6,9 @@ async function adminBehaviorPanel(main,client=null){
  function openClient(t){
   if(!t||!['active','trial'].includes(t.status)||!main.isConnected)return;
   editor.replaceChildren(div('card',title(t.display_name,'h3'),node('p',{class:'muted',text:'Editing this client only. Existing calls and campaign approvals are unchanged.'})));
-  const drafts=div('stack'),reviews=div('stack');
-  editor.append(drafts,reviews);
+  const custom=div('stack'),drafts=div('stack'),reviews=div('stack');
+  editor.append(custom,drafts,reviews);
+  customBehaviorPanel(t.id,custom);
   industryAgentPanel(t.id,drafts,'super_admin');
   adminIndustryLaunchPanel(reviews,t.id).catch(e=>{if(reviews.isConnected)asError(e)});
  }
