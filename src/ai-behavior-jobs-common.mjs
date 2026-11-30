@@ -175,7 +175,9 @@ export function behaviorVoiceEvidence(j,row){
   if(!['ready','offered','claimed','finished'].includes(m.streamState))return null;
   const d=m.streamMetrics;
   let timing=null;
-  if(m.streamState==='finished'&&d?.version===1&&
+  const version=d?.version;
+  const groundedMetrics=version===2&&[d.ttsRequests,d.ttsV4FlashCharacters,d.ttsV3Characters,d.ttsUsageUnknown].every(metricCount);
+  if(m.streamState==='finished'&&version===m.costMeterVersion&&(version===1||groundedMetrics)&&
    [d.recognitionReadyMs,d.firstAudioMs].every(v=>v===null||metricMs(v))&&
    [d.playbackAcks,d.responseCount,d.clearAckCount].every(metricCount)&&
    [d.responseTotalMs,d.clearAckTotalMs].every(metricTotal)&&[d.responseMaxMs,d.clearAckMaxMs].every(metricMs)&&
@@ -183,7 +185,8 @@ export function behaviorVoiceEvidence(j,row){
    d.responseMaxMs<=d.responseTotalMs&&d.clearAckMaxMs<=d.clearAckTotalMs){
    timing={recognitionReadyMs:d.recognitionReadyMs,firstAudioMs:d.firstAudioMs,playbackAcks:d.playbackAcks,
     responseCount:d.responseCount,meanResponseQueueMs:d.responseCount?Math.round(d.responseTotalMs/d.responseCount):null,maxResponseQueueMs:d.responseCount?d.responseMaxMs:null,
-    clearAckCount:d.clearAckCount,meanClearAckMs:d.clearAckCount?Math.round(d.clearAckTotalMs/d.clearAckCount):null};
+    clearAckCount:d.clearAckCount,meanClearAckMs:d.clearAckCount?Math.round(d.clearAckTotalMs/d.clearAckCount):null,
+    ...(version===2?{groundedReplyRequests:d.ttsRequests,spokenAnswerCharacters:d.ttsV4FlashCharacters+d.ttsV3Characters,ttsUsageVerified:d.ttsUsageUnknown===0}: {})};
   }
   return {mode:'realtime',state:m.streamState,reason:streamReasons.has(m.streamResult)?m.streamResult:null,
    interruptions:metricCount(m.streamInterruptions)?m.streamInterruptions:null,
