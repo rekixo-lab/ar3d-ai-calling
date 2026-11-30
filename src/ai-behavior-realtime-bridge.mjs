@@ -1,0 +1,220 @@
+// Transport-only bridge for authenticated, consented, version-pinned calls.
+// Host must supply authenticated sockets, durable CAS progress, permission
+// checks, a maximum funded duration and a terminal accounting callback.
+// This module does not dial or open a provider connection itself.
+import {beginBehaviorCall,advanceBehaviorCall} from './ai-behavior-call-runtime.mjs';
+import {behaviorStopRequested} from './ai-behavior-language.mjs';
+import {sha256hex} from './core.mjs';
+import {validTelephonyAudio,telephonyFrameBase64,telephonySilence} from './ai-behavior-telephony-audio.mjs';
+const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
+const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_.:-]{1,160}$/.test(x);
+const invalid=()=>{throw Error('behavior_stream_protocol_invalid')};
+const bad=/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
+function message(raw){
+ if(typeof raw!=='string'||raw.length>16384)invalid();
+ const x=JSON.parse(raw);
+ if(!x||typeof x!=='object'||Array.isArray(x)||typeof x.event!=='string')invalid();
+ return x;
+}
+function mediaBytes(s){
+ if(typeof s!=='string'||s.length>2136||!s.length||s.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(s))invalid();
+ const decoded=atob(s);
+ if(decoded.length<1||decoded.length>1600||btoa(decoded)!==s)invalid();
+ return decoded.length;
+}
+function int(v){return Number.isSafeInteger(v)&&v>=0}
+const clipHash=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
+export function behaviorRealtimeRecognitionURL(language){
+ if(!['hi','en','hi-en'].includes(language))invalid();
+ const url=new URL('https://api.sarvam.ai/speech-to-text-realtime/ws');
+ for(const [k,v] of Object.entries({model:'saaras:v4',language_code:language==='hi-en'?'auto':language==='hi'?'hi-IN':'en-IN',
+  mode:language==='hi-en'?'codemix':'transcribe',encoding:'mulaw',sample_rate:'8000',endpointing:'vad',stream_type:'fast',threshold:'0.3',silence_duration_ms:'700',prefix_padding_ms:'300',min_speech_duration_ms:'250'}))
+  url.searchParams.set(k,v);
+ return url.toString();
+}
+export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSeconds,authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,now=Date.now}){
+ if(pack?.config?.voice?.delivery!=='live'||pack.config.voice.streamAudio!=='mulaw8k'||!uuid(callId)||!id(accountId)||
+  !Number.isInteger(maxSeconds)||maxSeconds<90||maxSeconds>600||![authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,now].every(f=>typeof f==='function'))invalid();
+ let view=await beginBehaviorCall(pack);
+ const started=now(),deadline=started+maxSeconds*1000;
+ if(!int(started))invalid();
+ let stream=null,request=null,seq=0,lastChunk=-1,lastFinal=-1,activeCheckpoint=null,playQueue=[],generation=0,
+  clearing=false,clearAt=0,pendingPlay=false,playing=false,questionStarted=false,blockedSpeech=false,spoken=false,
+  ending=false,endAt=0,finished=false,finishReason=null,inputBytes=0,interruptions=0,billed=null,queueDepth=0,
+  lastActivity=started,checkpointDeadline=0,waitingSince=0;
+ let chain=Promise.resolve();
+ const plivo=x=>sendPlivo(JSON.stringify(x)),sarvam=x=>sendSarvam(JSON.stringify(x));
+ const authorized=async()=>{if(finished||ending||now()>=deadline||!await authorize())throw Error('behavior_stream_scope_changed')};
+ const snapshot=()=>({status:view.status,turn:view.turn,connected:!!stream&&!!request,playing,interruptions,inputAudioMs:inputBytes/8,
+  providerBillingVerified:billed!==null,billedAudioSeconds:billed,finished,reason:finishReason});
+ async function finish(reason){
+  if(finished)return;
+  finished=true;finishReason=reason;playQueue=[];activeCheckpoint=null;playing=false;
+  // Unknown duration is intentionally null. The host retains the full
+  // reservation unless authoritative billing and call evidence agree.
+  await onFinish(snapshot());
+ }
+ async function endingRequest(reason){
+  if(finished||ending)return;
+  ending=true;finishReason=reason;endAt=now();
+  playQueue=[];activeCheckpoint=null;playing=false;
+  if(stream)try{plivo({event:'clearAudio',streamId:stream})}catch{}
+  if(request){try{sarvam({event:'end'})}catch{await finish(reason)}}else await finish(reason);
+ }
+ function emitRaw(b){
+  for(let i=0;i<b.length;i+=1600)plivo({event:'playAudio',media:{contentType:'audio/x-mulaw',sampleRate:8000,payload:telephonyFrameBase64(b.subarray(i,i+1600))}});
+ }
+ async function playNext(){
+  if(finished||ending||clearing||spoken)return;
+  if(!playQueue.length){
+   playing=false;activeCheckpoint=null;
+   if(view.status!=='awaiting_reply')return endingRequest(view.status);
+   waitingSince=now();return;
+  }
+  await authorized();
+  const prompt=playQueue.shift(),entry=pack.manifest.entries.find(x=>x.promptId===prompt);
+  if(!entry||prompt==='system_consent')invalid();
+  const bytes=await readClip(prompt);
+  if(!validTelephonyAudio(bytes)||bytes.length!==entry.bytes||await clipHash(bytes)!==entry.audioSha256)throw Error('behavior_stream_audio_integrity');
+  await authorized();
+  const pause=playQueue.length?pack.config.voice.pauseMs:0;
+  if(now()+Math.ceil(bytes.length/8)+pause+1000>=deadline)throw Error('behavior_stream_deadline');
+  const question=view.expectedField==='faq'?'system_more':'question_'+(view.index+1);
+  if(view.status==='awaiting_reply'&&prompt===question)questionStarted=true;
+  playing=true;waitingSince=0;activeCheckpoint='ar3d-'+view.turn+'-'+(++generation);
+  checkpointDeadline=now()+Math.ceil(bytes.length/8)+pause+5000;
+  emitRaw(bytes);if(pause)emitRaw(telephonySilence(pause));
+  plivo({event:'checkpoint',streamId:stream,name:activeCheckpoint});
+ }
+ async function playView({questionOnly=false}={}){
+  const question=view.expectedField==='faq'?'system_more':'question_'+(view.index+1);
+  playQueue=questionOnly&&view.status==='awaiting_reply'?[question]:[...view.play];
+  questionStarted=false;pendingPlay=false;
+  await playNext();
+ }
+ function interrupt(){
+  if(!playing||clearing)return;
+  clearing=true;clearAt=now();interruptions++;playing=false;activeCheckpoint=null;playQueue=[];
+  plivo({event:'clearAudio',streamId:stream});
+ }
+ async function plivoEvent(raw){
+  if(finished)return;
+  const m=message(raw);
+  if(!Number.isSafeInteger(m.sequenceNumber)||m.sequenceNumber<=seq)invalid();
+  seq=m.sequenceNumber;
+  if(m.event==='start'){
+   if(stream||ending||m.start?.callId!==callId||m.start?.accountId!==accountId||!uuid(m.start?.streamId)||
+    !Array.isArray(m.start?.tracks)||m.start.tracks.length!==1||m.start.tracks[0]!=='inbound'||
+    m.start?.mediaFormat?.encoding!=='audio/x-mulaw'||Number(m.start?.mediaFormat?.sampleRate)!==8000)invalid();
+   await authorized();stream=m.start.streamId;lastActivity=now();return;
+  }
+  if(!stream||m.streamId!==stream)invalid();
+  if(ending)return;
+  if(m.event==='media'){
+   if(m.media?.track!=='inbound'||!int(m.media.chunk)||m.media.chunk<=lastChunk)invalid();
+   lastChunk=m.media.chunk;const n=mediaBytes(m.media.payload);
+   if(!request)return; // no pre-handshake speech is uploaded
+   if(now()>=deadline||inputBytes+n>maxSeconds*8000)throw Error('behavior_stream_audio_limit');
+   inputBytes+=n;lastActivity=now();sarvam({event:'audio_input',audio:m.media.payload});return;
+  }
+  if(m.event==='playedStream'){
+   if(m.name!==activeCheckpoint)return; // old checkpoint after clear
+   activeCheckpoint=null;playing=false;checkpointDeadline=0;
+   if(!spoken)await playNext();return;
+  }
+  if(m.event==='clearedAudio'){
+   if(!clearing)return;
+   clearing=false;
+   if(pendingPlay&&!spoken)await playView();return;
+  }
+  if(m.event==='dtmf'){
+   if(m.dtmf?.track!=='inbound'||typeof m.dtmf.digit!=='string'||!/^[0-9*#A-D]$/.test(m.dtmf.digit))invalid();
+   if(m.dtmf.digit==='2'){await recordOptOut();return endingRequest('opted_out')}
+   return;
+  }
+  // The host handles actual carrier disconnect/close and invokes stop().
+  invalid();
+ }
+ async function sarvamEvent(raw){
+  if(finished)return;
+  const m=message(raw);
+  if(m.event==='session.end'){
+   const duration=m.audio_duration_s;
+   const n=typeof duration==='number'?duration:typeof duration==='string'&&/^\d+(?:\.\d+)?$/.test(duration)?Number(duration):NaN;
+   if(!ending||m.request_id!==request||!request||!Number.isFinite(n)||n<0||n>maxSeconds+1||Math.abs(n-inputBytes/8000)>2){
+    return finish('behavior_stream_billing_unverified');
+   }
+   billed=n;return finish(finishReason||'ended');
+  }
+  if(ending)return;
+  if(m.event==='session.begin'){
+   if(!stream||request||!id(m.request_id))invalid();
+   if(m.config&&(m.config.encoding!=='mulaw'||Number(m.config.sample_rate)!==8000||m.config.turn_detection!=='vad'||m.config.model!=='saaras:v4'))invalid();
+   await authorized();request=m.request_id;lastActivity=now();await playView();return;
+  }
+  if(!request)invalid();
+  if(m.event==='error')throw Error('behavior_stream_provider_error');
+  if(m.event==='pong')return;
+  if(m.event==='vad.speech_start'){
+   spoken=true;blockedSpeech=playing&&!pack.config.voice.bargeIn;waitingSince=0;
+   if(playing&&pack.config.voice.bargeIn)interrupt();return;
+  }
+  if(m.event==='vad.speech_end'||m.event==='transcript.partial')return;
+  if(m.event!=='transcript.final'||!int(m.utterance_idx)||m.utterance_idx>1000||typeof m.text!=='string'||m.text.length>2000||bad.test(m.text))invalid();
+  if(m.utterance_idx<=lastFinal)return; // no duplicate business answer
+  lastFinal=m.utterance_idx;spoken=false;
+  const stop=behaviorStopRequested(m.text);
+  if(stop){await recordOptOut();return endingRequest('opted_out')}
+  await authorized();
+  if(view.status!=='awaiting_reply'){if(!playing&&!clearing)await playNext();return}
+  if(blockedSpeech||playing&&!pack.config.voice.bargeIn){
+   blockedSpeech=false;if(!playing&&!clearing)await playNext();return;
+  }
+  blockedSpeech=false;
+  if(playing)interrupt();
+  const recordingSha256=await sha256hex('ar3d:behavior-stream-turn:v1:'+JSON.stringify([callId,stream,request,m.utterance_idx]));
+  const next=await advanceBehaviorCall(pack,view.state,{expectedTurn:view.turn,recordingSha256,transcript:m.text,technicalFailure:false});
+  // If the caller interrupted the greeting or a prior answer before the
+  // current question even started, never store their generic reply in a
+  // field they haven't heard. Approved FAQ/decline control remains useful.
+  const kind=next.state.events.at(-1)?.kind;
+  if(!questionStarted&&!['faq','end','optout'].includes(kind)){
+   const question=view.expectedField==='faq'?'system_more':'question_'+(view.index+1);
+   playQueue=[question];pendingPlay=false;
+   if(clearing){pendingPlay=true;return}
+   await playNext();return;
+  }
+  if(!await commitTurn(view.state,next.state))throw Error('behavior_stream_progress_conflict');
+  view=next;questionStarted=false;
+  if(clearing){pendingPlay=true;return}
+  await playView();
+ }
+ async function tickEvent(){
+  if(finished)return;
+  const t=now();
+  if(ending){if(t-endAt>=5000||t>=deadline+5000)await finish(finishReason||'ended');return}
+  if(t>=deadline||!stream&&t-started>5000||stream&&!request&&t-started>10000||
+   clearing&&t-clearAt>3000||playing&&t>=checkpointDeadline||t-lastActivity>15000||
+   waitingSince&&t-waitingSince>15000){await endingRequest('needs_review');return}
+  await authorized();
+ }
+ function enqueue(work){
+  if(finished)return Promise.resolve(snapshot());
+  if(queueDepth>=100){
+   // The queued terminal action runs before any later event can be accepted.
+   ending=true;finishReason='behavior_stream_backpressure';endAt=now();
+   return chain.then(()=>finish(finishReason)).then(snapshot);
+  }
+  queueDepth++;
+  const result=chain.then(async()=>{
+   try{await work()}catch{await endingRequest('needs_review')}
+   return snapshot();
+  }).finally(()=>queueDepth--);
+  chain=result.catch(()=>{});
+  return result;
+ }
+ return Object.freeze({
+  onPlivo:raw=>enqueue(()=>plivoEvent(raw)),onSarvam:raw=>enqueue(()=>sarvamEvent(raw)),
+  tick:()=>enqueue(tickEvent),stop:()=>enqueue(()=>endingRequest('ended')),snapshot
+ });
+}
