@@ -11,7 +11,7 @@ export const behaviorStopRequested=s=>typeof s==='string'&&s.length<=2000&&!bad.
 export const behaviorEndRequested=s=>end.test(behaviorSpokenKey(s));
 export const behaviorRepeatRequested=s=>repeat.test(behaviorSpokenKey(s));
 export const behaviorSkipRequested=s=>skip.test(behaviorSpokenKey(s));
-const yes=new Set(['yes','y','yes please','yes i am','yes i do','yes i would','yes sure','sure','absolutely','हाँ','हां','जी हाँ','जी हां','जी','हाँ जी','हां जी','जी बिल्कुल','हाँ बिल्कुल','हां बिल्कुल','बिल्कुल','haan','han','ha','haan ji','han ji','ji haan','ji han','ji bilkul','haan bilkul','yes ji']);
+const yes=new Set(['yes','y','yes please','yes i am','yes i do','yes i would','yes sure','sure','absolutely','हाँ','हां','जी हाँ','जी हां','जी','हाँ जी','हां जी','हाँ जी, बिल्कुल','हां जी, बिल्कुल','हाँ जी बिल्कुल','हां जी बिल्कुल','जी, बिल्कुल','जी बिल्कुल','हाँ बिल्कुल','हां बिल्कुल','बिल्कुल','haan','han','ha','haan ji','han ji','ji haan','ji han','ji bilkul','haan bilkul','yes ji']);
 const no=new Set(['no','n','no thanks','no thank you','no i am not','no i do not','no i would not','नहीं','नही','जी नहीं','जी नही','नहीं जी','नही जी','नहीं धन्यवाद','nahi','nahin','nahi ji','nahin ji','ji nahi','ji nahin','no ji']);
 const privateValue=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:otp|password|cvv|aadhaar|aadhar|pin number|account number|card number)\b|ओटीपी|पासवर्ड|आधार/iu;
 export const behaviorReservedPhrase=s=>behaviorStopRequested(s)||behaviorEndRequested(s)||behaviorRepeatRequested(s)||behaviorSkipRequested(s)||yes.has(behaviorSpokenKey(s))||no.has(behaviorSpokenKey(s));

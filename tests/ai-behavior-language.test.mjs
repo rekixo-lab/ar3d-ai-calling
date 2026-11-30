@@ -13,7 +13,7 @@ test('natural Indian spoken quantities are canonical only when unambiguous',()=>
   assert.equal(normalizeBehaviorAnswer(q('number'),speech),null,speech);
 });
 test('yes/no and absolute spoken dates accept clear variants and do not guess contradictory answers',()=>{
- for(const speech of ['हाँ जी।','जी बिल्कुल','haan ji','yes sure'])assert.equal(normalizeBehaviorAnswer(q('yes_no'),speech),'yes',speech);
+ for(const speech of ['हाँ जी।','हाँ जी, बिल्कुल','जी बिल्कुल','haan ji','yes sure'])assert.equal(normalizeBehaviorAnswer(q('yes_no'),speech),'yes',speech);
  for(const speech of ['नहीं जी।','nahi ji','no thank you'])assert.equal(normalizeBehaviorAnswer(q('yes_no'),speech),'no',speech);
  for(const speech of ['yes but no','हाँ नहीं','maybe','perhaps'])assert.equal(normalizeBehaviorAnswer(q('yes_no'),speech),null,speech);
  for(const speech of ['15 दिसंबर 2026','१५ Dec २०२६','15th December 2026','2026-12-15','पंद्रह दिसंबर 2026'])assert.equal(normalizeBehaviorAnswer(q('date'),speech),'2026-12-15',speech);
