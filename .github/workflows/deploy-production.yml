@@ -78,6 +78,9 @@ jobs:
           else
             echo "::error::Unsupported operation"; exit 1
           fi
+      - name: Install immutable numbered GST document register (no document issuance)
+        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_gst_document_upgrade'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0051_credit_gst_documents.sql
       - name: Install recurring subscription and atomic renewal settlement schema (no payment activation)
         if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_razorpay_subscriptions_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0050_razorpay_subscriptions.sql
@@ -287,6 +290,7 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0048_razorpay_adjustment_events.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0049_razorpay_monthly_plans.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0050_razorpay_subscriptions.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0051_credit_gst_documents.sql
       - name: Initialize NEW AR3D Calling Shared CRM D1 database
         if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: |

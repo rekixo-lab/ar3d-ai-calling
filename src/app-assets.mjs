@@ -1162,7 +1162,7 @@ async function adminMinuteWallet(main,client=null){
   if(client)company.value=client.id;else if(d.tenants.some(t=>t.id===previous))company.value=previous;
   await select();
  };
- async function select(){detail.replaceChildren();if(company.value){const selected=company.value;const credits=div('stack'),costs=div('stack'),minutes=div('stack');detail.append(credits,costs,minutes);manualMinuteLedger(credits,selected,true);creditTopupPanel(credits,selected,true);recurringSubscriptionsPanel(credits,selected,true);callCostIntelligence(costs,selected);providerCostReconciliation(costs,selected);await minuteUsagePanel(minutes,selected,true)}}
+ async function select(){detail.replaceChildren();if(company.value){const selected=company.value;const credits=div('stack'),costs=div('stack'),minutes=div('stack');detail.append(credits,costs,minutes);manualMinuteLedger(credits,selected,true);creditTopupPanel(credits,selected,true);recurringSubscriptionsPanel(credits,selected,true);gstDocumentsPanel(credits,selected,true);callCostIntelligence(costs,selected);providerCostReconciliation(costs,selected);await minuteUsagePanel(minutes,selected,true)}}
  company.addEventListener('change',()=>select().catch(asError));
  if(!client)card.append(div('formrow',lab('Search clients',search),btn('Find company',()=>find().catch(asError),true)),
   lab('Client company',company));card.append(detail);main.append(card);
@@ -1313,6 +1313,63 @@ function creditPackagesPanel(main){
  }
  card.append(node('p',{class:'note',text:'Clients receive automatic seven-day quotes for published packages. Prices are fixed and immutable. Retire and publish a replacement to change prices. No subscription or tax invoice is issued here.'}),div('formrow',lab('Package name',titleInput),lab('Calling minutes',minutes),lab('Total customer price INR',price)),publish,status,body,div('formrow',refresh,prev,next));main.append(card);work(load);monthlyRazorpayPlansPanel(main);
 }
+function gstNumberingPanel(tenantId,draft){
+ const box=div('stack'),status=node('p',{class:'note',role:'status'}),description=node('input',{class:'field',type:'text',maxlength:'200',value:'Prepaid AI calling services','aria-label':'Reviewed service description'}),supply=node('input',{class:'field',type:'date','aria-label':'Completed supply date'}),review=node('input',{class:'field',type:'text',maxlength:'160','aria-label':'Accountant review reference'}),linked=node('select',{class:'field','aria-label':'Previously issued receipt voucher'},node('option',{value:'',text:'No previous advance voucher'})),confirmReview=node('input',{type:'checkbox','aria-label':'Confirm legal issuance review'});
+ let pending=null,busy=false;
+ const endpoint='/v1/human/credits/gst-documents';
+ const number=btn('Reserve next GST document number',async()=>{
+  if(busy)return;
+  if(!confirmReview.checked){status.textContent='Confirm the complete accountant review before reserving a number.';return}
+  if(draft.documentKind==='tax_invoice'&&!supply.value){status.textContent='Enter the actual completed supply date.';return}
+  if(review.value.trim().length<8){status.textContent='Enter the accountant review reference.';return}
+  if(!confirm('Reserve an immutable GST document number? This is not issuance. Do not create another number for an uncertain request.'))return;
+  busy=true;number.disabled=true;
+  try{
+   if(!pending)pending={id:crypto.randomUUID(),tenantId,action:'number',draft,description:description.value.trim(),supplyDate:draft.documentKind==='tax_invoice'?supply.value:null,linkedVoucherId:draft.documentKind==='tax_invoice'&&linked.value?linked.value:null,reviewReference:review.value.trim(),legalReviewConfirmed:true};
+   const d=await api(endpoint,'POST',pending);
+   status.replaceChildren(node('span',{text:'Reserved '+d.document.documentNo+'. Open the working copy, prepare the legally signed final PDF, then issue from the GST register. '}),node('a',{href:endpoint+'/working-copy?'+new URLSearchParams({tenantId,id:d.document.id}),target:'_blank',rel:'noopener noreferrer',text:'Open working copy'}));
+   pending=null;number.hidden=true;for(const el of box.querySelectorAll('input,select'))el.disabled=true;
+  }catch(e){status.textContent=e.message+'. Check the register before retrying.'}finally{busy=false;number.disabled=false}
+ },true);
+ box.append(node('p',{class:'note',text:'Numbering requires an approved GST profile and a dedicated unused financial-year series. For this route the accountant must confirm that IRP/e-invoice and QR requirements do not apply, the tax and advance treatment is correct, and no conflicting document has been issued.'}),lab('Service description',description),...(draft.documentKind==='tax_invoice'?[lab('Completed supply date',supply),lab('Prior issued advance voucher',linked)]:[]),lab('Accountant review reference',review),node('label',{},confirmReview,node('span',{text:' I confirm the authorized legal/tax review and that the final signed original will match this immutable document.'})),number,status);
+ number.disabled=true;
+ api(endpoint+'?'+new URLSearchParams({tenantId})).then(d=>{
+  if(!box.isConnected)return;
+  if(!d.numberingEnabled){status.textContent='GST numbering is not activated. The draft remains available.';return}
+  if(d.supplier.name!==draft.supplierName||d.supplier.gstin!==draft.supplierGstin||d.supplier.address!==draft.supplierAddress){status.textContent='Draft supplier details do not match the approved GST profile.';return}
+  for(const v of d.documents.filter(x=>x.purchaseId===draft.id&&x.kind==='receipt_voucher'&&x.state==='issued'))linked.append(node('option',{value:v.id,text:v.documentNo}));
+  number.disabled=false;
+ }).catch(e=>{status.textContent=e.message});
+ return box;
+}
+function gstDocumentsPanel(main,tenantId,admin){
+ const endpoint='/v1/human/credits/gst-documents',card=div('card',title('GST document register','h3')),body=div('stack'),status=node('p',{class:'note',role:'status'});let busy=false,offset=0,hasMore=false;
+ function lock(){for(const b of card.querySelectorAll('button,input'))b.disabled=busy;prev.disabled=busy||offset===0;next.disabled=busy||!hasMore}
+ async function work(fn){if(busy||!card.isConnected)return;busy=true;lock();try{await fn()}catch(e){status.textContent=e.message+'. Refresh before retrying.'}finally{busy=false;if(card.isConnected)lock()}}
+ const prev=btn('Previous documents',()=>work(async()=>{offset=Math.max(0,offset-50);await load()}),true),next=btn('More documents',()=>work(async()=>{offset+=50;await load()}),true);
+ async function load(){
+  const d=await api(endpoint+'?'+new URLSearchParams({tenantId,offset:String(offset)}));if(!card.isConnected)return;
+  hasMore=d.hasMore;
+  body.replaceChildren(...d.documents.map(x=>{
+   const link=(part,text)=>node('a',{href:endpoint+'/'+part+'?'+new URLSearchParams({tenantId,id:x.id}),target:'_blank',rel:'noopener noreferrer',text});
+   const r=div('card',title(x.documentNo+' · '+x.state,'h4'),node('p',{text:(x.kind==='tax_invoice'?'Tax invoice':'Advance receipt voucher')+' · '+x.issueDate+' · ₹'+(x.grossPaise/100).toFixed(2)}));
+   if(x.state==='issued')r.append(link('pdf','Download issued signed original'));
+   else if(admin&&x.state==='numbered'){
+    const file=node('input',{class:'field',type:'file',accept:'application/pdf,.pdf','aria-label':'Signed final PDF'}),reference=node('input',{class:'field',type:'text',maxlength:'160','aria-label':'Issuance approval or void reference'});
+    r.append(link('working-copy','Open unissued working copy'),node('p',{class:'note',text:'The authorized supplier must prepare and sign a final original matching the reserved number and all reviewed fields. Upload its PDF (maximum 512 KiB). AR3D does not authenticate signatures or report to the IRP.'}),lab('Final signed PDF',file),lab('Approval / void reference',reference),btn('Issue and release signed PDF to client',()=>work(async()=>{
+     const f=file.files?.[0];if(!f||f.size<24||f.size>524288)throw Error('Select a signed PDF of at most 512 KiB');
+     if(reference.value.trim().length<8)throw Error('Enter a reviewed issuance reference');
+     if(!confirm('Confirm that this is the legally signed original, matches the stored document exactly, all applicable statutory requirements are satisfied, and may be released to this client. The issued file cannot be replaced.'))return;
+     const bytes=new Uint8Array(await f.arrayBuffer());let raw='';for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+     await api(endpoint,'POST',{tenantId,id:x.id,action:'issue',reference:reference.value.trim(),signedPdfBase64:btoa(raw),confirmed:true});await load();
+    }),true),btn('Void unused numbered copy',()=>work(async()=>{if(reference.value.trim().length<8)throw Error('Enter the accountant-approved void reason');if(!confirm('Void this unissued number? It remains permanently recorded and will not be reused.'))return;await api(endpoint,'POST',{tenantId,id:x.id,action:'void',reference:reference.value.trim(),confirmed:true});await load()}),true));
+   }
+   return r;
+  }));
+  status.textContent=admin?(d.numberingEnabled?'Approved GST numbering profile: '+d.supplier.gstin+' · series '+d.supplier.series+'. Reserve a number from an eligible purchase draft.':'New GST numbering not activated. Existing documents remain accessible.'):(d.documents.length?'Download your issued documents.':'No issued GST documents.');
+ }
+ card.append(status,body,div('formrow',btn('Refresh GST documents',()=>work(load),true),prev,next));main.append(card);work(load);
+}
 function creditGstDraftPanel(tenantId,id){
  const box=div('stack'),result=div('stack'),field=(name,maxlength)=>node('input',{class:'field',type:'text',maxlength,'aria-label':name});
  const supplierName=field('Supplier registered name',120),supplierGstin=field('Supplier GSTIN',15),supplierAddress=field('Supplier registered address',300),recipientName=field('Recipient billing name',120),recipientGstin=field('Recipient GSTIN (if registered)',15),recipientAddress=field('Recipient billing address',300),pos=field('Place of supply state code',2),sac=field('Service accounting code',6),rate=field('Reviewed GST percentage',6);
@@ -1326,9 +1383,10 @@ function creditGstDraftPanel(tenantId,id){
    const raw=rate.value.trim();if(!/^\d{1,3}(?:\.\d{1,2})?$/.test(raw))throw Error('Enter the reviewed GST percentage');
    const [w,f='']=raw.split('.'),rateBps=Number(w)*100+Number(f.padEnd(2,'0'));
    if(!confirmed.checked)throw Error('Confirm accountant-reviewed tax treatment first');
-   const d=await api('/v1/human/credits/gst-draft','POST',{tenantId,id,documentKind:kind.value,supplierName:supplierName.value.trim(),supplierGstin:supplierGstin.value.trim().toUpperCase(),supplierAddress:supplierAddress.value.trim(),recipientName:recipientName.value.trim(),recipientGstin:recipientGstin.value.trim().toUpperCase(),recipientAddress:recipientAddress.value.trim(),placeOfSupplyCode:pos.value.trim(),sac:sac.value.trim(),rateBps,reviewConfirmed:true});
+   const draft={tenantId,id,documentKind:kind.value,supplierName:supplierName.value.trim(),supplierGstin:supplierGstin.value.trim().toUpperCase(),supplierAddress:supplierAddress.value.trim(),recipientName:recipientName.value.trim(),recipientGstin:recipientGstin.value.trim().toUpperCase(),recipientAddress:recipientAddress.value.trim(),placeOfSupplyCode:pos.value.trim(),sac:sac.value.trim(),rateBps,reviewConfirmed:true};
+   const d=await api('/v1/human/credits/gst-draft','POST',draft);
    const c=d.calculation;
-   result.replaceChildren(title('DRAFT ONLY — no tax document issued','h4'),node('p',{class:'muted',text:'Recorded purchase '+d.purchase.receiptRef+' · '+d.purchase.purchasedSeconds/60+' calling minutes'}),node('p',{text:'Taxable amount '+money(c.taxablePaise)+' · total GST '+money(c.taxPaise)+' · recorded gross '+money(c.grossPaise)}),...c.components.map(x=>node('p',{text:x.kind+' '+money(x.paise)})),node('p',{class:'note',text:d.notice}));
+   result.replaceChildren(title('DRAFT ONLY — no tax document issued','h4'),node('p',{class:'muted',text:'Recorded purchase '+d.purchase.receiptRef+' · '+d.purchase.purchasedSeconds/60+' calling minutes'}),node('p',{text:'Taxable amount '+money(c.taxablePaise)+' · total GST '+money(c.taxPaise)+' · recorded gross '+money(c.grossPaise)}),...c.components.map(x=>node('p',{text:x.kind+' '+money(x.paise)})),node('p',{class:'note',text:d.notice}),gstNumberingPanel(tenantId,draft));
   }catch(e){result.replaceChildren(node('p',{class:'note',text:e.message}))}finally{busy=false;preview.disabled=false}
  });
  box.append(node('p',{class:'note',text:'Domestic regular forward-charge services only. Enter accountant-reviewed details. The draft does not assign an invoice number, save billing information, or issue a tax document.'}),div('formrow',lab('Document type',kind),lab('Supplier name',supplierName),lab('Supplier GSTIN',supplierGstin),lab('Supplier address',supplierAddress),lab('Recipient name',recipientName),lab('Recipient GSTIN',recipientGstin),lab('Recipient address',recipientAddress),lab('Place of supply state code',pos),lab('SAC',sac),lab('GST %',rate)),node('label',{},confirmed,node('span',{text:' I confirm the supplied amount includes GST and the document type, tax rate and place of supply have been reviewed for domestic regular forward-charge services.'})),preview,result);
@@ -1381,7 +1439,7 @@ function recurringSubscriptionsPanel(main,tenantId,admin){
    }else row.append(node('p',{class:'note',text:'Creation not yet confirmed. Contact billing support instead of creating another mandate.'}));
    items.push(row);
   }
-  if(d.charges.length)items.push(title('Recorded monthly payments','h4'),...d.charges.map(c=>div('card',node('p',{text:cash(c.amountPaise)+' · '+c.purchasedSeconds/60+' minutes · '+c.state}),node('p',{class:'muted',text:c.invoiceId+' · '+formatIst(c.paidAt)}),...(c.state==='credited'?[creditReceiptLink(tenantId,'purchase:'+c.id),...(admin?[refundRecoveryPanel(tenantId,c.id)]:[])]:[]))));
+  if(d.charges.length)items.push(title('Recorded monthly payments','h4'),...d.charges.map(c=>div('card',node('p',{text:cash(c.amountPaise)+' · '+c.purchasedSeconds/60+' minutes · '+c.state}),node('p',{class:'muted',text:c.invoiceId+' · '+formatIst(c.paidAt)}),...(c.state==='credited'?[creditReceiptLink(tenantId,'purchase:'+c.id),...(admin?[refundRecoveryPanel(tenantId,c.id),node('details',{},node('summary',{text:'Prepare GST document for renewal'}),creditGstDraftPanel(tenantId,c.id))]:[])]:[]))));
   if(d.hasMoreCharges)items.push(node('p',{class:'note',text:'Latest 50 payment records shown. Older recorded purchases remain in the ledger.'}));
   body.replaceChildren(...items);status.textContent=d.enabled?'Razorpay recurring checkout available. Authorization alone never grants credits.':'New recurring checkout not activated. Existing subscription records remain visible.';
  }
@@ -2190,7 +2248,7 @@ async function renderClient(id,content){
     });
    }
   },
-  wallet:section=>{if(d.role==='client_admin'){manualMinuteLedger(section,id,false,syncCredit,fn=>{walletRefresh=fn});creditTopupPanel(section,id,false);recurringSubscriptionsPanel(section,id,false);return minuteUsagePanel(section,id,false)}section.append(node('p',{class:'note',text:'Wallet and transaction details require Client Admin access.'}))},
+  wallet:section=>{if(d.role==='client_admin'){manualMinuteLedger(section,id,false,syncCredit,fn=>{walletRefresh=fn});creditTopupPanel(section,id,false);recurringSubscriptionsPanel(section,id,false);gstDocumentsPanel(section,id,false);return minuteUsagePanel(section,id,false)}section.append(node('p',{class:'note',text:'Wallet and transaction details require Client Admin access.'}))},
   properties:section=>propertyCatalogPanel(id,section,d.role),
   whatsapp:section=>whatsappFollowupPanel(id,section,d.role),
   company:section=>clientCompanySummary(id,section,d.role,d.tenant.name)
