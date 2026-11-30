@@ -21,7 +21,7 @@ The versioned opening consent identifies live speech processing and explains tha
 ## Limits and accounting
 
 - One model request per eligible customer turn.
-- Maximum 20 model requests per call, 40 across all tenants per minute, and 1,000 per UTC day.
+- Maximum 20 model requests per call, further capped at one request per 30 seconds of funded call duration; 40 across all tenants per minute, and 1,000 per UTC day.
 - Maximum four FAQ candidates and 4 KB per model request.
 - Maximum 260 Unicode characters per spoken paraphrase.
 - Maximum 80 KB of dynamic telephony audio per response and a five-second TTS request timeout.
@@ -36,6 +36,6 @@ No separate feature-enable checkbox or new provider is required. Eligible new ag
 - The existing separate `SARVAM_CONVERSATION_API_KEY`, written funding approval reference, daily cap and expiry.
 - The existing approved `SARVAM_API_KEY`, speech disclosure approval, provider funding and live-call authorization.
 
-The conversation key must be distinct from the speech key. An explicit emergency `AR3D_SEMANTIC_CONVERSATION_ENABLED=disabled` remains a safety stop. When funding or service configuration is unavailable, deterministic approved FAQ audio continues to work.
+Grounded calls require the existing Sarvam manual funding pulse to be at least INR 3.10 per 30 seconds, which reserves for one maximum-length TTS reply plus STT and model usage in each 30-second interval. The conversation key must be distinct from the speech key. An explicit emergency `AR3D_SEMANTIC_CONVERSATION_ENABLED=disabled` remains a safety stop. When funding or service configuration is unavailable, deterministic approved FAQ audio continues to work.
 
 This feature does not grant Plivo permission, create customer consent, override DND/opt-out, enable promotional routes, or authorize regulated/private customer-specific notices. Those independent gates remain mandatory.
