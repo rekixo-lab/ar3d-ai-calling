@@ -3,7 +3,7 @@
 // Only encrypted files and a PII-free signed manifest leave the ephemeral runner.
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {createReadStream} from 'node:fs';
-import {copyFileSync,lstatSync,mkdirSync,readdirSync,readFileSync,realpathSync,statSync,writeFileSync} from 'node:fs';
+import {chmodSync,copyFileSync,lstatSync,mkdirSync,readdirSync,readFileSync,realpathSync,statSync,writeFileSync} from 'node:fs';
 import {join,relative,resolve,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {openBackup,sealBackup,verifyCurrentRestore} from './backup-archive.mjs';
@@ -36,7 +36,10 @@ function filesUnder(root){
    const path=join(dir,e.name);
    if(e.isSymbolicLink())throw Error('backup_symlink_rejected');
    if(e.isDirectory())walk(path);
-   else if(e.isFile())out.push({path,name:relative(root,path).split(sep).join('/')});
+   else if(e.isFile()){
+    const s=statSync(path);if((s.mode&0o077)!==0)throw Error('backup_object_permissions_invalid');
+    out.push({path,name:relative(root,path).split(sep).join('/')});
+   }
    else throw Error('backup_special_file_rejected');
   }
  }
@@ -78,9 +81,16 @@ function copyTree(source,destination){
   const from=join(source,e.name),to=join(destination,e.name);
   if(e.isSymbolicLink())throw Error('backup_symlink_rejected');
   if(e.isDirectory())copyTree(from,to);
-  else if(e.isFile())copyFileSync(from,to);
+  else if(e.isFile()){copyFileSync(from,to);chmodSync(to,0o600)}
   else throw Error('backup_special_file_rejected');
  }
+}
+function validateR2SnapshotLayout(path){
+ const entries=readdirSync(path,{withFileTypes:true});
+ if(entries.length!==2||!entries.some(e=>e.name==='objects'&&e.isDirectory())||
+  !entries.some(e=>e.name==='archive.hmac'&&e.isFile()))throw Error('r2_snapshot_layout_invalid');
+ const manifest=statSync(join(path,'archive.hmac'));
+ if((manifest.mode&0o077)!==0)throw Error('r2_snapshot_manifest_permissions_invalid');
 }
 function writePrivate(path,bytes){
  writeFileSync(path,bytes,{flag:'wx',mode:0o600});
@@ -98,6 +108,7 @@ export async function createBackupBundle({workDirectory,bundleDirectory,key,now=
  const snapshotName=r2Snapshot(work),snapshotPath=join(work,snapshotName);
  const snapshotInfo=statSync(snapshotPath),hmacPath=join(snapshotPath,'archive.hmac');
  if(!snapshotInfo.isDirectory()||(snapshotInfo.mode&0o077)!==0)throw Error('r2_snapshot_directory_invalid');
+ validateR2SnapshotLayout(snapshotPath);
  const r2Hmac=readFileSync(hmacPath,'utf8').trim();
  if(!hex(r2Hmac)||r2Hmac!==await r2ArchiveTag(join(snapshotPath,'objects'),key))throw Error('r2_snapshot_authentication_failed');
  const createdAt=new Date(now).toISOString();
@@ -143,6 +154,7 @@ export async function verifyBackupBundle({bundleDirectory,key,verifyPair=verifyC
  const opened=openBackup(archive,key),restore=evidenceSummary(verifyPair(opened.parts));
  const snapshotPath=join(bundle,snapshotName),snapshotInfo=lstatSync(snapshotPath);
  if(snapshotInfo.isSymbolicLink()||!snapshotInfo.isDirectory()||(snapshotInfo.mode&0o077)!==0)throw Error('backup_r2_snapshot_directory_invalid');
+ validateR2SnapshotLayout(snapshotPath);
  const objects=join(snapshotPath,'objects');
  const hmac=readFileSync(privateFile(join(bundle,snapshotName,'archive.hmac'),256),'utf8').trim();
  if(hmac!==manifest.r2.archiveHmac||hmac!==await r2ArchiveTag(objects,key)||filesUnder(objects).length!==manifest.r2.objectCount)throw Error('backup_r2_authentication_failed');
