@@ -39,13 +39,13 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
  const started=now(),deadline=started+maxSeconds*1000;
  if(!int(started))invalid();
  let stream=null,request=null,seq=0,lastChunk=-1,lastFinal=-1,activeCheckpoint=null,playQueue=[],generation=0,
-  clearing=false,clearAt=0,pendingPlay=false,playing=false,questionStarted=false,blockedSpeech=false,spoken=false,
+  clearing=false,clearAt=0,pendingPlay=null,playing=false,questionStarted=false,blockedSpeech=false,spoken=false,speechAt=0,
   ending=false,endAt=0,finished=false,finishReason=null,inputBytes=0,interruptions=0,billed=null,queueDepth=0,
   lastActivity=started,checkpointDeadline=0,waitingSince=0;
  let chain=Promise.resolve();
  const plivo=x=>sendPlivo(JSON.stringify(x)),sarvam=x=>sendSarvam(JSON.stringify(x));
  const authorized=async()=>{if(finished||ending||now()>=deadline||!await authorize())throw Error('behavior_stream_scope_changed')};
- const snapshot=()=>({status:view.status,turn:view.turn,connected:!!stream&&!!request,playing,interruptions,inputAudioMs:inputBytes/8,
+ const snapshot=()=>({status:finishReason==='opted_out'?'opted_out':view.status,turn:view.turn,connected:!!stream&&!!request,playing,interruptions,inputAudioMs:inputBytes/8,
   providerBillingVerified:billed!==null,billedAudioSeconds:billed,finished,reason:finishReason});
  async function finish(reason){
   if(finished)return;
@@ -89,7 +89,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
  async function playView({questionOnly=false}={}){
   const question=view.expectedField==='faq'?'system_more':'question_'+(view.index+1);
   playQueue=questionOnly&&view.status==='awaiting_reply'?[question]:[...view.play];
-  questionStarted=false;pendingPlay=false;
+  questionStarted=false;pendingPlay=null;
   await playNext();
  }
  function interrupt(){
@@ -125,7 +125,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   if(m.event==='clearedAudio'){
    if(!clearing)return;
    clearing=false;
-   if(pendingPlay&&!spoken)await playView();return;
+   if(pendingPlay&&!spoken)await playView({questionOnly:pendingPlay==='question'});return;
   }
   if(m.event==='dtmf'){
    if(m.dtmf?.track!=='inbound'||typeof m.dtmf.digit!=='string'||!/^[0-9*#A-D]$/.test(m.dtmf.digit))invalid();
@@ -156,13 +156,14 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   if(m.event==='error')throw Error('behavior_stream_provider_error');
   if(m.event==='pong')return;
   if(m.event==='vad.speech_start'){
+   if(!spoken)speechAt=now();
    spoken=true;blockedSpeech=playing&&!pack.config.voice.bargeIn;waitingSince=0;
    if(playing&&pack.config.voice.bargeIn)interrupt();return;
   }
   if(m.event==='vad.speech_end'||m.event==='transcript.partial')return;
   if(m.event!=='transcript.final'||!int(m.utterance_idx)||m.utterance_idx>1000||typeof m.text!=='string'||m.text.length>2000||bad.test(m.text))invalid();
   if(m.utterance_idx<=lastFinal)return; // no duplicate business answer
-  lastFinal=m.utterance_idx;spoken=false;
+  lastFinal=m.utterance_idx;spoken=false;speechAt=0;
   const stop=behaviorStopRequested(m.text);
   if(stop){await recordOptOut();return endingRequest('opted_out')}
   await authorized();
@@ -180,13 +181,13 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   const kind=next.state.events.at(-1)?.kind;
   if(!questionStarted&&!['faq','end','optout'].includes(kind)){
    const question=view.expectedField==='faq'?'system_more':'question_'+(view.index+1);
-   playQueue=[question];pendingPlay=false;
-   if(clearing){pendingPlay=true;return}
+   playQueue=[question];pendingPlay=null;
+   if(clearing){pendingPlay='question';return}
    await playNext();return;
   }
   if(!await commitTurn(view.state,next.state))throw Error('behavior_stream_progress_conflict');
   view=next;questionStarted=false;
-  if(clearing){pendingPlay=true;return}
+  if(clearing){pendingPlay='full';return}
   await playView();
  }
  async function tickEvent(){
@@ -195,7 +196,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   if(ending){if(t-endAt>=5000||t>=deadline+5000)await finish(finishReason||'ended');return}
   if(t>=deadline||!stream&&t-started>5000||stream&&!request&&t-started>10000||
    clearing&&t-clearAt>3000||playing&&t>=checkpointDeadline||t-lastActivity>15000||
-   waitingSince&&t-waitingSince>15000){await endingRequest('needs_review');return}
+   spoken&&t-speechAt>15000||waitingSince&&t-waitingSince>15000){await endingRequest('needs_review');return}
   await authorized();
  }
  function enqueue(work){
