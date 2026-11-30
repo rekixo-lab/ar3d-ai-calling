@@ -548,6 +548,14 @@ try{
  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=?').get(tid,customSaved.agent_id).n,3);
  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM calling_agent_publications').get().n,0);
  await adminPage.screenshot({path:'artifacts/custom-ai-behavior-studio.png',fullPage:true});
+ await custom.getByRole('button',{name:'Open saved voice and review',exact:true}).click();
+ await custom.getByRole('heading',{name:'Saved-version voice preparation',exact:true}).waitFor();
+ await custom.getByText('Script review: awaiting independent review',{exact:true}).waitFor();
+ await custom.getByText('A different MFA-enabled Super Admin must review this saved script before audio preparation.',{exact:true}).waitFor();
+ await custom.getByLabel('Saved voice prompt',{exact:true}).selectOption('question_1');
+ await custom.getByText('Interested in a test drive?',{exact:true}).last().waitFor();
+ assert.equal(await custom.getByRole('button',{name:/Generate Sarvam MP3/}).count(),0);
+
 
 
  await adminPage.getByRole('link',{name:'Calling Setup'}).click();
