@@ -6,7 +6,7 @@ const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9
 const mobile=x=>typeof x==='string'&&/^\\+91[6-9]\\d{9}$/.test(x);
 const purpose=x=>typeof x==='string'&&/^[a-z0-9_]{3,64}$/.test(x);
 const exact=(x,keys)=>!!x&&typeof x==='object'&&!Array.isArray(x)&&
- Object.getPrototypeOf(x)===Object.prototype&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+ Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 
 export async function providerAllowsCall(binding,scope){
  if(typeof binding?.fetch!=='function'||!exact(scope,['tenantId','destination','purpose'])||
