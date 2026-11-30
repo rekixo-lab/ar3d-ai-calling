@@ -841,6 +841,10 @@ async function mfaPanel(main){
             const codes=result.recoveryCodes;
             if(!Array.isArray(codes)||codes.length!==8)throw Error('Recovery codes missing — contact administrator before relying on MFA');
             showRecoveryCodes(section,codes);
+            section.append(btn('I have saved my recovery codes — continue',async()=>{
+              try{state.me=await api('/v1/human/me');dashboard()}
+              catch(err){asError(err)}
+            }));
           }catch(err){asError(err)}
         });
         section.append(form);
