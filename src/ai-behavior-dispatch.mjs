@@ -66,7 +66,8 @@ export async function fundBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Date.no
    const old=await env.CONTROL_DB.prepare('SELECT state FROM tenant_minute_holds WHERE tenant_id=? AND job_id=?').bind(tid,id).first();
    return state(await move(db,fresh,!old&&!held.ok?'blocked':'unknown',clock())?(!old&&!held.ok?'funding_unavailable':'locked'):'locked');
   }
-  if(!await currentBehaviorJob(env,fresh,clock(),{hold:true,latest:true}))return noPost(env,fresh,clock());
+  let eligible=false;try{eligible=!!await currentBehaviorJob(env,fresh,clock(),{hold:true,latest:true})}catch{}
+  if(!eligible)return noPost(env,fresh,clock());
   return state(await move(db,fresh,'funded',clock())?'funded':'locked');
  }catch{
   try{const latest=await behaviorJob(db,tid,id);if(latest?.state==='claiming')await move(db,latest,'unknown',clock())}catch{}
@@ -86,7 +87,7 @@ export async function dispatchBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Dat
   const claim=await db.prepare("UPDATE ai_behavior_call_jobs SET state='claimed',session_id=?,updated_at=? WHERE tenant_id=? AND id=? AND state='funded' AND updated_at=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<=? AND "+sharedCapacityCount+"<=?").bind(sessionId,stamp,tid,id,j.updated_at,stamp+behaviorDeadline(j),tid,tid,settings.maxPerCompany,settings.maxConcurrent).run();
   if(claim.meta.changes!==1)return state('claim_unavailable');
   owner={...j,state:'claimed',session_id:sessionId,updated_at:stamp};
-  const inserted=await c.prepare("INSERT INTO scripted_phone_pilots(id,tenant_id,lead_id,lead_updated_at,actor_id,language,destination,caller,expires_at,phase,survey_json,created_at,provider_account_id,job_id) SELECT ?,?,?,?,?,?,?,?,?,'requested',?,?,?,? WHERE EXISTS(SELECT 1 FROM tenant_minute_holds h WHERE h.tenant_id=? AND h.job_id=? AND h.state='held' AND h.reserved_seconds=?) ON CONFLICT(tenant_id,job_id) DO NOTHING").bind(sessionId,tid,j.lead_id,j.lead_updated_at,j.actor_id,j.language,j.destination,config.caller,stamp+600000,JSON.stringify(await behaviorSessionDoc(owner,approved.pack)),iso(stamp),config.authId,id,tid,id,j.max_seconds).run();
+  const inserted=await c.prepare("INSERT INTO scripted_phone_pilots(id,tenant_id,lead_id,lead_updated_at,actor_id,language,destination,caller,expires_at,phase,survey_json,created_at,provider_account_id,job_id) SELECT ?,?,?,?,?,?,?,?,?,'requested',?,?,?,? WHERE EXISTS(SELECT 1 FROM tenant_minute_holds h WHERE h.tenant_id=? AND h.job_id=? AND h.state='held' AND h.reserved_seconds=?) ON CONFLICT(tenant_id,job_id) DO NOTHING").bind(sessionId,tid,j.lead_id,j.lead_updated_at,j.actor_id,j.language,j.destination,config.caller,stamp+behaviorDeadline(j),JSON.stringify(await behaviorSessionDoc(owner,approved.pack)),iso(stamp),config.authId,id,tid,id,j.max_seconds).run();
   if(inserted.meta.changes!==1)throw Error('session_claim_unavailable');
   const beforeSubmit=async()=>{
    const ts=clock(),fresh=await behaviorJob(db,tid,id);
