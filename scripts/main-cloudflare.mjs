@@ -34,7 +34,7 @@ export const REQUIRED_TABLES = Object.freeze({
     'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control'
   ]),
   CRM_DB: Object.freeze([
-    ...PROPERTY_TABLES,...WHATSAPP_TABLES,...INDUSTRY_CAMPAIGN_TABLES,'industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','ai_behavior_call_jobs',
+    ...PROPERTY_TABLES,...WHATSAPP_TABLES,...INDUSTRY_CAMPAIGN_TABLES,'industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','ai_behavior_call_jobs','ai_behavior_followups',
     'leads','agents','calls','site_visits','crm_audit_events',
     'lead_notes','conversation_simulations','lead_opt_out_events','lead_consent_evidence','call_campaign_drafts','call_campaign_candidates','call_intent_proposals','calling_policies','calling_clearances','calling_runs','calling_jobs','scripted_call_results','lead_staff_assignments','verified_provider_call_costs',
   ]),
@@ -89,6 +89,7 @@ export const REQUIRED_COLUMNS = Object.freeze({
     provider_manual_funding_control: Object.freeze(['id','enabled','revision','updated_by','updated_at']),
   }),
   CRM_DB: Object.freeze({
+    ai_behavior_followups:Object.freeze(['tenant_id','job_id','lead_id','kind','state','created_at','closed_at','closed_by','resolution']),
     ai_behavior_call_jobs:Object.freeze(["tenant_id","id","lead_id","agent_id","revision","config_sha256","manifest_sha256","purpose_code","max_seconds","language","destination","lead_updated_at","review_sha256","consent_ref","dnd_ref","provider_ref","provider_account_id","caller","reviewed_by","reviewed_at","review_expires_at","state","actor_id","authorized_at","release_expires_at","claimed_at","session_id","revoked_at","revoked_by","updated_at","request_id","call_uuid","hangup_at","billed_seconds","connected_seconds","reported_amount","result","result_json","verified_at"]),
     industry_notice_jobs:Object.freeze(['tenant_id','id','lead_id','snapshot_id','graph_sha256','template_id','language','delivery_mode','destination','lead_updated_at','review_sha256','consent_ref','dnd_ref','provider_ref','private_speech_ref','reviewed_by','reviewed_at','review_expires_at','state','actor_id','authorized_at','release_expires_at','claimed_at','session_id','revoked_at','revoked_by','updated_at','request_id','call_uuid','hangup_at','billed_seconds','connected_seconds','reported_amount','result','verified_at']),
     industry_dispatch_releases:Object.freeze(['tenant_id','job_id','approved_by','approval_reference','approved_at','expires_at','state','session_id','claimed_at','updated_at']),
@@ -378,6 +379,19 @@ export function checkIndustryLaunchTriggers(records){
   if(parts.some(part=>!rows.get(name)?.includes(part)))throw Error('Industry launch request safety trigger missing or invalid: '+name);
  }
 }
+export const REQUIRED_BEHAVIOR_FOLLOWUP_TRIGGERS=Object.freeze({
+ trg_behavior_followup_insert:Object.freeze(['before insert','on ai_behavior_followups',"j.state='settled'",'from lead_opt_out_events','raise(abort']),
+ trg_behavior_followup_update:Object.freeze(['before update','on ai_behavior_followups',"old.state<>'open'","new.state<>'closed'",'raise(abort']),
+ trg_behavior_followup_delete:Object.freeze(['before delete','on ai_behavior_followups','raise(abort']),
+ trg_behavior_followup_settled:Object.freeze(['after update of state','on ai_behavior_call_jobs',"old.state='receipt'","new.state='settled'",'insert into ai_behavior_followups','from lead_opt_out_events']),
+ trg_behavior_followup_note:Object.freeze(['after insert','on ai_behavior_followups','insert into lead_notes','insert into crm_audit_events']),
+ trg_behavior_followup_closed:Object.freeze(['after update of state','on ai_behavior_followups','insert into crm_audit_events'])
+});
+export function checkBehaviorFollowupTriggers(records){
+ const rows=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\s+/g,' ')]));
+ for(const [name,parts] of Object.entries(REQUIRED_BEHAVIOR_FOLLOWUP_TRIGGERS))
+  if(parts.some(part=>!rows.get(name)?.includes(part)))throw Error('Behavior followup safety trigger missing or invalid: '+name);
+}
 export const REQUIRED_BEHAVIOR_CALL_JOB_TRIGGERS=Object.freeze({
  trg_behavior_call_job_insert:Object.freeze(['before insert','on ai_behavior_call_jobs',"new.state<>'reviewed'",'from leads','raise(abort']),
  trg_behavior_call_job_update:Object.freeze(['before update','on ai_behavior_call_jobs',"old.state='claiming'","old.state='posting'","old.state='receipt'","new.review_sha256<>old.review_sha256","new.manifest_sha256<>old.manifest_sha256",'raise(abort']),
@@ -513,6 +527,7 @@ export function checkTables(tables, binding, mode) {
     if(binding==='CONTROL_DB'&&exact(CONTROL_WHATSAPP_TABLES))return 'control_whatsapp_upgrade';
     if(binding==='CONTROL_DB'&&exact(['whatsapp_dispatch_ticks']))return 'control_whatsapp_queue_upgrade';
     if(binding==='CRM_DB'){
+      if(exact(['ai_behavior_followups']))return 'crm_behavior_followup_upgrade';
       if(exact(['ai_behavior_call_jobs']))return 'crm_behavior_call_upgrade';
       if(exact(['industry_notice_jobs']))return 'crm_notice_jobs_upgrade';
       if(exact(['industry_dispatch_releases']))return 'crm_industry_dispatch_upgrade';
@@ -607,7 +622,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
     modes[binding] = state;
     if ([...messagingUpgradeStates,'control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
          'control_script_upgrade','crm_dispatch_upgrade','ready','crm_call_intent_upgrade',
-         'crm_scripted_results_upgrade','crm_industry_campaign_upgrade','crm_industry_jobs_upgrade','crm_industry_admission_upgrade','crm_industry_cdr_upgrade','crm_industry_terminal_upgrade','crm_industry_dispatch_upgrade','crm_notice_jobs_upgrade','crm_behavior_call_upgrade','control_company_change_upgrade',
+         'crm_scripted_results_upgrade','crm_industry_campaign_upgrade','crm_industry_jobs_upgrade','crm_industry_admission_upgrade','crm_industry_cdr_upgrade','crm_industry_terminal_upgrade','crm_industry_dispatch_upgrade','crm_notice_jobs_upgrade','crm_behavior_call_upgrade','crm_behavior_followup_upgrade','control_company_change_upgrade',
          'control_scripted_pilot_upgrade','control_dispatch_settings_upgrade','control_funding_settings_upgrade','control_manual_balances_upgrade','control_credit_upgrade','control_minute_ledger_upgrade','control_minute_holds_upgrade','control_provider_journal_upgrade','control_credit_purchase_upgrade','control_provider_safety_upgrade','control_provider_reserve_upgrade','control_provider_reconcile_upgrade','crm_staff_upgrade','crm_cdr_upgrade','crm_staff_cdr_upgrade'].includes(state)) {
       if (binding === 'CRM_DB') {
         const triggers = await query(id, "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_%'");
@@ -620,6 +635,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         if(names.includes('industry_dispatch_releases'))checkIndustryDispatchTriggers(triggers);
         if(names.includes('industry_notice_jobs'))checkNoticeJobTriggers(triggers);
         if(names.includes('ai_behavior_call_jobs'))checkBehaviorCallJobTriggers(triggers);
+        if(names.includes('ai_behavior_followups'))checkBehaviorFollowupTriggers(triggers);
       }
       if(binding==='CONTROL_DB'&&presentMinuteLedger(names)){
         const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_minute_ledger_%'");
@@ -685,6 +701,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         if(messagingMissingTables(state).includes(table))continue;
         if(state==='control_ai_behavior_voice_upgrade'&&['ai_behavior_reviews','ai_behavior_audio_assets'].includes(table))continue;
         if(state==='control_ai_behavior_upgrade'&&table==='ai_behavior_versions')continue;
+        if(state==='crm_behavior_followup_upgrade'&&table==='ai_behavior_followups')continue;
         if(state==='crm_behavior_call_upgrade'&&table==='ai_behavior_call_jobs')continue;
         if(state==='crm_notice_jobs_upgrade'&&table==='industry_notice_jobs')continue;
         if(state==='crm_industry_dispatch_upgrade'&&table==='industry_dispatch_releases')continue;
@@ -743,6 +760,7 @@ export function verifiedSchemaState(modes) {
   // These are whole, explicitly reviewed additive groups on the complete
   // prior Calling schema. A completed group can be resumed after a failed
   // deployment; arbitrary partial tables or unrelated upgrades still fail.
+  if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_followup_upgrade')return 'crm_behavior_followup_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_call_upgrade')return 'crm_behavior_call_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_notice_jobs_upgrade')return 'crm_notice_jobs_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_industry_dispatch_upgrade')return 'crm_industry_dispatch_upgrade';

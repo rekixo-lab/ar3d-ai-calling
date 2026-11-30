@@ -126,7 +126,11 @@ async function closeReceipt(env,j,now){
  const row=await terminal(env,j,now);
  if(!row||row.provider_call_id!==j.call_uuid||row.provider_request_id!==j.request_id||row.hangup_at!==j.hangup_at)return state('locked');
  const settled=await closeMinuteHold(env.CONTROL_DB,{tenantId:j.tenant_id,job:j.id,billedSeconds:j.billed_seconds,kind:'verified_cdr',evidenceRef:'plivo-cdr:'+j.call_uuid,now});
- return state(settled.ok&&await move(env.CRM_DB,j,'settled',now)?'settled':'locked');
+ if(!settled.ok)return state('locked');
+ // D1 meta.changes also counts the automatic follow-up/note/audit triggers.
+ // Return the identity of the exact updated job instead.
+ const done=await env.CRM_DB.prepare("UPDATE ai_behavior_call_jobs SET state='settled',updated_at=? WHERE tenant_id=? AND id=? AND state='receipt' AND updated_at=? RETURNING id").bind(Math.max(now,j.updated_at),j.tenant_id,j.id,j.updated_at).first();
+ return state(done?.id===j.id?'settled':'locked');
 }
 export async function recoverBehaviorJob(env,{tenantId:tid,jobId:id,now=Date.now(),fetcher=fetch}={}){
  const db=env.CRM_DB,j=await behaviorJob(db,tid,id);
