@@ -85,7 +85,9 @@ export function recordBehaviorStreamMetrics(doc,metrics){
  }
  if(version===2){
   const chars=metrics.ttsV4FlashCharacters+metrics.ttsV3Characters;
-  if(metrics.ttsRequests===0&&chars!==0||metrics.ttsRequests>0&&chars===0&&metrics.ttsUsageUnknown===0){
+  if(metrics.ttsRequests>20||metrics.ttsUsageUnknown>metrics.ttsRequests||
+   metrics.ttsRequests===0&&(chars!==0||metrics.ttsUsageUnknown!==0)||
+   metrics.ttsRequests>0&&(chars===0||chars>metrics.ttsRequests*260)){
    m.ttsRequests=metrics.ttsRequests;m.ttsV4FlashCharacters=metrics.ttsV4FlashCharacters;m.ttsV3Characters=metrics.ttsV3Characters;m.ttsUsageUnknown=1;
    m.llmRequests=metrics.llmRequests;m.llmInputTokens=metrics.llmInputTokens;m.llmOutputTokens=metrics.llmOutputTokens;m.llmUsageUnknown=metrics.llmUsageUnknown;
    return false;
@@ -104,7 +106,11 @@ export function parseBehaviorSession(j,row){
   JSON.stringify(b.progress?.pin)!==JSON.stringify(behaviorPin(j))||b.progress?.events?.length!==row.turn||
   !(b.claimedRecording===null||digest(b.claimedRecording))||
   m?.mode!==BEHAVIOR_CALL_MODE||m.engine!=='sarvam'||m.dispatchVersion!==1||![1,2].includes(m.costMeterVersion)||
-  !meters.every(k=>boundedMeter(m[k])))throw Error('behavior_call_session_mismatch');
+  !meters.every(k=>boundedMeter(m[k]))||
+  m.costMeterVersion===2&&(m.ttsRequests>20||m.ttsUsageUnknown>m.ttsRequests||
+   m.ttsRequests===0&&(m.ttsV4FlashCharacters+m.ttsV3Characters!==0||m.ttsUsageUnknown!==0)||
+   m.ttsRequests>0&&(m.ttsV4FlashCharacters+m.ttsV3Characters===0||m.ttsV4FlashCharacters+m.ttsV3Characters>m.ttsRequests*260)))
+  throw Error('behavior_call_session_mismatch');
  return d;
 }
 export function exactBehaviorSession(j,row){try{parseBehaviorSession(j,row);return true}catch{return false}}
@@ -176,7 +182,7 @@ export function behaviorVoiceEvidence(j,row){
   const d=m.streamMetrics;
   let timing=null;
   const version=d?.version;
-  const groundedMetrics=version===2&&[d.ttsRequests,d.ttsV4FlashCharacters,d.ttsV3Characters,d.ttsUsageUnknown].every(metricCount);
+  const groundedMetrics=version===2&&[d.ttsRequests,d.ttsV4FlashCharacters,d.ttsV3Characters,d.ttsUsageUnknown].every(metricCount)&&d.ttsRequests<=20&&d.ttsUsageUnknown<=d.ttsRequests&&(d.ttsRequests===0?d.ttsV4FlashCharacters+d.ttsV3Characters===0:d.ttsV4FlashCharacters+d.ttsV3Characters>0&&d.ttsV4FlashCharacters+d.ttsV3Characters<=d.ttsRequests*260);
   if(m.streamState==='finished'&&version===m.costMeterVersion&&(version===1||groundedMetrics)&&
    [d.recognitionReadyMs,d.firstAudioMs].every(v=>v===null||metricMs(v))&&
    [d.playbackAcks,d.responseCount,d.clearAckCount].every(metricCount)&&
