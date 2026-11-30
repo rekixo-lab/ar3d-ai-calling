@@ -885,6 +885,7 @@ test('grounded live reply consent is explicit and dynamic speech uses the same r
  assert.equal(request.output_audio_codec,'mulaw');
  assert.equal(request.speech_sample_rate,8000);
  assert.equal(request.text,text);
- const oldSemantic=await behaviorVoicePlan({...c,voice:{...c.voice,groundedRepliesVersion:undefined}});
+ const {groundedRepliesVersion,...legacyVoice}=c.voice;
+ const oldSemantic=await behaviorVoicePlan({...c,voice:legacyVoice});
  assert.match(oldSemantic.prompts[0].text,/selected public questions to find reviewed answers/);
 });
