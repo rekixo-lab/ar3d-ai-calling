@@ -329,6 +329,12 @@ function dashboard(){
  root.replaceChildren();
  const admin=state.me.superAdmin;
  state.clientSetTab=null;
+ if(admin&&state.me.securitySetupRequired){
+  root.replaceChildren(div('auth',div('card security-card',title('Secure your Super Admin account','h1'),
+   node('p',{class:'note',text:'Authenticator MFA is mandatory. Administrative features remain locked until setup is completed and recovery codes are saved.'}),
+   (async()=>{const area=div('stack');try{await mfaPanel(area)}catch(e){area.append(node('p',{class:'err',text:'Authenticator setup unavailable. Refresh after checking Worker secrets.'}))}return area})())));
+  return;
+ }
  const items=admin?[
   ['overview','Dashboard','grid','Client portfolio and calling credit position.'],
   ['clients','Clients','users','Client companies and sign-in invitations.'],
