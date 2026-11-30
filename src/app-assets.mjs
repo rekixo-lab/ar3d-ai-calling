@@ -2921,7 +2921,7 @@ function launchReadinessPanel(main){
    status.textContent=data.canClaimProductionReady?
     'Production go-live verified.':'Not yet production-ready. Plivo KYC alone is not the remaining step.';
    const engineering=table(['Required engineering / privacy gate','Readiness'],
-    data.engineering.filter(x=>x.id!=='open_conversation').map(x=>
+    data.engineering.map(x=>
      [x.label,x.ready?'Verified':'Not implemented / signed off']));
    const packs=Array.isArray(data.audioPacks)?data.audioPacks:[];
    const audio=table(['Private R2 internal test voice pack','Object metadata check'],
@@ -2943,7 +2943,7 @@ function launchReadinessPanel(main){
     ]));
    details.replaceChildren(
     title('Next steps before the first authorized Production call','h3'),nextSteps,
-    node('p',{class:'muted',text:'Agreed v1: fixed-question Smart Voice Q&A, not an open-ended streaming AI. Live two-way interruption is optional later. No API key or R2 file proves Plivo KYC or a permitted call route.'}),
+    node('p',{class:'muted',text:'Current build: fixed-question Smart Voice Q&A plus bounded Custom AI streaming with reviewed knowledge, separately funded semantic FAQ selection and deterministic consent/opt-out controls. Unrestricted free-form answer generation and live staff transfer are not implemented. A configured binding or passing CI does not prove carrier approval, live audio quality, merchant settlement or statutory GST issuance.'}),
     title('Internal pilot audio (R2, read-only)','h3'),audio,
     node('p',{class:'muted',text:'Checks private R2 object presence and size, not pronunciation, sound quality or phone readiness. Customer campaign voice packs use separate tenant folders.'}),
     title('Engineering and operator sign-off still required','h3'),engineering,
