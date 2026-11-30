@@ -112,7 +112,7 @@ const intentWords=new Map(Object.entries({
  'close':'@close','closes':'@close','closing':'@close','बंद':'@close','band':'@close'
 }));
 const filler=new Set(['please','kindly','जी','कृपया','बताइए','बताएं','बताओ','bataye','batayiye','bataiye','batao','ji']);
-const glue=new Set(['is','are','the','your','a','an','है','हैं','का','की','के','hai','hain','ka','ki','ke','आपका','आपकी','aapka','aapki','aapke','आपके']);
+const glue=new Set(['is','are','the','your','है','हैं','का','की','के','hai','hain','ka','ki','ke','आपका','आपकी','aapka','aapki','aapke','आपके']);
 const uncertain=/\b(?:not|no|never|without|except|instead|or|but|if|maybe|versus|vs|compare|cheaper|more|less|before|after|another|different)\b|(?:^|\s)(?:नहीं|नही|मत|बिना|या|लेकिन|अगर|कम|ज्यादा|पहले|बाद|nahi|nahin|mat|bina|ya|lekin|agar|kam|zyada|pehle|baad)(?=\s|$)/iu;
 const safeRetrieval=s=>valid(s)&&!privateValue.test(s)&&!behaviorReservedPhrase(s)&&!uncertain.test(s)&&!/[0-9०-९₹$€£%]/u.test(s)&&!/[;:/\\]/u.test(s);
 function knowledgeSignature(s){

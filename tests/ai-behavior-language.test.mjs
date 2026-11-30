@@ -49,7 +49,7 @@ test('opt-in bounded knowledge retrieval accepts reordered equivalent interrogat
  ];
  for(const [speech,i] of [['Please tell me where is your showroom',-1],['please showroom where is it',-1],['please showroom where',0],['showroom कहाँ है',0],['शोरूम कहाँ है',-1],['showroom कब खुलता है',1],['showroom kab open hai',1],['service cost कितना है',2]])
   assert.equal(matchBehaviorKnowledge(faq,speech),i,speech);
- for(const s of ['where is the warehouse','where is your showroom or warehouse','where is your showroom not','where is showroom 2','where is showroom after 6','when is showroom closed','where is showroom; what price','where is my password','stop calling','showroom'])assert.equal(matchBehaviorKnowledge(faq,s),-1,s);
+ for(const s of ['where is the warehouse','where is your showroom or warehouse','where is your showroom not','where is showroom 2','where is showroom A','where is showroom after 6','when is showroom closed','where is showroom; what price','where is my password','stop calling','showroom'])assert.equal(matchBehaviorKnowledge(faq,s),-1,s);
  assert.equal(matchBehaviorKnowledge([{question:'Where is your showroom?',answer:'Old.'}],'please showroom where'),-1);
  assert.equal(matchBehaviorKnowledge([...faq,{question:'showroom where',answer:'Other.'}],'please showroom where'),-1);
  assert.equal(matchBehaviorKnowledge(faq,'Where is your showroom?'),0);
