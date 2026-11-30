@@ -4,7 +4,7 @@ import {fixture,tid,at,now,admin,client,lead,configureScriptedCampaign} from './
 import {createHmac} from 'node:crypto';
 import {handleBehaviorCallJobs} from '../src/ai-behavior-jobs-routes.mjs';
 import {fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
-import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE} from '../src/ai-behavior-queue.mjs';
+import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE,prioritizeBehaviorRecovery} from '../src/ai-behavior-queue.mjs';
 import {handleScriptedPhoneCallback,finishCampaignOptOut} from '../src/scripted-phone-pilot.mjs';
 import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
@@ -664,4 +664,41 @@ test('behavior queue rejects foreign queues and bounds consumption of valid batc
   const result=await handleBehaviorQueue({queue:BEHAVIOR_TICK_QUEUE,messages},f.env,{now,run:async(env,opts)=>{called++;assert.deepEqual(opts.jobScope,{tenantId:tid,jobId:body.jobId});assert.ok(opts.maxQueries<=40);return {state:'pending'}}});
   assert.equal(called,1);assert.equal(acks,1);assert.equal(retries,2);assert.equal(result.behaviorQueue.retried,2);
  }finally{f.close()}
+});
+
+test('recovery honors an interrupted durable STOP even without a new callback and never redials',async()=>{
+ const f=fixture();try{
+  setupCallFixture(f);const {v,pack}=await approvePack(f),id=await reviewJob(f,v,pack);
+  await releaseJob(f,id);assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
+  assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async()=>Response.json({request_uuid:requestUuid},{status:202})})).state,'submitted');
+  const j=jobRow(f,id),row=()=>f.c.db.prepare('SELECT * FROM scripted_phone_pilots WHERE id=?').get(j.session_id);
+  await handleScriptedPhoneCallback(signed(f,j,'answer'),f.env,{now:now+4000});
+  // Simulate termination after a durable suppression transition, before
+  // saving the opt-out in CRM. A missing STOP marker is not sufficient.
+  const original=row(),doc=JSON.parse(original.survey_json);
+  f.c.db.prepare("UPDATE scripted_phone_pilots SET phase='suppressing' WHERE id=?").run(j.session_id);
+  const noProvider=async()=>assert.fail('no provider call before hangup');
+  const recover=()=>recoverBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+6000,fetcher:noProvider});
+  assert.equal((await recover()).state,'locked');
+  assert.notEqual(f.r.db.prepare('SELECT consent_status FROM leads WHERE id=?').get(lead).consent_status,'denied');
+  doc.phoneMeta.keypadOptOut=true;
+  f.c.db.prepare('UPDATE scripted_phone_pilots SET survey_json=? WHERE id=?').run(JSON.stringify(doc),j.session_id);
+  assert.equal((await recover()).state,'pending');assert.equal(row().phase,'declined');
+  assert.equal(f.r.db.prepare('SELECT consent_status FROM leads WHERE id=?').get(lead).consent_status,'denied');
+  assert.equal((await recover()).state,'pending');
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM lead_opt_out_events WHERE tenant_id=? AND id=?').get(tid,j.session_id).n,1);
+  await handleScriptedPhoneCallback(signed(f,j,'hangup',{Duration:'35'}),f.env,{now:now+40000});
+  assert.equal((await recoverBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+110000,fetcher:syntheticCdr})).state,'settled');
+  assert.equal(jobRow(f,id).result,'opted_out');
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_followups WHERE job_id=?').get(id).n,0);
+ }finally{f.close()}
+});
+test('queue recovery gives priority to ready closures while reserving bounded capacity for all other recovery',()=>{
+ const close=Array.from({length:12},(_,i)=>'close'+i),other=Array.from({length:12},(_,i)=>'other'+i);
+ assert.deepEqual(prioritizeBehaviorRecovery(close,other),[...close.slice(0,4),...other.slice(0,4)]);
+ assert.deepEqual(prioritizeBehaviorRecovery(close,other.slice(0,1)),[...close.slice(0,7),other[0]]);
+ assert.deepEqual(prioritizeBehaviorRecovery(close.slice(0,1),other),[close[0],...other.slice(0,7)]);
+ assert.deepEqual(prioritizeBehaviorRecovery([],other),other.slice(0,8));
+ assert.deepEqual(prioritizeBehaviorRecovery(close,[]),close.slice(0,8));
+ assert.deepEqual(prioritizeBehaviorRecovery([],[]),[]);
 });
