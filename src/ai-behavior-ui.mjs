@@ -87,7 +87,7 @@ function customBehaviorPanel(tenantId,content,companyName=''){
  function defaultConfig(){
   return {schemaVersion:1,category:'',purpose:'',name:'AI Assistant',mode:'interactive',language:'hi-en',
    greeting:'नमस्ते, मैं आपकी कंपनी की AI सहायक हूँ।',information:'',questions:[{...blankQuestion('interest'),text:'क्या आप जानकारी लेना चाहेंगे?',type:'yes_no'}],
-   faq:[],closing:'धन्यवाद।',voice:{delivery:'hybrid',speaker:'default',style:'friendly',pace:0.95,pauseMs:450,bargeIn:true,...(companyName?{consentCompany:companyName}:{})}};
+   faq:[],closing:'धन्यवाद।',voice:{delivery:'hybrid',speaker:'default',style:'friendly',pace:0.95,pauseMs:450,bargeIn:true,prosodyVersion:1,...(companyName?{consentCompany:companyName}:{})}};
  }
  function appendQuestion(q){
   const box=div('card'),heading=title('Question','h4'),id=field('Question field',40),prompt=area('Question text',250,2);
