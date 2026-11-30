@@ -98,7 +98,7 @@ try{
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_flow_snapshots').get().n,1);
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_flow_preview_reviews').get().n,0);
   await page.getByRole('button',{name:'Request production configuration review',exact:true}).click();
-  await page.getByText('Production configuration review: requested. Customer calling is not enabled.',{exact:true}).waitFor();
+  await page.getByText('Production configuration review: requested. Separate audio and calling authorizations apply.',{exact:true}).waitFor();
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM school_audio_preparations').get().n,0);
 
 
@@ -483,6 +483,31 @@ try{
  await adminPage.getByText('Paid generation disabled until separately funded TTS configuration is reviewed.',{exact:true}).waitFor();
  assert.equal(await adminPage.getByRole('button',{name:'Generate one reviewed School audio pack',exact:true}).count(),0);
  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM school_audio_preparations').get().n,0);
+
+ // Exercise the actual Super Admin AI Behavior editor with an existing client.
+ await adminPage.getByRole('link',{name:'AI Behavior',exact:true}).click();
+ const behavior=adminPage.locator('#behavior');
+ await behavior.getByLabel('AI Behavior client',{exact:true}).selectOption(tid);
+ await behavior.getByRole('button',{name:'Open client AI Behavior',exact:true}).click();
+ await behavior.getByRole('heading',{name:'AI Behavior Studio',exact:true}).waitFor();
+ await behavior.getByLabel('New AI template',{exact:true}).selectOption('finance_due_notice_v1');
+ await behavior.getByRole('button',{name:'Create AI draft',exact:true}).click();
+ await behavior.getByLabel('Agent name',{exact:true}).waitFor();
+ // Wait for creation rather than accidentally editing the earlier School draft.
+ await behavior.getByLabel('Saved AI agent drafts',{exact:true}).locator('option:checked').filter({hasText:'Finance / NBFC Due Notice'}).waitFor({state:'attached'});
+ await behavior.getByLabel('Agent name',{exact:true}).fill('Fictional finance information agent');
+ await behavior.getByRole('button',{name:'Save AI draft',exact:true}).click();
+ await behavior.getByText('Draft saved (revision 2). It is still not published or callable.',{exact:true}).waitFor();
+ const financeDraft=f.c.db.prepare("SELECT name,revision,status FROM ai_flow_definitions WHERE tenant_id=? AND template_id='finance_due_notice_v1'").get(tid);
+ assert.equal(financeDraft.name,'Fictional finance information agent');
+ assert.equal(financeDraft.revision,2);assert.equal(financeDraft.status,'draft');
+ assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM calling_agent_publications').get().n,0);
+ await behavior.getByRole('button',{name:'Freeze draft for simulation review',exact:true}).click();
+ await behavior.getByRole('heading',{name:'Independent frozen-version review',exact:true}).waitFor();
+ await behavior.getByLabel('Fictional conversation answers',{exact:true}).fill('');
+ await behavior.getByRole('button',{name:'Rehearse frozen version (no calls)',exact:true}).click();
+ await behavior.getByText('Simulation only · simulated_complete · Draft r2',{exact:true}).waitFor();
+ await adminPage.screenshot({path:'artifacts/super-admin-ai-behavior.png',fullPage:true});
 
  await adminPage.getByRole('link',{name:'Calling Setup'}).click();
  assert.equal(await adminPage.getByRole('combobox',{name:'Recorded prompt language'}).inputValue(),'en');
