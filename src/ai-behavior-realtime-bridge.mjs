@@ -32,12 +32,12 @@ export function behaviorRealtimeRecognitionURL(language){
   url.searchParams.set(k,v);
  return url.toString();
 }
-export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSeconds,authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,now=Date.now}){
+export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSeconds,authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,now=Date.now,deadlineAt=null}){
  if(pack?.config?.voice?.delivery!=='live'||pack.config.voice.streamAudio!=='mulaw8k'||!uuid(callId)||!id(accountId)||
   !Number.isInteger(maxSeconds)||maxSeconds<90||maxSeconds>600||![authorize,readClip,commitTurn,recordOptOut,sendPlivo,sendSarvam,onFinish,now].every(f=>typeof f==='function'))invalid();
  let view=await beginBehaviorCall(pack);
- const started=now(),deadline=started+maxSeconds*1000;
- if(!int(started))invalid();
+ const started=now(),deadline=Math.min(started+maxSeconds*1000,deadlineAt??Infinity);
+ if(!int(started)||deadlineAt!==null&&(!int(deadlineAt)||deadlineAt<=started))invalid();
  let stream=null,request=null,seq=0,lastChunk=-1,lastFinal=-1,activeCheckpoint=null,playQueue=[],generation=0,
   clearing=false,clearAt=0,pendingPlay=null,playing=false,questionStarted=false,blockedSpeech=false,spoken=false,speechAt=0,
   ending=false,endAt=0,finished=false,finishReason=null,inputBytes=0,interruptions=0,billed=null,queueDepth=0,
@@ -45,7 +45,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
  let chain=Promise.resolve();
  const plivo=x=>sendPlivo(JSON.stringify(x)),sarvam=x=>sendSarvam(JSON.stringify(x));
  const authorized=async()=>{if(finished||ending||now()>=deadline||!await authorize())throw Error('behavior_stream_scope_changed')};
- const snapshot=()=>({status:finishReason==='opted_out'?'opted_out':view.status,turn:view.turn,connected:!!stream&&!!request,playing,interruptions,inputAudioMs:inputBytes/8,
+ const snapshot=()=>({status:finishReason==='opted_out'?'opted_out':view.status,turn:view.turn,carrierStarted:!!stream,connected:!!stream&&!!request,playing,interruptions,inputAudioMs:inputBytes/8,
   providerBillingVerified:billed!==null,billedAudioSeconds:billed,finished,reason:finishReason});
  async function finish(reason){
   if(finished)return;
@@ -216,6 +216,6 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
  }
  return Object.freeze({
   onPlivo:raw=>enqueue(()=>plivoEvent(raw)),onSarvam:raw=>enqueue(()=>sarvamEvent(raw)),
-  tick:()=>enqueue(tickEvent),stop:()=>enqueue(()=>endingRequest('ended')),snapshot
+  tick:()=>enqueue(tickEvent),stop:()=>enqueue(()=>endingRequest('ended')),abort:()=>enqueue(()=>finish('needs_review')),snapshot
  });
 }

@@ -587,7 +587,7 @@ try{
  await custom.getByText('Custom behavior version 2 saved. No live calls enabled.',{exact:true}).waitFor();
  await custom.getByRole('button',{name:'Open saved voice and review',exact:true}).click();
  await custom.getByText(/Stream-ready G\.711 mu-law, 8 kHz mono/).waitFor();
- await custom.getByText(/Approved telephony audio is prepared for the future streaming adapter/).waitFor();
+ await custom.getByText(/Complete approved telephony audio can be selected in Custom AI calling campaigns/).waitFor();
 
 
 

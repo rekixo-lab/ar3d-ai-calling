@@ -20,13 +20,15 @@ export const behaviorReviewDigest=j=>sha256hex('ar3d:behavior-call-review:v1:'+J
 ]));
 export const behaviorPin=j=>({tenantId:j.tenant_id,agentId:j.agent_id,revision:j.revision,configDigest:j.config_sha256,manifestDigest:j.manifest_sha256});
 const staticUnsafe=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\{\{|\$\{|\b(?:otp|password|cvv|aadhaar|aadhar|pin number|account number|card number|diagnosis|patient record)\b|ओटीपी|पासवर्ड|आधार/iu;
+// Initial production streaming lane deliberately fits the 50-query D1 ceiling.
+export const REALTIME_CALL_SECONDS=90;
+export const realtimeBehaviorPack=p=>p?.config?.voice?.delivery==='live'&&p.config.voice.streamAudio==='mulaw8k';
+export const realtimeBudgetOkay=c=>c?.sarvam?.currency==='INR'&&c.sarvam.pulseMicros>=289100;
 export async function validatePublicCallPack(pack){
  const c=pack.config;
  const texts=[c.greeting,c.information,c.closing,...(c.voice.consentCompany?[c.voice.consentCompany]:[]),...c.questions.flatMap(q=>[q.text,...q.choices,...q.rules.flatMap(r=>[r.equals,r.reply])]),...c.faq.flatMap(f=>[f.question,f.answer,...(f.aliases||[])])];
  if(texts.some(s=>staticUnsafe.test(s)))throw Error('behavior_public_static_script_required');
- // The first production adapter uses reviewed static audio and recorded-answer
- // recognition. Do not imply live synthesis or streaming barge-in is active.
- if(c.voice.delivery==='live')throw Error('behavior_live_stream_not_connected');
+ if(c.voice.delivery==='live'&&(!realtimeBehaviorPack(pack)||!c.voice.consentCompany||c.voice.streamConsentVersion!==1||c.mode==='announcement'))throw Error('behavior_realtime_requires_reviewed_consent_and_questions');
  await beginBehaviorCall(pack);
  return pack;
 }
@@ -34,6 +36,7 @@ export async function currentBehaviorPack(env,j,{latest=false}={}){
  const pin=behaviorPin(j);
  const pack=await readApprovedBehaviorPack(env,{tenantId:pin.tenantId,agentId:pin.agentId,revision:pin.revision,configDigest:pin.configDigest,manifestDigest:pin.manifestDigest,requireLatest:latest});
  if((pack.config.language==='en'?'en':'hi')!==j.language)throw Error('behavior_job_language_changed');
+ if(realtimeBehaviorPack(pack)&&j.max_seconds!==REALTIME_CALL_SECONDS)throw Error('behavior_realtime_duration_invalid');
  return validatePublicCallPack(pack);
 }
 export function isBehaviorCallSession(row){
@@ -55,7 +58,7 @@ export function parseBehaviorSession(j,row){
 export function exactBehaviorSession(j,row){try{parseBehaviorSession(j,row);return true}catch{return false}}
 export async function behaviorSessionDoc(j,pack){
  const start=await beginBehaviorCall(pack);
- return {behavior:{reviewSha256:j.review_sha256,progress:start.state,claimedRecording:null},phoneMeta:{mode:BEHAVIOR_CALL_MODE,dispatchVersion:1,engine:'sarvam',costMeterVersion:1,...Object.fromEntries(meters.map(k=>[k,0]))}};
+ return {behavior:{reviewSha256:j.review_sha256,progress:start.state,claimedRecording:null},phoneMeta:{mode:BEHAVIOR_CALL_MODE,dispatchVersion:1,engine:'sarvam',costMeterVersion:1,...Object.fromEntries(meters.map(k=>[k,0])),...(realtimeBehaviorPack(pack)?{streamState:'ready'}:{})}};
 }
 export const behaviorDeadline=j=>j.max_seconds*1000+25000;
 export async function currentBehaviorJob(env,j,now,{hold=false,session=false,latest=false,pack=false}={}){
@@ -68,8 +71,9 @@ export async function currentBehaviorJob(env,j,now,{hold=false,session=false,lat
  const t=await control.prepare("SELECT t.display_name FROM tenants t JOIN human_users u ON u.id=? JOIN human_users r ON r.id=? WHERE t.id=? AND t.status='active' AND t.storage_mode='shared' AND "+industryActorPredicate+" AND r.status='active' AND r.global_role='super_admin' AND EXISTS(SELECT 1 FROM human_mfa_settings m WHERE m.user_id=r.id AND m.enabled_at IS NOT NULL)").bind(j.actor_id,j.reviewed_by,j.tenant_id).first();
  if(!t||typeof t.display_name!=='string'||!t.display_name.trim()||t.display_name.length>160||/[\u0000-\u001f\u007f]/u.test(t.display_name))return null;
  const gate=await campaignDispatchInterlock(control);if(gate.paused||gate.providerBlocked)return null;
+ let h=null;
  if(hold){
-  const h=await control.prepare("SELECT h.reserved_seconds FROM tenant_minute_holds h JOIN provider_cost_reservations p ON p.tenant_id=h.tenant_id AND p.job_id=h.job_id WHERE h.tenant_id=? AND h.job_id=? AND h.state='held' AND h.reserved_seconds=p.reserved_seconds").bind(j.tenant_id,j.id).first();
+  h=await control.prepare("SELECT h.reserved_seconds,p.sarvam_currency,p.sarvam_micros FROM tenant_minute_holds h JOIN provider_cost_reservations p ON p.tenant_id=h.tenant_id AND p.job_id=h.job_id WHERE h.tenant_id=? AND h.job_id=? AND h.state='held' AND h.reserved_seconds=p.reserved_seconds").bind(j.tenant_id,j.id).first();
   if(h?.reserved_seconds!==j.max_seconds)return null;
  }
  if(session){
@@ -79,6 +83,7 @@ export async function currentBehaviorJob(env,j,now,{hold=false,session=false,lat
  const approved=pack||latest?await currentBehaviorPack(env,j,{latest}):null;
  const company=t.display_name.normalize('NFC').trim();
  if(approved?.config.voice.consentCompany!==undefined&&approved.config.voice.consentCompany!==company)return null;
+ if(hold&&realtimeBehaviorPack(approved)&&(h.sarvam_currency!=='INR'||h.sarvam_micros<j.max_seconds/30*289100))return null;
  return {company,pack:approved};
 }
 export async function behaviorTerminalOutcome(env,j,row){

@@ -4,7 +4,8 @@ import {fixture,tid,at,now,admin,client,lead,configureScriptedCampaign} from './
 import {createHmac} from 'node:crypto';
 import {handleBehaviorCallJobs} from '../src/ai-behavior-jobs-routes.mjs';
 import {fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
-import {handleScriptedPhoneCallback} from '../src/scripted-phone-pilot.mjs';
+import {handleScriptedPhoneCallback,finishCampaignOptOut} from '../src/scripted-phone-pilot.mjs';
+import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
 import {handleAiBehaviorVoiceRequest,readApprovedBehaviorPack,readPinnedBehaviorPrompt} from '../src/ai-behavior-voice-routes.mjs';
 import {behaviorVoicePlan,sarvamSpeechRequest} from '../src/ai-behavior-voice-plan.mjs';
@@ -60,6 +61,7 @@ test('speech plan pins the same voice, typed replies, FAQs and system prompts; n
  const c={...config,mode:'conversational',language:'hi-en',questions:[q],faq:[{question:'Hours?',answer:'Ten to six.'}]};
  const p=await behaviorVoicePlan(c);
  assert.equal(p.voice.model,'bulbul:v4-flash');assert.equal(p.voice.speaker,'simran_enhi_customer');
+ assert.equal(p.prompts[0].estimatedMicros,p.prompts[0].text.length*2360);
  assert.deepEqual(p.prompts.map(x=>x.id),['greeting','information','question_1','question_1_reply_1','faq_1','closing','system_optout','system_retry','system_unknown','system_more']);
  for(const prompt of p.prompts){const r=sarvamSpeechRequest(prompt,p.voice);assert.equal(r.speaker,p.voice.speaker);assert.equal(r.pace,0.95);assert.equal(r.output_audio_codec,'mp3');assert.equal(r.text,prompt.text)}
  const old=await behaviorVoicePlan({...config,voice:{...config.voice,speaker:'shubh'}});
@@ -453,5 +455,141 @@ test('telephony audio generation uses raw mu-law and the same funded one-request
   assert.equal((await call(f,v,op,'POST',quote(v,p),admin,{fetcher})).status,409);
   assert.equal(requests,1);assert.equal(sarvam(await balance(f)).usedMicros,cost);
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM tenant_minute_holds').get().n,0);
+ }finally{f.close()}
+});
+
+const liveConfig={...interactiveConfig,voice:{...interactiveConfig.voice,delivery:'live',streamAudio:'mulaw8k',streamConsentVersion:1}};
+class SocketFixture{
+ constructor(){this.sent=[];this.listeners=new Map();this.closed=false;this.accepted=false}
+ addEventListener(event,fn){const f=this.listeners.get(event)||[];f.push(fn);this.listeners.set(event,f)}
+ accept(){this.accepted=true}
+ send(raw){assert.equal(this.closed,false);this.sent.push(JSON.parse(raw))}
+ emit(event,data){for(const f of this.listeners.get(event)||[])f(event==='message'?{data:JSON.stringify(data)}:{code:1000})}
+ close(){if(!this.closed){this.closed=true;this.emit('close')}}
+}
+async function until(predicate,label){
+ for(let i=0;i<300;i++){if(predicate())return;await new Promise(r=>setTimeout(r,2))}
+ assert.fail('Timed out: '+label)
+}
+function streamRequest(f,url,{valid=true,signWss=false}={}){
+ const u=new URL(url.replace(/^wss:/,'https:')),pairs=[...u.searchParams].sort(([a],[b])=>a<b?-1:a>b?1:0);
+ const nonce='synthetic-stream-upgrade-nonce',origin=signWss?u.origin.replace('https:','wss:'):u.origin;
+ const sig=createHmac('sha256',f.env.PLIVO_AUTH_TOKEN).update(origin+u.pathname+'?'+pairs.map(([k,v])=>k+'='+v).join('&')+'.'+nonce).digest('base64');
+ return new Request(u,{headers:{Upgrade:'websocket',...(valid?{'X-Plivo-Signature-V3':sig,'X-Plivo-Signature-V3-Nonce':nonce}:{})}});
+}
+async function approvedLivePack(f){
+ const v=await create(f,liveConfig),status=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
+ const intro=status.prompts.find(p=>p.id==='system_consent');
+ assert.match(intro.text,/लाइव सर्वम ए आई/);assert.match(intro.text,/जब ए आई बोल रही हो/);
+ const wav=telephonyAudioPreview(syntheticMulaw),headers={headers:{'x-behavior-digest':v.digest,'content-type':'audio/wav'}};
+ for(const p of status.prompts){
+  const st=await expect(await call(f,v,'/prompts/'+p.id+'/upload','POST',wav,admin,headers),201);
+  await expect(await call(f,v,'/prompts/'+p.id+'/review','POST',listened(st.prompts.find(x=>x.id===p.id).asset),reviewer),200);
+ }
+ return {v,pack:await readApprovedBehaviorPack(f.env,{tenantId:tid,agentId:v.id,revision:v.revision})};
+}
+async function liveFixture(f){
+ setupCallFixture(f);const {v,pack}=await approvedLivePack(f);
+ const selected=await expect(await jobReq(f,{action:'pack',agentId:v.id,revision:v.revision}),200);
+ assert.equal(selected.deliveryMode,'realtime');assert.equal(selected.maxSeconds,90);
+ assert.equal((await jobReq(f,reviewData(v,pack))).status,409);
+ const r=await expect(await jobReq(f,reviewData(v,pack,{maxSeconds:90})),201),id=r.jobIds[0];
+ assert.equal((await jobReq(f,{action:'start',jobIds:[id],confirmDialing:true},clientActor,now+1000)).status,409);
+ f.env.AR3D_SARVAM_BUDGET_PULSE_MICROS='306800';
+ await releaseJob(f,id);
+ assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
+ assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async(url,o)=>{
+  assert.equal(JSON.parse(o.body).time_limit,90);return Response.json({request_uuid:requestUuid},{status:202})
+ }})).state,'submitted');
+ const j=jobRow(f,id),row=()=>f.c.db.prepare('SELECT * FROM scripted_phone_pilots WHERE id=?').get(j.session_id),doc=()=>JSON.parse(row().survey_json);
+ const answer=await handleScriptedPhoneCallback(signed(f,j,'answer'),f.env,{now:now+4000});
+ const intro=clipURLs(await answer.text())[0];assert.match(intro,/system_consent\.wav/);
+ const played=await handleScriptedPhoneCallback(new Request(intro),f.env,{now:now+4500});assert.equal(played.headers.get('content-type'),'audio/wav');
+ assert.deepEqual(new Uint8Array(await played.arrayBuffer()),telephonyAudioPreview(syntheticMulaw));
+ assert.equal(doc().phoneMeta.streamState,'ready');
+ const consent=await handleScriptedPhoneCallback(signed(f,j,'behavior-consent',{Digits:'1'}),f.env,{now:now+5000}),xml=await consent.text();
+ assert.match(xml,/<Stream bidirectional="true" audioTrack="inbound"/);assert.doesNotMatch(xml,/<Record/);
+ const url=xml.match(/<Stream[^>]*>([^<]+)<\/Stream>/)[1].replaceAll('&amp;','&');
+ assert.equal(doc().phoneMeta.streamState,'offered');
+ assert.equal((await handleScriptedPhoneCallback(streamRequest(f,url,{valid:false}),f.env,{now:now+5500})).status,403);
+ const invalid=new URL(url);invalid.searchParams.set('token','0'.repeat(64));
+ assert.equal((await handleScriptedPhoneCallback(streamRequest(f,invalid.href),f.env,{now:now+5500})).status,403);
+ assert.equal(doc().phoneMeta.streamState,'offered');
+ assert.doesNotMatch(await (await handleScriptedPhoneCallback(signed(f,j,'behavior-turn/0',{RecordingID:'not-a-stream'}),f.env,{now:now+5600,fetcher:async()=>assert.fail('live session cannot use recorded STT')})).text(),/<Record/);
+ let clock=now+6000,requests=0,tick=null;const plivo=new SocketFixture(),sarvam=new SocketFixture();
+ const phone={authId:f.env.PLIVO_AUTH_ID,token:f.env.PLIVO_AUTH_TOKEN,caller:f.env.AR3D_PLIVO_CALLER_NUMBER,origin};
+ const opts={now:clock,clock:()=>clock,finishOptOut:finishCampaignOptOut,makePair:()=>[{},plivo],upgrade:()=>({status:101}),
+  schedule:fn=>{tick=fn;return 1},unschedule:()=>{tick=null},fetcher:async(u,o)=>{
+   requests++;assert.match(u,/^https:\/\/api\.sarvam\.ai\/speech-to-text-realtime\/ws\?/);
+   assert.equal(o.headers.Upgrade,'websocket');assert.equal(o.headers['api-subscription-key'],f.env.SARVAM_API_KEY);
+   return {status:101,webSocket:sarvam}
+  }};
+ const upgraded=await handleBehaviorStreamUpgrade(streamRequest(f,url,{signWss:true}),f.env,phone,j.session_id,opts);
+ assert.equal(upgraded.status,101);assert.equal(requests,0);
+ assert.equal(doc().phoneMeta.streamState,'claimed');assert.equal(doc().phoneMeta.sttDurationUnknown,1);
+ assert.equal((await handleBehaviorStreamUpgrade(streamRequest(f,url),f.env,phone,j.session_id,opts)).status,403);
+ const streamId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+ let seq=0;
+ const sendPlivo=(event,extra={})=>plivo.emit('message',{event,streamId,sequenceNumber:++seq,...extra});
+ const sendSarvam=(event,extra={})=>sarvam.emit('message',{event,...extra});
+ sendPlivo('start',{start:{callId:callUuid,accountId:f.env.PLIVO_AUTH_ID,streamId,tracks:['inbound'],mediaFormat:{encoding:'audio/x-mulaw',sampleRate:8000}}});
+ await until(()=>sarvam.accepted,'one Sarvam connection');assert.equal(requests,1);
+ const checkpoint=()=>plivo.sent.filter(x=>x.event==='checkpoint').at(-1)?.name;
+ sendSarvam('session.begin',{request_id:'synthetic-realtime-stt'});
+ await until(()=>!!checkpoint(),'greeting');
+ const next=async()=>{const before=checkpoint();sendPlivo('playedStream',{name:before});await until(()=>checkpoint()!==before,'next reviewed audio checkpoint')};
+ await next();
+ return {id,j,row,doc,plivo,sarvam,sendPlivo,sendSarvam,checkpoint,next,requests:()=>requests,tick:ms=>{clock+=ms;tick?.()},setClock:v=>{clock=v}};
+}
+test('actual funded realtime job consent upgrade connects one provider, interrupts, commits and settles verified outcome',async()=>{
+ const f=fixture();try{
+  const s=await liveFixture(f);
+  s.sendPlivo('media',{media:{track:'inbound',chunk:1,payload:btoa(String.fromCharCode(...syntheticMulaw))}});
+  await until(()=>s.sarvam.sent.some(x=>x.event==='audio_input'),'inbound audio forwarded');
+  const q1=s.checkpoint();
+  s.sendSarvam('vad.speech_start');
+  await until(()=>s.plivo.sent.at(-1)?.event==='clearAudio','interruption');
+  s.sendSarvam('transcript.partial',{text:'हाँ'});
+  s.sendSarvam('transcript.final',{utterance_idx:0,text:'हाँ जी।'});
+  await until(()=>s.row().turn===1,'durable first reply');
+  s.sendPlivo('playedStream',{name:q1});s.sendPlivo('clearedAudio');
+  await until(()=>s.checkpoint()!==q1,'next question after cleared audio');
+  const q2=s.checkpoint();
+  s.sendSarvam('vad.speech_start');
+  await until(()=>s.plivo.sent.at(-1)?.event==='clearAudio','second interruption');
+  s.sendSarvam('transcript.final',{utterance_idx:1,text:'Model A'});
+  await until(()=>s.row().turn===2,'durable second reply');
+  s.sendPlivo('clearedAudio');
+  await until(()=>s.checkpoint()!==q2,'approved rule reply');
+  await s.next();
+  s.sendPlivo('playedStream',{name:s.checkpoint()});
+  await until(()=>s.sarvam.sent.some(x=>x.event==='end'),'provider graceful end');
+  s.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0.1});
+  await until(()=>s.doc().phoneMeta.streamState==='finished','durable billing evidence');
+  assert.equal(s.row().phase,'completed');assert.equal(s.doc().phoneMeta.sttDurationUnknown,0);
+  assert.equal(s.doc().phoneMeta.sttRoundedSeconds,1);assert.equal(s.doc().phoneMeta.streamInterruptions,2);assert.equal(s.requests(),1);
+  assert.equal(s.plivo.closed,true);assert.equal(s.sarvam.closed,true);
+  const ended=await handleScriptedPhoneCallback(signed(f,s.j,'hangup',{Duration:'35'}),f.env,{now:now+40000});assert.equal(ended.status,204);
+  const settled=await recoverBehaviorJob(f.env,{tenantId:tid,jobId:s.id,now:now+110000,fetcher:syntheticCdr});
+  assert.equal(settled.state,'settled');const job=jobRow(f,s.id);
+  assert.equal(job.result,'callback_requested');assert.equal(JSON.parse(job.result_json).fields.model,'Model A');
+  assert.equal(f.r.db.prepare('SELECT kind FROM ai_behavior_followups WHERE job_id=?').get(s.id).kind,'callback');
+ }finally{f.close()}
+});
+test('realtime STOP persists after revocation; missing matching provider duration retains the full cost reserve',async()=>{
+ const f=fixture();try{
+  const s=await liveFixture(f);
+  await expect(await jobReq(f,{action:'revoke',jobId:s.id},clientActor,now+7000),200);
+  s.sendSarvam('transcript.final',{utterance_idx:0,text:'Please do not call me again.'});
+  await until(()=>s.row().phase==='declined','durable opt-out');
+  assert.equal(f.r.db.prepare('SELECT consent_status FROM leads WHERE id=?').get(lead).consent_status,'denied');
+  await until(()=>s.sarvam.sent.some(x=>x.event==='end'),'stop provider');
+  s.sendSarvam('session.end',{request_id:'wrong-session',audio_duration_s:0});
+  await until(()=>s.doc().phoneMeta.streamState==='finished','unknown billing retained');
+  assert.equal(s.doc().phoneMeta.sttDurationUnknown,1);
+  const ended=await handleScriptedPhoneCallback(signed(f,s.j,'hangup',{Duration:'35'}),f.env,{now:now+40000});assert.equal(ended.status,204);
+  assert.equal((await recoverBehaviorJob(f.env,{tenantId:tid,jobId:s.id,now:now+110000,fetcher:syntheticCdr})).state,'settled');
+  assert.equal(jobRow(f,s.id).result,'opted_out');
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_followups WHERE job_id=?').get(s.id).n,0);
  }finally{f.close()}
 });

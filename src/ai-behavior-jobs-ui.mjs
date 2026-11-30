@@ -29,7 +29,7 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
   pack=null;packInfo.replaceChildren();
   const r=await api(base,'POST',{tenantId,action:'pack',agentId:v.id,revision:v.revision});
   if(!connected()||r.id!==v.id||r.revision!==v.revision||r.configDigest!==v.digest||r.reviewReady!==true)throw Error('Voice package changed.');
-  pack=r;status.textContent='Exact saved script and approved audio package verified. No calls started.';
+  pack=r;if(pack.deliveryMode==='realtime')seconds.value='90';status.textContent='Exact saved script and approved audio package verified. No calls started.';
  }),true);
  const review=btn('Review selected custom recipients',()=>work(async()=>{
   if(!pack||!selectedLeads.size||selectedLeads.size>50||!attest.checked||!purpose.value.trim()||consent.value.trim().length<4||dnd.value.trim().length<4||provider.value.trim().length<10)throw Error('Verify the package, select up to 50 contacts, and enter actual consent, DND and carrier approval evidence.');
@@ -54,8 +54,10 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
   if(!state){checkPack.disabled=true;review.disabled=true;return}
   checkPack.disabled=!versions.value;
   review.disabled=!pack;
+  for(const option of seconds.options)option.disabled=pack?.deliveryMode==='realtime'&&option.value!=='90';
+  if(pack?.deliveryMode==='realtime')seconds.value='90';
   packInfo.replaceChildren();
-  if(pack)packInfo.append(node('p',{class:'note',text:pack.category+' · '+pack.purpose+' · '+pack.mode+' · '+pack.prompts+' approved audio prompts'}),node('p',{class:'muted',text:'Script r'+pack.revision+' · Audio '+pack.manifestDigest.slice(0,12)}));
+  if(pack)packInfo.append(node('p',{class:'note',text:pack.category+' · '+pack.purpose+' · '+pack.mode+' · '+(pack.deliveryMode==='realtime'?'Real-time voice · 90-second initial limit':'Recorded voice')+' · '+pack.prompts+' approved audio prompts'}),node('p',{class:'muted',text:'Script r'+pack.revision+' · Audio '+pack.manifestDigest.slice(0,12)}));
   leads.replaceChildren();
   if(admin){
    for(const l of state.leads){
@@ -127,7 +129,7 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
    lab('Custom calling review expiry',expiry),node('label',{class:'row'},[attest,'I reviewed this exact public/static script and audio, and verified current purpose-specific consent, DND and provider route authorization for every selected recipient. No private customer data will be spoken.']),review);
  }
  body.append(status,jobs,refresh);body.hidden=true;
- card.append(title('Custom AI calling campaigns','h3'),node('p',{class:'note',text:'Use an independently reviewed custom AI with its complete approved audio package. Calls use consent, shared credits and recorded Sarvam answers. Live streaming, private dynamic records and automatic human transfer are not connected in this path.'}),open,body);
+ card.append(title('Custom AI calling campaigns','h3'),node('p',{class:'note',text:'Use an independently reviewed custom AI with its complete approved audio package. Calls use consent and shared credits. Approved MP3 packages use recorded answers; reviewed G.711 packages use a bounded real-time connection (90 seconds). Actual provider telephone acceptance still needs verification. Private dynamic records and automatic human transfer remain separate.'}),open,body);
  content.append(card);
 }
 `;

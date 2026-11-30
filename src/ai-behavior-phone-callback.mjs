@@ -5,6 +5,9 @@ import {behaviorJob,parseBehaviorSession,exactBehaviorSession,currentBehaviorJob
 import {inspectBehaviorCall,advanceBehaviorCall} from './ai-behavior-call-runtime.mjs';
 import {readBehaviorPackPrompt} from './ai-behavior-voice-routes.mjs';
 import {behaviorConsentText} from './ai-behavior-voice-plan.mjs';
+import {telephonyAudioPreview} from './ai-behavior-telephony-audio.mjs';
+import {realtimeBehaviorPack} from './ai-behavior-jobs-common.mjs';
+import {behaviorStreamOffer} from './ai-behavior-stream-host.mjs';
 import {ANSWER_MAX_BYTES,answerContentType,readBoundedBytes,supportsAnswerAudio,speechFailureCode,transcribeSarvamRecordedAnswer} from './scripted-speech.mjs';
 import {recordProviderFault,providerFaultBlocked} from './provider-safety.mjs';
 import {signalProviderThrottle} from './capacity-signals.mjs';
@@ -46,7 +49,7 @@ async function mediaURL(config,row,c,id,now){
  const expires=Math.min(now+60000,c.deadline);
  if(!uuid(row.provider_call_id)||expires<=now)throw Error('behavior_media_expired');
  const sig=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',await mediaKey(config,['sign']),enc.encode(mediaPayload(row,c.doc.behavior.progress.pin,id,expires)))),b=>b.toString(16).padStart(2,'0')).join('');
- return href(config,row,'behavior-audio/'+id+'.mp3')+'?'+new URLSearchParams({expires:String(expires),sig});
+ return href(config,row,'behavior-audio/'+id+(realtimeBehaviorPack(c.pack)?'.wav':'.mp3'))+'?'+new URLSearchParams({expires:String(expires),sig});
 }
 async function speech(config,row,c,now){
  if(row.hangup_at!==null||now>=c.deadline||!c.view||!['question','completed','declined','needs_review'].includes(row.phase))return end();
@@ -60,7 +63,7 @@ async function speech(config,row,c,now){
 export async function serveBehaviorVoiceAudio(req,env,config,id,arg,now){
  const clock=clockFrom(now);
  try{
-  const q=new URL(req.url).searchParams,prompt=/^([a-z][a-z0-9_]{0,39})\.mp3$/.exec(arg||'')?.[1],raw=q.get('expires'),sig=q.get('sig'),expires=Number(raw);
+  const q=new URL(req.url).searchParams,match=/^([a-z][a-z0-9_]{0,39})\.(mp3|wav)$/.exec(arg||''),prompt=match?.[1],raw=q.get('expires'),sig=q.get('sig'),expires=Number(raw);
   if(!prompt||[...q].length!==2||q.getAll('expires').length!==1||q.getAll('sig').length!==1||!/^\d{13}$/.test(raw||'')||
    !Number.isSafeInteger(expires)||expires<=now||expires>now+60000||!digest(sig))return err('behavior_audio_unavailable',404);
   const row=await freshRow(env.CONTROL_DB,id);
@@ -70,6 +73,7 @@ export async function serveBehaviorVoiceAudio(req,env,config,id,arg,now){
   const valid=await crypto.subtle.verify('HMAC',await mediaKey(config,['verify']),Uint8Array.from(sig.match(/../g),v=>parseInt(v,16)),enc.encode(mediaPayload(row,pin,prompt,expires)));
   if(!valid)return err('behavior_audio_unavailable',404);
   const c=await current(env,row,now);
+  if(match[2]!== (realtimeBehaviorPack(c.pack)?'wav':'mp3'))return err('behavior_audio_unavailable',404);
   const allowed=row.phase==='consent'?row.turn===0&&prompt==='system_consent'&&c.pack.config.voice.consentCompany===c.company:
    prompt!=='system_consent'&&c.view.play.includes(prompt)&&(row.phase==='question')===(c.view.status==='awaiting_reply');
   if(expires>c.deadline||!allowed)return err('behavior_audio_unavailable',404);
@@ -78,7 +82,8 @@ export async function serveBehaviorVoiceAudio(req,env,config,id,arg,now){
   if(!activeRow(row,fresh)||expires<=at)return err('behavior_audio_unavailable',404);
   const final=await current(env,fresh,at,{pack:false});
   if(final.company!==c.company)return err('behavior_audio_unavailable',404);
-  return new Response(bytes,{headers:{...headers,'Content-Type':'audio/mpeg','Content-Length':String(bytes.length)}});
+  const playable=realtimeBehaviorPack(c.pack)?telephonyAudioPreview(bytes):bytes;
+  return new Response(playable,{headers:{...headers,'Content-Type':realtimeBehaviorPack(c.pack)?'audio/wav':'audio/mpeg','Content-Length':String(playable.length)}});
  }catch{return err('behavior_audio_unavailable',404)}
 }
 async function providerFault(env,provider,status,row,now){
@@ -149,14 +154,20 @@ export async function handleBehaviorVoiceCallback(env,config,original,step,arg,p
    if(row.phase!=='consent'||row.turn!==0)return end();
    const digit=p.get('Digits');
    if(digit!=='1'){await change(db,row,'declined',parseBehaviorSession(j,row));return end()}
-   const c=await current(env,row,clock()),phase=phaseFor(c.view.status),next=await change(db,row,phase,c.doc);
+   const c=await current(env,row,clock());
+   if(realtimeBehaviorPack(c.pack)){
+    const offer=await behaviorStreamOffer(config,row,c,clock());
+    const next=await change(db,row,'question',offer.doc);
+    return next?xml('<Stream bidirectional="true" audioTrack="inbound" keepCallAlive="true" streamTimeout="'+offer.seconds+'" contentType="audio/x-mulaw;rate=8000">'+esc(offer.url)+'</Stream><Hangup/>'):end();
+   }
+   const phase=phaseFor(c.view.status),next=await change(db,row,phase,c.doc);
    return next?speech(config,next,c,clock()):end();
   }
   if(step!=='behavior-turn'||!/^\d{1,2}$/.test(arg||'')||Number(arg)!==row.turn)return end();
   if(row.phase==='transcribing')return err('behavior_answer_processing',503);
   if(row.phase!=='question')return end();
   const c=await current(env,row,clock());
-  if(c.view.status!=='awaiting_reply'||c.doc.behavior.claimedRecording!==null)return end();
+  if(realtimeBehaviorPack(c.pack)||c.doc.phoneMeta.streamState||c.view.status!=='awaiting_reply'||c.doc.behavior.claimedRecording!==null)return end();
   const record=p.get('RecordingID'),hasRecord=requestId(record);
   const hash=await sha256hex(hasRecord?'ar3d:behavior-recording:v1:'+record:'ar3d:behavior-empty:v1:'+row.id+':'+row.turn);
   if(c.doc.behavior.progress.events.some(e=>e.recordingSha256===hash))return end();

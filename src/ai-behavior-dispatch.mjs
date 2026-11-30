@@ -1,6 +1,6 @@
 // One durable claim and carrier submission; no retry after uncertain POST.
 // Shares the original wallet/provider reservation and capacity serialization.
-import {behaviorJob,behaviorEligibility,currentBehaviorJob,behaviorSessionDoc,exactBehaviorSession,behaviorReviewDigest,uuid,requestId,iso,behaviorCallsEnabled,behaviorDeadline,behaviorTerminalOutcome} from './ai-behavior-jobs-common.mjs';
+import {behaviorJob,behaviorEligibility,currentBehaviorJob,behaviorSessionDoc,exactBehaviorSession,behaviorReviewDigest,uuid,requestId,iso,behaviorCallsEnabled,behaviorDeadline,behaviorTerminalOutcome,realtimeBehaviorPack,realtimeBudgetOkay} from './ai-behavior-jobs-common.mjs';
 import {approvedCampaignPhone,submitScriptedPhone} from './scripted-phone-pilot.mjs';
 import {resolveFundingEnv} from './provider-funding.mjs';
 import {fundedDispatchApproved,inCallingWindow,providerThrottledUntil,dispatchSettings} from './scripted-campaign-dispatch.mjs';
@@ -52,7 +52,9 @@ export async function fundBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Date.no
  if(!ready?.windowOpen)return state('not_ready');
  const {env}=ready,db=env.CRM_DB,clock=clockFrom(now);
  let j=await behaviorJob(db,tid,id);
- if(!j||j.state!=='authorized'||j.release_expires_at<=now+behaviorDeadline(j)||!await currentBehaviorJob(env,j,now,{latest:true}))return state('release_unavailable');
+ if(!j||j.state!=='authorized'||j.release_expires_at<=now+behaviorDeadline(j))return state('release_unavailable');
+ const approved=await currentBehaviorJob(env,j,now,{latest:true});
+ if(!approved||realtimeBehaviorPack(approved.pack)&&!realtimeBudgetOkay(moneyBudgetConfig(env)))return state('release_unavailable');
  const settings=await dispatchSettings(env),stamp=clock();
  if(!inCallingWindow(stamp)||j.release_expires_at<=stamp+behaviorDeadline(j))return state('release_unavailable');
  const claim=await db.prepare("UPDATE ai_behavior_call_jobs SET state='claiming',claimed_at=?,updated_at=? WHERE tenant_id=? AND id=? AND state='authorized' AND updated_at=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<? AND "+sharedCapacityCount+"<? AND NOT EXISTS(SELECT 1 FROM ("+commercialCapacityRows+") occupied WHERE occupied.tenant_id=ai_behavior_call_jobs.tenant_id AND occupied.lead_id=ai_behavior_call_jobs.lead_id)").bind(stamp,stamp,tid,id,j.updated_at,stamp+behaviorDeadline(j),tid,tid,settings.maxPerCompany,settings.maxConcurrent).run();
