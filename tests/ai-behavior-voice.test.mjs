@@ -494,6 +494,8 @@ async function liveFixture(f){
  assert.equal(selected.deliveryMode,'realtime');assert.equal(selected.maxSeconds,90);
  assert.equal((await jobReq(f,reviewData(v,pack))).status,409);
  const r=await expect(await jobReq(f,reviewData(v,pack,{maxSeconds:90})),201),id=r.jobIds[0];
+ assert.equal((await jobReq(f,{action:'start',jobIds:[id],confirmDialing:true},clientActor,now+1000)).status,409);
+ f.env.AR3D_SARVAM_BUDGET_PULSE_MICROS='306800';
  await releaseJob(f,id);
  assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
  assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async(url,o)=>{
