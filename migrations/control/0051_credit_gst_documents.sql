@@ -26,8 +26,8 @@ CREATE TABLE IF NOT EXISTS credit_gst_documents (
  UNIQUE(supplier_gstin,fiscal_year,document_no),
  UNIQUE(supplier_gstin,fiscal_year,series,serial_no),
  CHECK((state='numbered' AND finalized_at IS NULL AND finalized_by IS NULL AND finalization_ref IS NULL AND pdf_base64 IS NULL AND pdf_sha256 IS NULL)
- OR (state='issued' AND finalized_at>=numbered_at AND finalized_by IS NOT NULL AND finalization_ref IS NOT NULL AND pdf_base64 IS NOT NULL AND pdf_sha256 IS NOT NULL)
- OR (state='void' AND finalized_at>=numbered_at AND finalized_by IS NOT NULL AND finalization_ref IS NOT NULL AND pdf_base64 IS NULL AND pdf_sha256 IS NULL))
+ OR (state='issued' AND finalized_at IS NOT NULL AND finalized_at>=numbered_at AND finalized_by IS NOT NULL AND finalization_ref IS NOT NULL AND pdf_base64 IS NOT NULL AND pdf_sha256 IS NOT NULL)
+ OR (state='void' AND finalized_at IS NOT NULL AND finalized_at>=numbered_at AND finalized_by IS NOT NULL AND finalization_ref IS NOT NULL AND pdf_base64 IS NULL AND pdf_sha256 IS NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_gst_active_kind ON credit_gst_documents(purchase_id,kind) WHERE state<>'void';
 CREATE INDEX IF NOT EXISTS idx_credit_gst_tenant ON credit_gst_documents(tenant_id,numbered_at DESC,id);
