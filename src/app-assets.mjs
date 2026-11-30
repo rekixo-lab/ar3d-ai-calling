@@ -1311,7 +1311,8 @@ function creditTopupPanel(main,tenantId,admin){
  async function load(){
   const d=await api(endpoint+'?'+new URLSearchParams({tenantId,offset:String(offset)}));
   if(!card.isConnected)return;
-  hasMore=d.hasMore;const active=d.requests.some(r=>['requested','quoted','submitted'].includes(r.state));
+  hasMore=d.hasMore;if(pendingRequest&&d.requests.some(r=>r.id===pendingRequest.id))pendingRequest=null;
+  const active=d.requests.some(r=>['requested','quoted','submitted'].includes(r.state));
   form.hidden=admin||offset!==0||active;body.replaceChildren(...d.requests.map(item));
   status.textContent=d.requests.length?d.requests.length+' purchase request(s) on this page.':'No purchase requests yet.';
  }

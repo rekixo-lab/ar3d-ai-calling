@@ -68,3 +68,18 @@ test('wallet overflow rolls back purchase and leaves the submitted receipt intac
  assert.equal((await approve(f)).status,403);
  }finally{f.close()}
 });
+
+test('rejected receipt remains reserved and a second request cannot reuse it',async()=>{
+ const f=fixture();try{setup(f);
+ await open(f);await quote(f);await submit(f);
+ assert.equal((await send(f,admin,{action:'reject',reason:'No matching bank payment'},now+3)).status,200);
+ assert.equal((await approve(f)).status,409);
+ const second='88888888-8888-4888-8888-888888888888';
+ assert.equal((await send(f,actor,{id:second,action:'request',requestedSeconds:6000},now+4)).status,201);
+ assert.equal((await send(f,admin,{id:second,action:'quote',quotedPaise:12345},now+5)).status,200);
+ assert.equal((await send(f,actor,{id:second,action:'submit',quotedPaise:12345,receiptRef:'BANK-REF-123'},now+6)).status,409);
+ assert.deepEqual(counts(f),[0,0]);
+ assert.equal(f.c.db.prepare('SELECT state FROM tenant_credit_topups WHERE id=?').get(second).state,'quoted');
+ assert.throws(()=>f.c.db.prepare("INSERT INTO tenant_credit_purchases(id,tenant_id,receipt_ref,paid_paise,purchased_seconds,previous_seconds,actor,created_at) VALUES(?,?,'BANK-REF-123',12345,6000,0,'admin',?)").run(second,tid,new Date(now+7).toISOString()),/reserved/);
+ }finally{f.close()}
+});

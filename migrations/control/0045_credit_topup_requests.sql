@@ -1,7 +1,7 @@
 -- Isolated Calling Control. No seed, payment collection, or provider activation.
 -- Each externally verified top-up uses the existing immutable credit purchase ledger.
 CREATE TABLE IF NOT EXISTS tenant_credit_topups (
- id TEXT PRIMARY KEY CHECK(length(id)=36),
+ id TEXT NOT NULL PRIMARY KEY CHECK(length(id)=36),
  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
  requested_seconds INTEGER NOT NULL CHECK(typeof(requested_seconds)='integer' AND requested_seconds BETWEEN 60 AND 6000000 AND requested_seconds%60=0),
  requested_by TEXT NOT NULL REFERENCES human_users(id) ON DELETE RESTRICT,

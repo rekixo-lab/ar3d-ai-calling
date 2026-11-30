@@ -195,6 +195,7 @@ function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-callin
         else if(sql.includes('provider_cost_reconciliations')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_cost_reconciliations.map(name=>({name}));
         else if(sql.includes('provider_cost_reservations')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_cost_reservations.map(name=>({name}));
         else if(sql.includes('provider_safety_events')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_safety_events.map(name=>({name}));
+        else if(sql.includes('tenant_credit_topups')) rows=REQUIRED_COLUMNS.CONTROL_DB.tenant_credit_topups.map(name=>({name}));
         else if(sql.includes('tenant_credit_purchases')) rows=REQUIRED_COLUMNS.CONTROL_DB.tenant_credit_purchases.map(name=>({name}));
         else if(sql.includes('provider_financial_journal')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_financial_journal.map(name=>({name}));
         else if(sql.includes('tenant_minute_holds')) rows=REQUIRED_COLUMNS.CONTROL_DB.tenant_minute_holds.map(name=>({name}));
