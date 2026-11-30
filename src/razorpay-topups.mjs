@@ -2,8 +2,10 @@
 // Payment Links: https://razorpay.com/docs/api/payments/payment-links/
 import {currentSuperAdminMfa,requireMembership,mutationOriginAllowed} from './human-auth.mjs';
 import {readBoundedBytes} from './scripted-speech.mjs';
-import {handleSubscriptions,subscriptionWebhook} from './razorpay-subscriptions.mjs';
-import {handleRefundRecovery,automaticRefundRecovery} from './razorpay-refund-recovery.mjs';
+import {handleSubscriptions,subscriptionWebhook,reconcileSubscriptionJob} from './razorpay-subscriptions.mjs';
+import {handleRefundRecovery,automaticRefundRecovery,reconcileRefundJob} from './razorpay-refund-recovery.mjs';
+import {runReconcileJob} from './razorpay-reconcile-work.mjs';
+import {readRecordedCreditPurchase} from './credit-receipts.mjs';
 const BASE='/v1/human/credits/razorpay',HOOK='/v1/provider/razorpay/webhook';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const validId=(v,prefix)=>typeof v==='string'&&v.length<=80&&new RegExp('^'+prefix+'[A-Za-z0-9]+$').test(v);
@@ -204,20 +206,25 @@ const adjustmentKinds=new Set(['refund.created','refund.processed','refund.faile
 async function recordAdjustment(db,c,event,bytes,now){
  const refund=event.event.startsWith('refund.'),v=event.payload?.[refund?'refund':'dispute']?.entity;
  if(v?.entity!==(refund?'refund':'dispute')||!validId(v.id,refund?'rfnd_':'disp_')||!validId(v.payment_id,'pay_')||v.currency!=='INR'||!Number.isSafeInteger(v.amount)||v.amount<1||!Number.isSafeInteger(event.created_at)||event.created_at<1||event.created_at>Math.floor(now/1000)+300)return err('invalid adjustment event');
- const row=await db.prepare("SELECT * FROM razorpay_topup_links WHERE payment_id=? AND account_id=? AND state IN('captured','credited')").bind(v.payment_id,c.account).first();
+ const topup=await db.prepare("SELECT * FROM razorpay_topup_links WHERE payment_id=? AND account_id=? AND state IN('captured','credited')").bind(v.payment_id,c.account).first();
+ const recurring=await db.prepare("SELECT c.*,s.account_id FROM razorpay_subscription_charges c JOIN razorpay_subscriptions s ON s.id=c.subscription_id AND s.tenant_id=c.tenant_id WHERE c.payment_id=? AND s.account_id=?").bind(v.payment_id,c.account).first();
+ if(topup&&recurring)throw Error('adjustment payment identity conflict');
+ const row=topup||recurring;
  if(!row)return json({ignored:true}); // unrelated or not-yet-verified payment
  if(v.amount>row.amount_paise)return err('adjustment amount mismatch',409);
  const p=event.payload?.payment?.entity;
- if(p&&(p.id!==v.payment_id||p.order_id!==row.order_id||p.amount!==row.amount_paise||p.currency!=='INR'))return err('adjustment payment mismatch',409);
+ if(p&&(p.id!==v.payment_id||p.order_id!==row.order_id||p.amount!==row.amount_paise||p.currency!=='INR'||recurring&&p.invoice_id!==row.invoice_id))return err('adjustment payment mismatch',409);
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
- await db.prepare("INSERT INTO razorpay_adjustment_events(account_id,event_digest,topup_id,tenant_id,payment_id,object_id,kind,amount_paise,provider_created_at,received_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,event_digest) DO NOTHING").bind(c.account,digest,row.topup_id,row.tenant_id,row.payment_id,v.id,event.event,v.amount,event.created_at,iso(now)).run();
+ const insert=recurring?"INSERT INTO razorpay_subscription_adjustment_events(account_id,event_digest,charge_id,tenant_id,payment_id,object_id,kind,amount_paise,provider_created_at,received_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,event_digest) DO NOTHING":"INSERT INTO razorpay_adjustment_events(account_id,event_digest,topup_id,tenant_id,payment_id,object_id,kind,amount_paise,provider_created_at,received_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,event_digest) DO NOTHING";
+ await db.prepare(insert).bind(c.account,digest,recurring?row.id:row.topup_id,row.tenant_id,row.payment_id,v.id,event.event,v.amount,event.created_at,iso(now)).run();
  return json({received:true,walletChanged:false});
 }
 async function adjustmentHistory(db,row,cursor=null){
- const args=[row.tenant_id,row.topup_id,row.account_id,row.payment_id];
+ const recurring=!!row.subscription_id;
+ const args=[row.tenant_id,recurring?row.id:row.topup_id,row.account_id,row.payment_id];
  const where=cursor?' AND (provider_created_at<? OR (provider_created_at=? AND event_digest>?))':'';
  if(cursor)args.push(cursor.beforeAt,cursor.beforeAt,cursor.beforeDigest);
- const data=await db.prepare("SELECT object_id,kind,amount_paise,provider_created_at,received_at,event_digest FROM razorpay_adjustment_events WHERE tenant_id=? AND topup_id=? AND account_id=? AND payment_id=?"+where+" ORDER BY provider_created_at DESC,event_digest LIMIT 51").bind(...args).all();
+ const data=await db.prepare("SELECT object_id,kind,amount_paise,provider_created_at,received_at,event_digest FROM "+(recurring?'razorpay_subscription_adjustment_events WHERE tenant_id=? AND charge_id=?':'razorpay_adjustment_events WHERE tenant_id=? AND topup_id=?')+" AND account_id=? AND payment_id=?"+where+" ORDER BY provider_created_at DESC,event_digest LIMIT 51").bind(...args).all();
  const rows=data.results,visible=rows.slice(0,50),last=visible.at(-1),hasMore=rows.length>50;
  return {events:visible.map(v=>({objectId:v.object_id,kind:v.kind,amountPaise:v.amount_paise,providerCreatedAt:v.provider_created_at,receivedAt:v.received_at})),hasMore,nextCursor:hasMore?{beforeAt:last.provider_created_at,beforeDigest:last.event_digest}:null};
 }
@@ -313,4 +320,50 @@ export function handleRazorpaySubscriptions(req,env,user,{now=Date.now(),fetcher
 
 export function handleRazorpayRefundRecovery(req,env,user,{now=Date.now(),fetcher=fetch}={}){
  return handleRefundRecovery(req,env,user,{now,fetcher,c:config(env),vendor});
+}
+
+export const razorpayRecoveryConfigured=env=>!!config(env);
+export async function runRazorpayRecoveryTick(env,{now=Date.now(),fetcher=fetch}={}){
+ const db=env.CONTROL_DB,c=config(env);if(!db||!c)return {processed:0};
+ return runReconcileJob(db,c.account,env.AR3D_RAZORPAY_REFUND_RECOVERY_ENABLED==='true',async job=>{
+  if(job.kind==='subscription')return reconcileSubscriptionJob(db,c,job,{now,fetcher,vendor});
+  if(job.kind==='refund')return reconcileRefundJob(db,env,c,job,{now,fetcher,vendor});
+  const row=await read(db,job.object_id);
+  if(!row||row.tenant_id!==job.tenant_id||row.account_id!==c.account)throw Error('topup recovery scope mismatch');
+  if(['credited','closed'].includes(row.state))return {outcome:'recovered',delay:null};
+  const next=await refreshLink(db,row,c,{now,fetcher});
+  if(['credited','closed'].includes(next.state))return {outcome:'recovered',delay:null};
+  if(next.state==='creating'&&now>next.expires_at*1000+7*86400000)return {outcome:'review_required',delay:null};
+  return next.state==='captured'?{outcome:'pending_credits',delay:3600000}:{outcome:'waiting',delay:900000};
+ },{now});
+}
+// Direct dispute-ID lookup for both one-time and recurring credited purchases.
+// No dispute acceptance, evidence submission, refund initiation or wallet debit.
+export async function handleRazorpayPurchaseAdjustments(req,env,user,{now=Date.now(),fetcher=fetch}={}){
+ const u=new URL(req.url);
+ if(u.pathname!=='/v1/human/credits/payment-adjustments')return null;
+ if(req.method!=='POST')return err('method not allowed',405);
+ if(u.search||!mutationOriginAllowed(req))return err('same origin required',403);
+ const db=env.CONTROL_DB,c=config(env);
+ if(!db)return err('adjustment history unavailable',503);
+ if(user?.globalRole!=='super_admin'||!user.id||!await currentSuperAdminMfa(db,user,now))return err('current Super Admin MFA required',403);
+ try{
+  let d;
+  try{if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return err('invalid request');d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,2048)))}catch{return err('invalid request')}
+  if(typeof d?.tenantId!=='string'||!UUID.test(d.tenantId)||typeof d.purchaseId!=='string'||!UUID.test(d.purchaseId)||!['history','dispute','review'].includes(d.action))return err('invalid purchase adjustment request');
+  const keys=['tenantId','purchaseId','action',...(d.action==='history'&&Object.hasOwn(d,'cursor')?['cursor']:[]),...(d.action==='dispute'?['disputeId']:[]),...(d.action==='review'&&Object.hasOwn(d,'offset')?['offset']:[])];
+  if(!exact(d,keys)||d.action==='dispute'&&!validId(d.disputeId,'disp_')||d.action==='review'&&Object.hasOwn(d,'offset')&&(!Number.isSafeInteger(d.offset)||d.offset<0||d.offset>10000||d.offset%REVIEW_PAGE!==0)||d.action==='history'&&Object.hasOwn(d,'cursor')&&(!exact(d.cursor,['beforeAt','beforeDigest'])||!Number.isSafeInteger(d.cursor.beforeAt)||d.cursor.beforeAt<1||typeof d.cursor.beforeDigest!=='string'||!/^[a-f0-9]{64}$/.test(d.cursor.beforeDigest)))return err('invalid adjustment request');
+  const p=await readRecordedCreditPurchase(db,d.tenantId,d.purchaseId);
+  if(!p||p.actor!=='system:razorpay')return err('verified gateway purchase not found',404);
+  const top=await db.prepare("SELECT * FROM razorpay_topup_links WHERE tenant_id=? AND topup_id=? AND state='credited'").bind(d.tenantId,d.purchaseId).first();
+  const recurring=await db.prepare("SELECT c.*,s.account_id FROM razorpay_subscription_charges c JOIN razorpay_subscriptions s ON s.id=c.subscription_id AND s.tenant_id=c.tenant_id WHERE c.tenant_id=? AND c.id=? AND c.state='credited'").bind(d.tenantId,d.purchaseId).first();
+  const row=top||recurring;
+  if(!row||top&&recurring||row.payment_id!==p.payment_id||row.amount_paise!==p.paid_paise)return err('purchase evidence mismatch',409);
+  if(d.action==='history')return json({adjustmentHistory:await adjustmentHistory(db,row,d.cursor??null),walletChanged:false,settlementVerified:false});
+  if(!c||row.account_id!==c.account)return err('Razorpay merchant configuration unavailable',503);
+  if(d.action==='review')return json(await reviewPayment(row,c,{now,fetcher,offset:d.offset??0}));
+  const x=await vendor(c,'disputes/'+d.disputeId,{fetcher});
+  if(x?.id!==d.disputeId||x.entity!=='dispute'||x.payment_id!==row.payment_id||x.currency!=='INR'||!moneyWithin(x.amount,row.amount_paise)||x.amount===0||!moneyWithin(x.amount_deducted,x.amount)||!['open','under_review','won','lost','closed'].includes(x.status)||!['fraud','retrieval','chargeback','pre_arbitration','arbitration'].includes(x.phase))return err('dispute identity or evidence mismatch',409);
+  return json({dispute:{id:x.id,paymentId:x.payment_id,amountPaise:x.amount,amountDeductedPaise:x.amount_deducted,status:x.status,phase:x.phase,respondBy:Number.isSafeInteger(x.respond_by)?x.respond_by:null},checkedAt:iso(now),walletChanged:false,settlementVerified:false});
+ }catch{console.error('Payment adjustment review unavailable');return err('Payment adjustment review unavailable',503)}
 }

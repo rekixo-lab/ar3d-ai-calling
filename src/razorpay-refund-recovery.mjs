@@ -4,6 +4,7 @@ import {currentSuperAdminMfa,mutationOriginAllowed} from './human-auth.mjs';
 import {readBoundedBytes} from './scripted-speech.mjs';
 import {readRecordedCreditPurchase} from './credit-receipts.mjs';
 import {minutePosition} from './minute-holds.mjs';
+import {enqueueRefundReconciliation} from './razorpay-reconcile-work.mjs';
 const BASE='/v1/human/credits/refund-recovery';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const id=(v,p)=>typeof v==='string'&&v.length<=80&&new RegExp('^'+p+'[A-Za-z0-9]+$').test(v);
@@ -89,14 +90,27 @@ export async function handleRefundRecovery(req,env,user,{now,fetcher,c,vendor}){
  }catch{console.error('Processed refund recovery verification pending');return fail('Refund evidence unavailable or incomplete; no automatic recovery confirmed.',503)}
 }
 export async function automaticRefundRecovery(db,env,c,event,{now,fetcher,vendor}){
- if(!autoEnabled(env)||event.event!=='refund.processed')return null;
+ if(event.event!=='refund.processed')return null;
  const e=event.payload?.refund?.entity;
  if(e?.entity!=='refund'||!id(e.id,'rfnd_')||!id(e.payment_id,'pay_')||e.currency!=='INR'||!Number.isSafeInteger(e.amount)||e.amount<1)return null;
  const row=await db.prepare("SELECT id,tenant_id FROM tenant_credit_purchases WHERE receipt_ref=? AND actor='system:razorpay'").bind('RAZORPAY:'+e.payment_id.toUpperCase()).first();
  if(!row)return null;
  const p=await source(db,row.tenant_id,row.id);
  if(!p||p.payment_id!==e.payment_id||p.account_id!==c.account)return null;
+ // Even if automatic application is not enabled yet, retain a durable retry.
+ await enqueueRefundReconciliation(db,p,now);
+ if(!autoEnabled(env))return null;
  const v=await verify(db,p,c,vendor,fetcher,now);
  if(v.total<e.amount)throw Error('processed refund not confirmed');
  return apply(db,p,v,'system:razorpay',env,now);
+}
+
+export async function reconcileRefundJob(db,env,c,job,{now,fetcher,vendor}){
+ if(!autoEnabled(env))return {outcome:'waiting',delay:3600000};
+ const p=await source(db,job.tenant_id,job.object_id);
+ if(!p||p.account_id!==c.account||job.account_id!==c.account)throw Error('refund job scope mismatch');
+ const v=await verify(db,p,c,vendor,fetcher,now);
+ if(v.total===0)throw Error('signed processed refund not yet confirmed');
+ const result=await apply(db,p,v,'system:razorpay',env,now);
+ return result.pendingSeconds>0?{outcome:'pending_credits',delay:3600000}:{outcome:'recovered',delay:null};
 }
