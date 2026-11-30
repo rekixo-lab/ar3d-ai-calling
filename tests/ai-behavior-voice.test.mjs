@@ -284,6 +284,21 @@ test('approved custom client campaign funds, submits one Plivo call, plays exact
   assert.equal(f.c.db.prepare('SELECT charged_seconds FROM tenant_minute_holds WHERE job_id=?').get(id).charged_seconds,60);
   const result=await expect(await handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs?tenantId='+tid),f.env,clientActor,{now:now+111000}),200);
   assert.equal(result.jobs[0].resultDetails.status,'callback_requested');
+  assert.equal(result.jobs[0].followup.kind,'callback');assert.equal(result.jobs[0].followup.state,'open');assert.equal(result.jobs[0].followup.contactBlocked,false);
+  const task=f.r.db.prepare('SELECT kind,state FROM ai_behavior_followups WHERE tenant_id=? AND job_id=?').get(tid,id);
+  assert.deepEqual({...task},{kind:'callback',state:'open'});
+  const note=f.r.db.prepare("SELECT text,actor FROM lead_notes WHERE tenant_id=? AND id=?").get(tid,'ai-behavior-followup:'+id);
+  assert.match(note.text,/customer callback requested/);assert.equal(note.actor,'system:ai-behavior');
+  await recoverBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+112000,fetcher:async()=>assert.fail('settled job should not fetch CDR again')});
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_followups WHERE job_id=?').get(id).n,1);
+  assert.equal((await jobReq(f,{tenantId:other,action:'resolve_followup',jobId:id,resolution:'handled'},clientActor,now+113000)).status,403);
+  const closed=await expect(await jobReq(f,{action:'resolve_followup',jobId:id,resolution:'handled'},clientActor,now+113000),200);
+  assert.equal(closed.closed,true);assert.equal(closed.replayed,false);
+  const again=await expect(await jobReq(f,{action:'resolve_followup',jobId:id,resolution:'handled'},clientActor,now+114000),200);
+  assert.equal(again.replayed,true);
+  assert.throws(()=>f.r.db.prepare("UPDATE ai_behavior_followups SET state='open',closed_at=NULL,closed_by=NULL,resolution=NULL WHERE job_id=?").run(id),/immutable/);
+  assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM crm_audit_events WHERE target_id=? AND action='calling.custom_followup_handled'").get(id).n,1);
+
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM calling_jobs').get().n,0);
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM industry_notice_jobs').get().n,0);
  }finally{f.close()}
@@ -317,10 +332,37 @@ test('custom reviewed calls share capacity, opt-out persists even after revocati
   await handleScriptedPhoneCallback(signed(f,j,'hangup',{Duration:'10'}),f.env,{now:now+15000});
   const r=await recoverBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+90000,fetcher:syntheticCdr});
   assert.equal(r.state,'settled');assert.equal(jobRow(f,id).result,'opted_out');
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_followups WHERE job_id=?').get(id).n,0);
   assert.equal((await jobReq(f,reviewData(v,pack))).status,409);
   const privateAgent=await approvePack(f,{...config,information:'Your account is {{account_number}}.'});
   assert.equal((await jobReq(f,{action:'pack',agentId:privateAgent.v.id,revision:1})).status,409);
   await expect(await handleAiBehaviorRequest(req('/v1/human/ai-behaviors/'+v.id,'PATCH',{tenantId:tid,baseRevision:1,config}),f.env,admin,{now}),200);
   assert.equal((await jobReq(f,{action:'pack',agentId:v.id,revision:1})).status,409);
+ }finally{f.close()}
+});
+
+test('followup trigger rejects fabricated tasks and blocks contact after a later opt-out without deleting the audit trail',async()=>{
+ const f=fixture();try{
+  setupCallFixture(f);const {v,pack}=await approvePack(f,interactiveConfig),id=await reviewJob(f,v,pack);
+  const db=f.r.db;
+  assert.throws(()=>db.prepare("INSERT INTO ai_behavior_followups(tenant_id,job_id,lead_id,kind,created_at) VALUES(?,?,?,'callback',?)").run(tid,id,lead,now),/invalid behavior followup/);
+  await releaseJob(f,id);
+  // Synthetic state transitions test the CRM trigger only; no provider call or hold.
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='claiming',claimed_at=?,updated_at=? WHERE id=?").run(now+2000,now+2000,id);
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='funded',updated_at=? WHERE id=?").run(now+3000,id);
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='claimed',session_id=?,updated_at=? WHERE id=?").run('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',now+4000,id);
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='posting',updated_at=? WHERE id=?").run(now+5000,id);
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='receipt',request_id=?,call_uuid=?,hangup_at=?,billed_seconds=60,connected_seconds=35,reported_amount='0.02',result='callback_requested',result_json=?,verified_at=?,updated_at=? WHERE id=?").run(requestUuid,callUuid,now+40000,JSON.stringify({status:'callback_requested',fields:{},skipped:[],effects:['request_callback']}),now+110000,now+110000,id);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_followups').get().n,0);
+  db.prepare("UPDATE ai_behavior_call_jobs SET state='settled',updated_at=? WHERE id=?").run(now+111000,id);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_followups WHERE job_id=?').get(id).n,1);
+  db.prepare("UPDATE leads SET consent_status='denied',dnd_status='blocked',updated_at=? WHERE tenant_id=? AND id=?").run(new Date(now+112000).toISOString(),tid,lead);
+  const list=await expect(await handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs?tenantId='+tid),f.env,clientActor,{now:now+113000}),200);
+  assert.equal(list.jobs[0].followup.contactBlocked,true);
+  assert.equal((await jobReq(f,{action:'resolve_followup',jobId:id,resolution:'handled'},clientActor,now+114000)).status,409);
+  const dismiss=await expect(await jobReq(f,{action:'resolve_followup',jobId:id,resolution:'dismissed'},clientActor,now+115000),200);
+  assert.equal(dismiss.closed,true);
+  assert.throws(()=>db.prepare('DELETE FROM ai_behavior_followups WHERE job_id=?').run(id),/immutable/);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM crm_audit_events WHERE target_id=? AND action='calling.custom_followup_dismissed'").get(id).n,1);
  }finally{f.close()}
 });
