@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {sha256hex} from '../src/core.mjs';
+import {behaviorVoicePlan} from '../src/ai-behavior-voice-plan.mjs';
+import {validateBehaviorConfig} from '../src/ai-behavior-core.mjs';
+import {createBehaviorRealtimeBridge,behaviorRealtimeRecognitionURL} from '../src/ai-behavior-realtime-bridge.mjs';
+const tenantId='11111111-1111-4111-8111-111111111111',agentId='22222222-2222-4222-8222-222222222222';
+const callId='33333333-3333-4333-8333-333333333333',streamId='44444444-4444-4444-8444-444444444444',accountId='synthetic-account';
+const raw=Uint8Array.from({length:800},(_,i)=>i%2?206:78);
+const q={field:'interest',text:'Interested?',type:'yes_no',choices:[],when:null,rules:[],retries:1,optional:false};
+async function makePack(bargeIn=true){
+ const config=validateBehaviorConfig({schemaVersion:1,category:'Automobile',purpose:'Enquiry',name:'AI',mode:'interactive',language:'hi-en',greeting:'Hello.',information:'',questions:[q],faq:[],closing:'Thank you.',
+ voice:{delivery:'live',speaker:'default',style:'friendly',pace:.95,pauseMs:450,bargeIn,streamAudio:'mulaw8k'}});
+ const plan=await behaviorVoicePlan(config),configDigest=await sha256hex('ar3d:behavior:v1:'+JSON.stringify([tenantId,agentId,1,JSON.stringify(config)]));
+ const audioSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');
+ const manifest={schemaVersion:1,tenantId,agentId,revision:1,configDigest,entries:plan.prompts.map(p=>({promptId:p.id,speechSha256:p.speechSha256,audioSha256,bytes:raw.length}))};
+ return {config,manifest,manifestSha256:await sha256hex('ar3d:behavior-pack:v1:'+JSON.stringify(manifest))};
+}
+async function fixture({bargeIn=true,allow=true,corrupt=false}={}){
+ let t=1000,sequenceNumber=0,permission=allow,stops=0;const p=[],s=[],commits=[],finished=[],clips=[];
+ const bridge=await createBehaviorRealtimeBridge({pack:await makePack(bargeIn),callId,accountId,maxSeconds:90,now:()=>t,
+  authorize:async()=>permission,readClip:async id=>{clips.push(id);return corrupt?new Uint8Array(800).fill(255):raw},
+  commitTurn:async(prev,next)=>{commits.push({prev,next});return true},
+  recordOptOut:async()=>{stops++},sendPlivo:x=>p.push(JSON.parse(x)),sendSarvam:x=>s.push(JSON.parse(x)),onFinish:async x=>finished.push(x)});
+ const plivo=(event,extra={})=>bridge.onPlivo(JSON.stringify({event,sequenceNumber:++sequenceNumber,streamId,...extra}));
+ const sarvam=(event,extra={})=>bridge.onSarvam(JSON.stringify({event,...extra}));
+ const start=()=>plivo('start',{start:{callId,streamId,accountId,tracks:['inbound'],mediaFormat:{encoding:'audio/x-mulaw',sampleRate:8000}}});
+ const begin=()=>sarvam('session.begin',{request_id:'synthetic-stt'});
+ const played=()=>plivo('playedStream',{name:p.filter(x=>x.event==='checkpoint').at(-1)?.name});
+ const final=(i,text)=>sarvam('transcript.final',{utterance_idx:i,text});
+ return {bridge,p,s,commits,finished,clips,plivo,sarvam,start,begin,played,final,stops:()=>stops,permission:v=>permission=v,advance:ms=>{t+=ms}};
+}
+test('realtime provider options are explicit and mixed language uses auto, not the batch language selector',()=>{
+ const u=new URL(behaviorRealtimeRecognitionURL('hi-en'));
+ assert.equal(u.origin,'https://api.sarvam.ai');assert.equal(u.pathname,'/speech-to-text-realtime/ws');
+ assert.equal(u.searchParams.get('model'),'saaras:v4');assert.equal(u.searchParams.get('language_code'),'auto');
+ assert.equal(u.searchParams.get('mode'),'codemix');assert.equal(u.searchParams.get('encoding'),'mulaw');assert.equal(u.searchParams.get('endpointing'),'vad');
+});
+test('signed-host bridge plays exact cached audio, forwards raw inbound frames, clears on speech and advances once on final',async()=>{
+ const f=await fixture();await f.start();await f.begin();assert.deepEqual(f.clips,['greeting']);
+ await f.played();assert.deepEqual(f.clips,['greeting','question_1']);
+ const checkpoint=f.p.filter(m=>m.event==='checkpoint').at(-1).name;
+ await f.plivo('media',{media:{track:'inbound',chunk:1,payload:btoa(String.fromCharCode(...raw))}});
+ assert.equal(f.s.at(-1).event,'audio_input');assert.equal(f.bridge.snapshot().inputAudioMs,100);
+ await f.sarvam('vad.speech_start');assert.equal(f.p.at(-1).event,'clearAudio');
+ await f.sarvam('transcript.partial',{text:'हाँ'});assert.equal(f.commits.length,0);
+ await f.final(0,'हाँ जी।');assert.equal(f.commits.length,1);assert.equal(f.commits[0].next.events[0].value,'yes');
+ assert.deepEqual(f.clips,['greeting','question_1']);
+ await f.plivo('playedStream',{name:checkpoint}); // stale acknowledgement cannot play closing
+ await f.plivo('clearedAudio');assert.deepEqual(f.clips,['greeting','question_1','closing']);
+ await f.final(0,'हाँ');assert.equal(f.commits.length,1);
+ await f.played();assert.equal(f.s.at(-1).event,'end');
+ await f.sarvam('session.end',{request_id:'synthetic-stt',audio_duration_s:0.1});
+ assert.equal(f.finished.length,1);assert.equal(f.finished[0].billedAudioSeconds,0.1);assert.equal(f.finished[0].providerBillingVerified,true);
+ assert.equal(f.finished[0].status,'completed');assert.equal(f.finished[0].interruptions,1);
+});
+test('interruption before a question does not become an answer for that unheard field',async()=>{
+ const f=await fixture();await f.start();await f.begin();
+ await f.sarvam('vad.speech_start');await f.final(0,'हाँ');
+ assert.equal(f.commits.length,0);
+ await f.plivo('clearedAudio');assert.equal(f.clips.at(-1),'question_1');
+ await f.played();await f.sarvam('vad.speech_start');await f.final(1,'हाँ');
+ assert.equal(f.commits.length,1);assert.equal(f.clips.at(-1),'closing');
+});
+test('STOP takes precedence even with barge-in off, no raw transcript or private audio retained in progress',async()=>{
+ const f=await fixture({bargeIn:false});await f.start();await f.begin();await f.sarvam('vad.speech_start');
+ await f.final(0,'Please do not call me again.');
+ assert.equal(f.stops(),1);assert.equal(f.commits.length,0);assert.equal(f.s.at(-1).event,'end');
+ await f.sarvam('session.end',{request_id:'wrong',audio_duration_s:0});
+ assert.equal(f.finished[0].providerBillingVerified,false);assert.equal(f.finished[0].billedAudioSeconds,null);
+});
+test('wrong carrier account, corrupt cached bytes and revoked permission cannot start or advance paid work',async()=>{
+ const a=await fixture();
+ await a.plivo('start',{start:{callId,streamId,accountId:'wrong',tracks:['inbound'],mediaFormat:{encoding:'audio/x-mulaw',sampleRate:8000}}});
+ assert.equal(a.finished.length,1);assert.equal(a.p.length,0);assert.equal(a.s.length,0);
+ const b=await fixture({corrupt:true});await b.start();await b.begin();
+ assert.equal(b.p.some(m=>m.event==='playAudio'),false);assert.equal(b.s.at(-1).event,'end');assert.equal(b.commits.length,0);
+ const c=await fixture();await c.start();await c.begin();c.permission(false);await c.bridge.tick();
+ assert.equal(c.s.at(-1).event,'end');c.advance(5000);await c.bridge.tick();assert.equal(c.finished[0].billedAudioSeconds,null);
+});
