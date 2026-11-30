@@ -44,3 +44,37 @@ test('retained jobs and ambiguous sends are never removed by profile erasure',as
   assert.equal(f.c.db.prepare('SELECT COUNT(*) n FROM customer_erasure_cases').get().n,0);
  }finally{f.close()}
 });
+
+
+test('Custom AI retained history blocks erasure before a permanent case is opened',async()=>{
+ const f=fixture();try{
+  const token=await newSession(f.env.CONTROL_DB,'admin');
+  const leadRow=f.r.db.prepare('SELECT updated_at,mobile_e164 FROM leads WHERE tenant_id=? AND id=?').get(tid,lead);
+  const now=Date.now(),job=crypto.randomUUID();
+  f.r.db.prepare(`INSERT INTO ai_behavior_call_jobs(
+   tenant_id,id,lead_id,agent_id,revision,config_sha256,manifest_sha256,purpose_code,max_seconds,language,
+   destination,lead_updated_at,review_sha256,consent_ref,dnd_ref,provider_ref,provider_account_id,caller,
+   reviewed_by,reviewed_at,review_expires_at,state,updated_at
+  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'reviewed',?)`).run(
+   tid,job,lead,crypto.randomUUID(),1,'a'.repeat(64),'b'.repeat(64),'sales',90,'hi',
+   leadRow.mobile_e164,leadRow.updated_at,'c'.repeat(64),'consent-ref','dnd-ref','provider-ref-123','account123',
+   '+918065491333','admin',now,now+60000,now
+  );
+  const response=await worker.fetch(request(token),f.env);
+  assert.equal(response.status,409,await response.text());
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE tenant_id=? AND id=?').get(tid,lead).n,1);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM customer_erasure_cases WHERE tenant_id=? AND lead_id=?').get(tid,lead).n,0);
+ }finally{f.close()}
+});
+
+test('unresolved WhatsApp batch receipts block erasure before a permanent case is opened',async()=>{
+ const f=fixture();try{
+  const token=await newSession(f.env.CONTROL_DB,'admin');
+  f.r.db.prepare('INSERT INTO whatsapp_event_receipts(tenant_id,event_key,received_at,payload_json,processed_at) VALUES(?,?,?,?,NULL)')
+   .run(tid,'batch:synthetic-pending-erasure','2026-11-30T00:00:00.000Z',JSON.stringify({status:'pending'}));
+  const response=await worker.fetch(request(token),f.env);
+  assert.equal(response.status,409,await response.text());
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE tenant_id=? AND id=?').get(tid,lead).n,1);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM customer_erasure_cases WHERE tenant_id=? AND lead_id=?').get(tid,lead).n,0);
+ }finally{f.close()}
+});
