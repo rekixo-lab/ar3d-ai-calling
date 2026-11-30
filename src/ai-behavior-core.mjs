@@ -1,5 +1,6 @@
 // Universal behavior contract and deterministic fictional conversation runner.
 // No provider, CRM, wallet or publication side effects.
+import {behaviorSpokenKey,behaviorStopRequested,behaviorEndRequested,behaviorSkipRequested,behaviorRepeatRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,safeBehaviorKnowledgeAlias} from './ai-behavior-language.mjs';
 export const BEHAVIOR_SCHEMA_VERSION=1;
 export const BEHAVIOR_MODES=Object.freeze(['announcement','interactive','hybrid','conditional','conversational']);
 export const ANSWER_TYPES=Object.freeze(['text','yes_no','choice','number','date']);
@@ -82,11 +83,26 @@ export function validateBehaviorConfig(v){
   !Array.isArray(v.questions)||v.questions.length>20||!Array.isArray(v.faq)||v.faq.length>20)fail('config');
  const previous=new Map(),questions=v.questions.map(q=>validateQuestion(q,previous)),faqKeys=new Set();
  const faq=v.faq.map(f=>{
-  if(!exact(f,['question','answer']))fail('faq');
+  const hasAliases=Object.hasOwn(f||{},'aliases');
+  if(!exact(f,hasAliases?['question','answer','aliases']:['question','answer']))fail('faq');
   const question=text(f.question,250,'faq_question'),answer=text(f.answer,450,'faq_answer');
   if(faqKeys.has(key(question))||stop.has(key(question))||done.has(key(question))||skip.has(key(question)))fail('faq_question');
-  faqKeys.add(key(question));return {question,answer};
+  faqKeys.add(key(question));
+  // Preserve byte-for-byte canonical JSON for saved versions with no aliases.
+  if(!hasAliases)return {question,answer};
+  if(!Array.isArray(f.aliases)||f.aliases.length<1||f.aliases.length>12)fail('faq_aliases');
+  const aliases=f.aliases.map(a=>text(a,160,'faq_alias'));
+  if(aliases.some(a=>!safeBehaviorKnowledgeAlias(a)))fail('faq_alias');
+  return {question,answer,aliases};
  });
+ if(faq.some(f=>f.aliases)){
+  const spoken=new Set();
+  for(const f of faq)for(const phrase of [f.question,...(f.aliases||[])]){
+   const k=behaviorSpokenKey(phrase);
+   if(!k||spoken.has(k))fail('faq_alias_collision');
+   spoken.add(k);
+  }
+ }
  const information=text(v.information,900,'information',{empty:true});
  if(v.mode==='announcement'&&(!information||questions.length||faq.length))fail('announcement_requires_information_only');
  if(['interactive','conditional','hybrid'].includes(v.mode)&&!questions.length)fail('questions_required');
@@ -108,7 +124,7 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
  if(!Array.isArray(answers)||answers.length>60||answers.some(a=>typeof a!=='string'||!a.trim()||a.length>160||bad.test(a)))fail('fictional_answers');
  let used=0;
  const fields=Object.create(null),transcript=[],effects=[],skipped=[];
- const faqMap=new Map(c.faq.map(f=>[key(f.question),f.answer]));
+ const faqAnswer=s=>{const i=matchBehaviorKnowledge(c.faq,s);return i<0?null:c.faq[i].answer};
  const say=(text)=>{if(text)transcript.push({speaker:'draft_ai',text})};
  const hear=()=>{const a=answers[used++].normalize('NFC').trim();transcript.push({speaker:'fictional_customer',text:a});return a};
  const result=(status,expectedField=null)=>({status,mode:c.mode,callable:false,liveCall:false,providerRequests:0,crmMutations:0,walletCharges:0,
@@ -125,11 +141,12 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
   say(q.text);
   while(true){
    if(used===answers.length)return result('awaiting_fictional_reply',q.field);
-   const response=hear(),k=key(response);
-   if(stop.has(k))return optedOut();
-   if(c.mode==='conversational'&&faqMap.has(k)){say(faqMap.get(k));say(q.text);continue}
-   if(q.optional&&skip.has(k)){skipped.push(q.field);break}
-   const parsed=replyValue(q,response),rule=parsed===null?null:q.rules.find(r=>key(r.equals)===key(parsed));
+   const response=hear(),faq= c.mode==='conversational'?faqAnswer(response):null;
+   if(behaviorStopRequested(response))return optedOut();
+   if(behaviorEndRequested(response))return finish('declined');
+   if(faq!==null){say(faq);say(q.text);continue}
+   if(q.optional&&behaviorSkipRequested(response)){skipped.push(q.field);break}
+   const parsed=behaviorRepeatRequested(response)||behaviorSkipRequested(response)?null:normalizeBehaviorAnswer(q,response),rule=parsed===null?null:q.rules.find(r=>key(r.equals)===key(parsed));
    if(parsed===null||rule?.action==='repeat'){
     if(rule?.reply)say(rule.reply);
     if(attempts>=q.retries){effects.push('would_request_human_review');return finish('needs_review')}
@@ -153,10 +170,10 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
   say(localized(c,'क्या आप और कुछ जानना चाहेंगे?','Is there anything else you would like to know?'));
   let unknownCount=0;
   while(used<answers.length){
-   const answer=hear(),k=key(answer);
-   if(stop.has(k))return optedOut();
-   if(done.has(k))return finish('completed');
-   if(faqMap.has(k)){say(faqMap.get(k));unknownCount=0}
+   const answer=hear(),faq=faqAnswer(answer);
+   if(behaviorStopRequested(answer))return optedOut();
+   if(behaviorEndRequested(answer))return finish('completed');
+   if(faq!==null){say(faq);unknownCount=0}
    else {say(unknown());unknownCount++;if(unknownCount>=2){effects.push('would_request_human_review');return finish('needs_review')}}
   }
   return result('awaiting_fictional_reply');

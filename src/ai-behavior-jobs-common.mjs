@@ -22,7 +22,7 @@ export const behaviorPin=j=>({tenantId:j.tenant_id,agentId:j.agent_id,revision:j
 const staticUnsafe=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\{\{|\$\{|\b(?:otp|password|cvv|aadhaar|aadhar|pin number|account number|card number|diagnosis|patient record)\b|ओटीपी|पासवर्ड|आधार/iu;
 export async function validatePublicCallPack(pack){
  const c=pack.config;
- const texts=[c.greeting,c.information,c.closing,...c.questions.flatMap(q=>[q.text,...q.choices,...q.rules.flatMap(r=>[r.equals,r.reply])]),...c.faq.flatMap(f=>[f.question,f.answer])];
+ const texts=[c.greeting,c.information,c.closing,...c.questions.flatMap(q=>[q.text,...q.choices,...q.rules.flatMap(r=>[r.equals,r.reply])]),...c.faq.flatMap(f=>[f.question,f.answer,...(f.aliases||[])])];
  if(texts.some(s=>staticUnsafe.test(s)))throw Error('behavior_public_static_script_required');
  // The first production adapter uses reviewed static audio and recorded-answer
  // recognition. Do not imply live synthesis or streaming barge-in is active.
