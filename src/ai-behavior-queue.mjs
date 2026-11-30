@@ -6,7 +6,7 @@ import {behaviorQueueSelection,runBehaviorCallTick} from './ai-behavior-dispatch
 import {behaviorCallsEnabled,uuid} from './ai-behavior-jobs-common.mjs';
 import {sharedCapacityCount} from './commercial-capacity.mjs';
 export const BEHAVIOR_TICK_QUEUE='ar3d-calling-behavior';
-const TICK='ar3d.behavior.tick',JOB='ar3d.behavior.job',MINUTE=60000,MAX_AGE=180000,MAX_NEW=8,MAX_RECOVER=4;
+const TICK='ar3d.behavior.tick',JOB='ar3d.behavior.job',MINUTE=60000,MAX_AGE=180000,MAX_NEW=8,MAX_RECOVER=8,MAX_PLANNED=20;
 const slotOf=n=>Math.floor(n/MINUTE)*MINUTE;
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const timestamp=n=>Number.isSafeInteger(n)&&n>=0;
@@ -32,9 +32,11 @@ export async function enqueueBehaviorTick(controller,env,{now=controller?.schedu
   return {queued:true,queriesUsed};
  }catch{return {queued:false,queriesUsed,reason:'unavailable'}}
 }
-async function pick(db,lane,now,limit){
+async function pick(db,lane,now,limit,recoveryKind=null){
  if(limit<1)return [];
- const {predicate,args}=behaviorQueueSelection(lane,now);
+ let {predicate,args}=behaviorQueueSelection(lane,now);
+ if(recoveryKind==='close') {predicate="state IN('receipt','no_post')";args=[]}
+ if(recoveryKind==='other')predicate="("+predicate+") AND state NOT IN('receipt','no_post')";
  const n=(await db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_call_jobs WHERE '+predicate).bind(...args).first())?.n;
  if(!Number.isSafeInteger(n)||n<0)throw Error('behavior_queue_count_invalid');
  if(!n)return [];
@@ -51,21 +53,28 @@ async function pick(db,lane,now,limit){
  if(rows.some(r=>!uuid(r.tenant_id)||!uuid(r.id))||new Set(rows.map(r=>r.tenant_id+':'+r.id)).size!==rows.length)throw Error('behavior_queue_scope_invalid');
  return rows;
 }
+// Reserve slots for independently verified receipts/no-post closures without
+// starving active/revoked jobs or uncertain submissions that need recovery.
+export function prioritizeBehaviorRecovery(close,other){
+ const first=Math.min(close.length,Math.max(MAX_RECOVER/2,MAX_RECOVER-other.length));
+ return [...close.slice(0,first),...other.slice(0,MAX_RECOVER-first)];
+}
 export async function planBehaviorTick(env,{now,slot}){
  if(!timestamp(now)||!timestamp(slot)||slot!==slotOf(slot)||slot>now||now-slot>=MAX_AGE||!configured(env))return {planned:0};
  const settings=await dispatchSettings(env);
  if(settings.queryBudget<40)return {planned:0};
  const db=env.CRM_DB,available=allowedLanes(env,now),messages=[];
  // Recover old receipts before admitting further jobs into shared capacity.
- for(const r of await pick(db,'recover',now,MAX_RECOVER))messages.push(jobMessage(slot,'recover',r));
+ const close=await pick(db,'recover',now,MAX_RECOVER,'close'),other=await pick(db,'recover',now,MAX_RECOVER,'other');
+ for(const r of prioritizeBehaviorRecovery(close,other))messages.push(jobMessage(slot,'recover',r));
  if(available.includes('dial')){
   const occupied=(await db.prepare('SELECT '+sharedCapacityCount+' AS n').first())?.n;
   if(!Number.isSafeInteger(occupied)||occupied<0)throw Error('behavior_queue_capacity_invalid');
   // Fixed fan-out <=20 messages per minute; each actual claim still checks
   // the shared global and per-company capacity, balance, consent and DND.
-  const limit=Math.min(MAX_NEW,settings.maxConcurrent);
+  const limit=Math.min(MAX_NEW,settings.maxConcurrent,MAX_PLANNED-messages.length);
   for(const r of await pick(db,'dial',now,limit))messages.push(jobMessage(slot,'dial',r));
-  for(const r of await pick(db,'fund',now,Math.max(0,Math.min(limit,settings.maxConcurrent-occupied))))messages.push(jobMessage(slot,'fund',r));
+  for(const r of await pick(db,'fund',now,Math.max(0,Math.min(limit,settings.maxConcurrent-occupied,MAX_PLANNED-messages.length))))messages.push(jobMessage(slot,'fund',r));
  }
  if(messages.length)await env.BEHAVIOR_TICKS.sendBatch(messages.map(body=>({body,contentType:'json'})));
  return {planned:messages.length};

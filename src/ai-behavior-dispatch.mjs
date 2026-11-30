@@ -1,7 +1,7 @@
 // One durable claim and carrier submission; no retry after uncertain POST.
 // Shares the original wallet/provider reservation and capacity serialization.
-import {behaviorJob,behaviorEligibility,currentBehaviorJob,behaviorSessionDoc,exactBehaviorSession,behaviorReviewDigest,uuid,requestId,iso,behaviorCallsEnabled,behaviorDeadline,behaviorTerminalOutcome,realtimeBehaviorPack,realtimeBudgetOkay} from './ai-behavior-jobs-common.mjs';
-import {approvedCampaignPhone,submitScriptedPhone} from './scripted-phone-pilot.mjs';
+import {behaviorJob,behaviorEligibility,currentBehaviorJob,behaviorSessionDoc,exactBehaviorSession,behaviorReviewDigest,uuid,requestId,iso,behaviorCallsEnabled,behaviorDeadline,behaviorTerminalOutcome,realtimeBehaviorPack,realtimeBudgetOkay,parseBehaviorSession} from './ai-behavior-jobs-common.mjs';
+import {approvedCampaignPhone,submitScriptedPhone,finishCampaignOptOut} from './scripted-phone-pilot.mjs';
 import {resolveFundingEnv} from './provider-funding.mjs';
 import {fundedDispatchApproved,inCallingWindow,providerThrottledUntil,dispatchSettings} from './scripted-campaign-dispatch.mjs';
 import {automaticMinuteSettlementApproved} from './plivo-cost-reconcile-routes.mjs';
@@ -134,6 +134,17 @@ async function closeReceipt(env,j,now){
  const done=await env.CRM_DB.prepare("UPDATE ai_behavior_call_jobs SET state='settled',updated_at=? WHERE tenant_id=? AND id=? AND state='receipt' AND updated_at=? RETURNING id").bind(Math.max(now,j.updated_at),j.tenant_id,j.id,j.updated_at).first();
  return state(done?.id===j.id?'settled':'locked');
 }
+// Resume a durable STOP claim even if the Worker terminated before the
+// cross-database suppression write. No current release, active wallet,
+// provider access, or fresh user action may be required to honor STOP.
+async function recoverPendingBehaviorOptOut(env,j,now){
+ const row=await env.CONTROL_DB.prepare("SELECT * FROM scripted_phone_pilots WHERE id=? AND tenant_id=? AND job_id=? AND phase='suppressing'").bind(j.session_id,j.tenant_id,j.id).first();
+ if(!row)return true;
+ if(!exactBehaviorSession(j,row)||!uuid(row.provider_call_id)||!requestId(row.provider_request_id)||await behaviorReviewDigest(j)!==j.review_sha256)return false;
+ const d=parseBehaviorSession(j,row);
+ if(d.phoneMeta.keypadOptOut!==true&&d.behavior.progress.events.at(-1)?.kind!=='optout')return false;
+ try{await finishCampaignOptOut(env,row,now);return true}catch{return false}
+}
 export async function recoverBehaviorJob(env,{tenantId:tid,jobId:id,now=Date.now(),fetcher=fetch}={}){
  const db=env.CRM_DB,j=await behaviorJob(db,tid,id);
  if(!j)return state('not_found');
@@ -146,6 +157,7 @@ export async function recoverBehaviorJob(env,{tenantId:tid,jobId:id,now=Date.now
  if(j.state==='claimed'&&j.updated_at<=now-120000)return noPost(env,j,now);
  if(j.state==='claiming'&&j.updated_at<=now-120000){await move(db,j,'unknown',now);return state('locked')}
  if(!['posting','submitted','unknown'].includes(j.state)||!j.session_id)return state('pending');
+ if(!await recoverPendingBehaviorOptOut(env,j,now))return state('locked');
  const row=await terminal(env,j,now);
  if(!row){
   if(['posting','submitted'].includes(j.state)&&j.updated_at<=now-600000)await move(db,j,'unknown',now);
