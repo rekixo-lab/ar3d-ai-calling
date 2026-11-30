@@ -29,6 +29,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
  const pace=node('input',{class:'field',type:'number',min:'0.8',max:'1.2',step:'0.05','aria-label':'Voice speaking speed'});
  const pause=node('input',{class:'field',type:'number',min:'200',max:'900',step:'50','aria-label':'Natural pause milliseconds'});
  const barge=node('input',{type:'checkbox','aria-label':'Allow customer interruptions'});
+ const controlReply=node('input',{type:'checkbox','aria-label':'Use approved acknowledgement for staff and callback requests'});
  const consentVoice=node('input',{type:'checkbox','aria-label':'Use the selected AI voice for opening consent'});
  let streamAudio=false;
  const replies=area('Fictional custom conversation answers',10000,5);
@@ -86,10 +87,14 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
   const data=await api(endpoint+'/property-faq'+query+'&propertyId='+encodeURIComponent(selected.id)+'&language='+encodeURIComponent(language.value));
   if(!connected())return;
   if(data.propertyId!==selected.id||data.revision!==selected.revision)throw Error('Property changed. Reload CRM properties before importing.');
-  const used=new Set(faqRows.flatMap(r=>[r.question.value,...r.aliases.value.split(/\r?\n/)]).map(s=>s.normalize('NFKC').trim().replace(/[।.!?,;:]+$/u,'').trim().toLowerCase()));
+  const oldRows=faqRows.filter(r=>r.propertySource?.propertyId===selected.id);
+  const otherRows=faqRows.filter(r=>!oldRows.includes(r));
+  const used=new Set(otherRows.flatMap(r=>[r.question.value,...r.aliases.value.split(/\r?\n/)]).map(s=>s.normalize('NFKC').trim().replace(/[।.!?,;:]+$/u,'').trim().toLowerCase()));
   const fresh=(data.faq||[]).filter(f=>![f.question,...(f.aliases||[])].some(s=>used.has(s.normalize('NFKC').trim().replace(/[।.!?,;:]+$/u,'').trim().toLowerCase())));
-  if(!fresh.length)throw Error('These property questions are already in this draft.');
-  if(faqRows.length+fresh.length>20)throw Error('Not enough FAQ slots (maximum 20).');
+  if(!fresh.length||fresh.length!==(data.faq||[]).length)throw Error('Property FAQ conflicts with other questions in this draft. Remove conflicting rows before importing.');
+  if(otherRows.length+fresh.length>20)throw Error('Not enough FAQ slots (maximum 20).');
+  if(oldRows.length&&!confirm('Replace the imported property FAQ entries with the current CRM revision? Review and approve the new audio before calling.'))return;
+  for(const r of oldRows)faqRows.splice(faqRows.indexOf(r),1);
   fresh.forEach(appendFaq);renderFaqs();dirtyEdit();
   propertyInfo.textContent=fresh.length+' FAQ entries imported from CRM revision '+data.revision+'. Review the text, save a new version, and approve its audio. Not a live inventory feed.';
  }),true);
@@ -131,7 +136,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
  function defaultConfig(){
   return {schemaVersion:1,category:'',purpose:'',name:'AI Assistant',mode:'interactive',language:'hi-en',
    greeting:'नमस्ते, मैं आपकी कंपनी की AI सहायक हूँ।',information:'',questions:[{...blankQuestion('interest'),text:'क्या आप जानकारी लेना चाहेंगे?',type:'yes_no'}],
-   faq:[],closing:'धन्यवाद।',voice:{delivery:'hybrid',speaker:'default',style:'friendly',pace:0.95,pauseMs:450,bargeIn:true,prosodyVersion:1,...(companyName?{consentCompany:companyName}:{})}};
+   faq:[],closing:'धन्यवाद।',voice:{delivery:'hybrid',speaker:'default',style:'friendly',pace:0.95,pauseMs:450,bargeIn:true,prosodyVersion:1,controlReplyVersion:1,...(companyName?{consentCompany:companyName}:{})}};
  }
  function appendQuestion(q){
   const box=div('card'),heading=title('Question','h4'),id=field('Question field',40),prompt=area('Question text',250,2);
@@ -171,11 +176,12 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
  }
  function appendFaq(f){
   const box=div('card'),question=area('FAQ question',250,2),answer=area('Approved FAQ answer',450,2),aliases=area('Alternative customer questions',1931,4);question.value=f.question;answer.value=f.answer;aliases.value=(f.aliases||[]).join('\n');
-  const retrieval=options('FAQ recognition mode',[['0','Exact approved phrases'],['1','Conservative paraphrases'],['2','Bilingual business vocabulary']]);retrieval.value=String(f.retrievalVersion||0);
+  const retrieval=options('FAQ recognition mode',[['0','Exact approved phrases'],['1','Conservative paraphrases'],['2','Bilingual business vocabulary'],['3','Structured multilingual question matching']]);retrieval.value=String(f.retrievalVersion||0);
   const topic=field('FAQ context topic',40,'e.g. metro_city'),followUps=area('Context-only follow-up questions',1287,3);
   topic.value=f.context?.topic||'';followUps.value=(f.context?.followUps||[]).join('\n');
-  const row={box,question,answer,aliases,retrieval,topic,followUps};
+  const row={box,question,answer,aliases,retrieval,topic,followUps,propertySource:f.propertySource||null};
   box.append(lab('FAQ question',question),lab('Alternative customer questions',aliases),node('p',{class:'muted',text:'Add up to 12 equivalent Hindi, English or Hinglish phrases, one per line. Every phrase plays this same approved answer; duplicate or conflicting aliases are rejected.'}),lab('FAQ recognition mode',retrieval),node('p',{class:'muted',text:'Bilingual business vocabulary adds reviewed Hindi, Hinglish and English equivalents for common business nouns. Ambiguous questions are rejected; never generates a new answer.'}),lab('FAQ context topic',topic),lab('Context-only follow-up questions',followUps),node('p',{class:'muted',text:'Optional. Use the same lowercase topic ID for FAQs about the same public project or service. Up to 8 exact follow-up questions per FAQ, one per line. These phrases can only match immediately after an approved answer with that topic, never from another project.'}),lab('Approved FAQ answer',answer),btn('Remove FAQ',()=>{faqRows.splice(faqRows.indexOf(row),1);renderFaqs();dirtyEdit()},true));
+  if(row.propertySource)box.append(node('p',{class:'note',text:'CRM property revision '+row.propertySource.revision+' · calling requires this exact current catalog revision. Re-import to refresh.'}));
   faqRows.push(row);
  }
  function renderQuestions(){questions.replaceChildren(...questionRows.map((r,i)=>{r.heading.textContent='Question '+(i+1);return r.box}));refreshConditions()}
@@ -210,8 +216,8 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
     field:r.field.value.trim(),text:r.prompt.value.trim(),type:r.type.value,choices:r.type.value==='choice'?r.choices.value.split(',').map(v=>v.trim()).filter(Boolean):[],
     when:r.when.value?{field:r.when.value,equals:r.equals.value.trim()}:null,
     rules:r.rules.map(v=>({equals:v.match.value.trim(),reply:v.reply.value.trim(),action:v.action.value})),retries:Number(r.retries.value),optional:r.optional.checked,...collectAnswerAliases(r)
-   })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{}),...(r.retrieval.value!=='0'?{retrievalVersion:Number(r.retrieval.value)}:{}),...collectFaqContext(r)}}),closing:closing.value.trim(),
-   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,prosodyVersion:1,...(consentVoice.checked?{consentCompany:companyName}:{}),...(delivery.value==='live'&&streamAudio?{streamAudio:'mulaw8k',...(consentVoice.checked?{streamConsentVersion:1}:{})}:{}),...(recognitionKeyterms.length?{recognitionKeyterms}:{})},...(followupChoice?{propertyFollowup:{...followupChoice,interestField:followupField.value.trim()}}:{})};
+   })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{}),...(r.retrieval.value!=='0'?{retrievalVersion:Number(r.retrieval.value)}:{}),...collectFaqContext(r),...(r.propertySource?{propertySource:r.propertySource}:{})}}),closing:closing.value.trim(),
+   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,prosodyVersion:1,...(consentVoice.checked?{consentCompany:companyName}:{}),...(delivery.value==='live'&&streamAudio?{streamAudio:'mulaw8k',...(consentVoice.checked?{streamConsentVersion:1}:{})}:{}),...(recognitionKeyterms.length?{recognitionKeyterms}:{}),...(controlReply.checked?{controlReplyVersion:1}:{})},...(followupChoice?{propertyFollowup:{...followupChoice,interestField:followupField.value.trim()}}:{})};
  }
  function syncControls(){
   const locked=busy||readOnly();
@@ -221,7 +227,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
   save.disabled=locked||!hasEditor;copy.hidden=!readOnly();copy.disabled=busy;
   addQuestion.disabled=locked||questionRows.length>=20||mode.value==='announcement';
   addFaq.disabled=locked||faqRows.length>=20||mode.value!=='conversational';
-  loadProperties.disabled=locked||!hasEditor||mode.value!=='conversational';propertySelect.disabled=loadProperties.disabled;importProperty.disabled=loadProperties.disabled||!propertySelect.value||faqRows.length>=20;
+  loadProperties.disabled=locked||!hasEditor||mode.value!=='conversational';propertySelect.disabled=loadProperties.disabled;importProperty.disabled=loadProperties.disabled||!propertySelect.value;
   questionRows.forEach((r,i)=>{r.up.disabled=locked||i===0;r.down.disabled=locked||i===questionRows.length-1;r.addRule.disabled=locked||r.rules.length>=12});
   rehearse.disabled=busy||!activeId||!selectedRevision||dirty;replies.disabled=busy||!selectedRevision||dirty;
   openVoice.hidden=!admin;openVoice.disabled=!admin||busy||dirty||!savedVersion;voiceBox.hidden=!admin||dirty||!savedVersion;consentVoice.disabled=locked||!companyName;recognition.disabled=locked||!(delivery.value==='live'&&streamAudio&&consentVoice.checked);
@@ -235,7 +241,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
   followupOptions=[];followupSelect.replaceChildren(node('option',{value:'',text:'Load available campaign properties'}));followupChoice=c.propertyFollowup?{campaignId:c.propertyFollowup.campaignId,propertyId:c.propertyFollowup.propertyId,propertyRevision:c.propertyFollowup.propertyRevision,propertyName:c.propertyFollowup.propertyName}:null;followupField.value=c.propertyFollowup?.interestField||'';followupInfo.textContent=followupChoice?'Saved: '+followupChoice.propertyName+' · revision '+followupChoice.propertyRevision:'No automatic property message.';
   name.value=c.name;category.value=c.category;purpose.value=c.purpose;mode.value=c.mode;language.value=c.language;
   greeting.value=c.greeting;information.value=c.information;closing.value=c.closing;
-  delivery.value=c.voice.delivery;style.value=c.voice.style;speaker.value=c.voice.speaker;pace.value=String(c.voice.pace);pause.value=String(c.voice.pauseMs);barge.checked=c.voice.bargeIn;consentVoice.checked=c.voice.consentCompany!==undefined;streamAudio=c.voice.streamAudio==='mulaw8k';recognition.value=(c.voice.recognitionKeyterms||[]).join('\n');
+  delivery.value=c.voice.delivery;style.value=c.voice.style;speaker.value=c.voice.speaker;pace.value=String(c.voice.pace);pause.value=String(c.voice.pauseMs);barge.checked=c.voice.bargeIn;controlReply.checked=c.voice.controlReplyVersion===1;consentVoice.checked=c.voice.consentCompany!==undefined;streamAudio=c.voice.streamAudio==='mulaw8k';recognition.value=(c.voice.recognitionKeyterms||[]).join('\n');
   c.questions.forEach(appendQuestion);c.faq.forEach(appendFaq);renderQuestions();renderFaqs();
   replies.value='';result.replaceChildren();voiceBox.replaceChildren();dirty=false;syncControls();
  }
@@ -279,7 +285,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
   questions,addQuestion,title('Client knowledge base — approved questions and answers','h4'),faqs,addFaq,div('card',title('CRM property knowledge draft','h4'),node('p',{class:'muted',text:'Import location and available size fields from your own CRM catalog into editable FAQs. No contact details, prices or live availability claims are imported.'}),loadProperties,lab('CRM property for knowledge draft',propertySelect),importProperty,propertyInfo),div('card',title('Optional WhatsApp property follow-up','h4'),node('p',{class:'muted',text:'Choose an existing yes/no question specifically about interest in this exact property. A positive reviewed answer after a completed call can schedule one brochure and location message only with separate current WhatsApp permission. No extra spoken prompt is added.'}),loadFollowup,lab('Campaign and property',followupSelect),lab('Existing yes/no answer field',followupField),applyFollowup,removeFollowup,followupInfo),lab('Custom AI closing',closing),
   title('Voice preferences','h4'),node('p',{class:'note',text:'These preferences are versioned. Open saved voice and review to upload or generate static MP3 clips with the selected speaker. Reviewed static calls use recorded answers. Select real-time stream to prepare version-reviewed 8 kHz telephony audio; select the approved package in Custom AI calling campaigns for the bounded real-time path.'}),
   div('formrow',lab('Voice delivery preference',delivery),lab('Voice speaking style',style)),lab('Requested voice identifier',speaker),lab('Public speech recognition terms',recognition),node('p',{class:'muted',text:'Optional: add up to 20 public brand, project, product or place names (one per line, 48 characters each). Only for consented real-time calls. Terms are sent to the speech recognition provider, not used as new answers. Never enter customer names, account details or private data. New saved versions require independent review.'}),
-  div('formrow',lab('Voice speaking speed',pace),lab('Natural pause milliseconds',pause)),node('label',{class:'row'},[barge,'Allow customer interruptions']),node('label',{class:'row'},[consentVoice,'Use the selected AI voice for opening consent']),node('p',{class:'muted',text:'The required AI identity, selected company name, recording notice, consent and opt-out wording are fixed by the system. When enabled, approve the opening consent clip with the rest of this version’s audio before calling. Older versions retain their original carrier consent voice.'}));
+  div('formrow',lab('Voice speaking speed',pace),lab('Natural pause milliseconds',pause)),node('label',{class:'row'},[barge,'Allow customer interruptions']),node('label',{class:'row'},[controlReply,'Use reviewed acknowledgement for staff and callback requests']),node('label',{class:'row'},[consentVoice,'Use the selected AI voice for opening consent']),node('p',{class:'muted',text:'The required AI identity, selected company name, recording notice, consent and opt-out wording are fixed by the system. When enabled, approve the opening consent clip with the rest of this version’s audio before calling. Older versions retain their original carrier consent voice.'}));
  preview.append(title('Rehearse an exact saved version','h4'),node('p',{class:'muted',text:'Use fictional answers only, one per line. Use natural Hindi, English or Hinglish yes/no replies, exact numeric amounts, dates with a year, approved alternative FAQ phrases, skip for optional questions, and done after conversational FAQs.'}),lab('Fictional custom conversation answers',replies),rehearse,result);
  editor.append(div('formrow',lab('Custom behavior version',history),copy),historyNote,form,save,preview,openVoice,voiceBox);
  card.append(div('formrow',lab('Saved custom agents',list),create,refresh),status,editor);

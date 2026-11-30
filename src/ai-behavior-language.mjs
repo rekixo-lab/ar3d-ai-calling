@@ -26,7 +26,14 @@ const directCallbackRequests=new Set([
 export function behaviorDirectHumanRequest(s){
  if(typeof s!=='string'||s.length>160||bad.test(s)||behaviorStopRequested(s))return null;
  const key=behaviorSpokenKey(s);
- return directHumanRequests.has(key)?'human_transfer':directCallbackRequests.has(key)?'callback':null;
+ if(directHumanRequests.has(key))return 'human_transfer';
+ if(directCallbackRequests.has(key))return 'callback';
+ // Whole utterance, with narrowly enumerated politeness wrappers only.
+ // Never discard a negative, conditional or alternative clause.
+ const n=key.replace(/^(?:yes[, ]+|please\s+|kindly\s+|जी[, ]+|कृपया\s+|ji[, ]+){1,2}/u,'').replace(/(?:[, ]+please|[, ]+जी|[, ]+ji)$/u,'').trim();
+ if(directHumanRequests.has(n)||/^(?:(?:can|could|would) you (?:connect|transfer) me (?:to|with) (?:a |an )?(?:human|human agent|real person|staff member|agent)|(?:i (?:need|want) to (?:talk|speak) to |let me (?:talk|speak) to )(?:a |an |your )?(?:human|real person|human agent|staff member|agent)|(?:connect|transfer) me (?:to|with) (?:a |an |your )?(?:human|real person|human agent|staff member|agent))$/u.test(n)||/^(?:मुझे )?(?:किसी |आपके )?(?:इंसान|एजेंट|स्टाफ|व्यक्ति|प्रतिनिधि|अधिकारी) से बात (?:करनी है|कराइए|करवाइए|करा दीजिए|करवा दीजिए|करा दो|करवा दो)$/u.test(n)||/^(?:mujhe )?(?:kisi |aapke )?(?:insaan|insan|agent|human|human agent|staff|representative) se baat (?:karni hai|karao|karaiye|karwao|karwaiye|kara do|karwa do|kara dijiye|karwa dijiye)$/u.test(n))return 'human_transfer';
+ if(directCallbackRequests.has(n)||/^(?:(?:can|could|would) you )?call me (?:back|later)(?: (?:today|tomorrow|in the morning|in the evening))?$/u.test(n)||/^(?:मुझे )?(?:कल|आज बाद में|बाद में|फिर से|दोबारा) (?:कॉल|फोन|फ़ोन) (?:करना|करिए|कीजिए|कर दीजिए|कर दो)$/u.test(n)||/^(?:mujhe )?(?:kal|aaj baad mein|baad mein|baad me|phir se|dobara) (?:call|phone) (?:karna|karo|kariye|kar dijiye)$/u.test(n))return 'callback';
+ return null;
 }
 const yes=new Set(['yes','y','yes please','yes i am','yes i do','yes i would','yes sure','sure','absolutely','हाँ','हां','जी हाँ','जी हां','जी','हाँ जी','हां जी','हाँ जी, बिल्कुल','हां जी, बिल्कुल','हाँ जी बिल्कुल','हां जी बिल्कुल','जी, बिल्कुल','जी बिल्कुल','हाँ बिल्कुल','हां बिल्कुल','बिल्कुल','haan','han','ha','haan ji','han ji','ji haan','ji han','ji bilkul','haan bilkul','yes ji']);
 const no=new Set(['no','n','no thanks','no thank you','no i am not','no i do not','no i would not','नहीं','नही','जी नहीं','जी नही','नहीं जी','नही जी','नहीं धन्यवाद','nahi','nahin','nahi ji','nahin ji','ji nahi','ji nahin','no ji']);
@@ -110,8 +117,15 @@ function questionLikeText(s){
  return /^(?:what|when|where|why|how|which|who|whose|whom|can you|could you|would you|do you|does it|do they|is there|are there|is it|will you|will it|tell me|please tell|please share|please explain)(?:\s|$)/u.test(n)||
   /(?:^|\s)(?:बताइए|बताएं|बताओ|बता दीजिए|bataye|batayiye|bataiye|batao|bata dijiye)(?:\s|$)/u.test(n);
 }
+// Ambiguous support-control statements are not contact or qualification
+// fields. Do not schedule anything for negated or conditional requests.
+function supportRequestLike(s){
+ const n=behaviorSpokenKey(s);
+ return /\b(?:talk|speak|connect|transfer)\b.{0,70}\b(?:human|agent|staff|representative|real person)\b|\bcall me (?:back|later)\b|\bcallback\b/iu.test(n)||
+ /(?:इंसान|एजेंट|स्टाफ|प्रतिनिधि|अधिकारी|व्यक्ति)\s+से\s+बात|(?:बाद में|दोबारा|फिर से)\s+(?:कॉल|फोन|फ़ोन)|(?:insaan|insan|agent|human|staff|representative)\s+se\s+baat|(?:baad mein|baad me|dobara|phir se)\s+(?:call|phone)/iu.test(n);
+}
 export function normalizeBehaviorAnswer(q,s){
- if(!valid(s)||behaviorStopRequested(s)||behaviorEndRequested(s)||behaviorRepeatRequested(s)||behaviorSkipRequested(s))return null;
+ if(!valid(s)||behaviorStopRequested(s)||behaviorEndRequested(s)||behaviorRepeatRequested(s)||behaviorSkipRequested(s)||behaviorDirectHumanRequest(s))return null;
  const n=behaviorSpokenKey(s);
  if(q.type==='yes_no'||q.type==='choice'){
   const matches=q.type==='yes_no'?(yes.has(n)?['yes']:no.has(n)?['no']:[]):q.choices.filter(x=>behaviorSpokenKey(x)===n);
@@ -121,7 +135,7 @@ export function normalizeBehaviorAnswer(q,s){
  }
  if(q.type==='number')return numberValue(n);
  if(q.type==='date')return dateValue(n);
- if(q.type!=='text'||privateValue.test(s)||questionLikeText(s))return null;
+ if(q.type!=='text'||privateValue.test(s)||questionLikeText(s)||supportRequestLike(s))return null;
  return s.normalize('NFC').trim();
 }
 // This is exact approved-intent matching, not open-ended semantic search.
@@ -167,8 +181,37 @@ const intentWordsV2=new Map(Object.entries({
 }));
 const uncertain=/\b(?:not|no|never|without|except|instead|or|but|if|maybe|versus|vs|compare|cheaper|more|less|before|after|another|different)\b|(?:^|\s)(?:नहीं|नही|मत|बिना|या|लेकिन|अगर|कम|ज्यादा|पहले|बाद|nahi|nahin|mat|bina|ya|lekin|agar|kam|zyada|pehle|baad)(?=\s|$)/iu;
 const safeRetrieval=s=>valid(s)&&!privateValue.test(s)&&!behaviorReservedPhrase(s)&&!uncertain.test(s)&&!/[0-9०-९₹$€£%]/u.test(s)&&!/[;:/\\]/u.test(s);
+// V3 recognizes explicit equivalent question frames. Keep the full entity,
+// every qualifier, and the requested aspect. No similarity score or partial
+// entity match; ambiguous answers from any version veto the result.
+function structuredKnowledgeSignature(s){
+ const n=behaviorSpokenKey(s).replace(/^(?:please |kindly |जी |कृपया |ji )/u,'').replace(/[?।.!]+$/u,'').trim();
+ if(!n||n.split(' ').length>18||/[,;:/\\]|(?:^|\s)(?:and|और|aur)(?:\s|$)/u.test(n))return null;
+ const frames=[
+  ['location',/^(?:where (?:is|are) |how (?:do|can) i (?:get to|reach) |(?:what is|what's) (?:the )?(?:address|location) of )(.+?)(?: located)?$/u],
+  ['location',/^(.+?) (?:कहाँ|कहां|किधर|kaha|kahan|kidhar) (?:है|हैं|hai|hain|स्थित है|located hai)$/u],
+  ['location',/^(.+?) (?:का|की|के|ka|ki|ke) (?:पता|लोकेशन|address|location) (?:क्या है|बताइए|kya hai|bataiye)$/u],
+  ['price',/^(?:what is|what's) (?:the )?(?:price|cost) of (.+)$/u],
+  ['price',/^how much (?:does|do) (.+?) cost$/u],
+  ['price',/^(.+?) (?:का|की|के|ka|ki|ke) (?:दाम|कीमत|kimat|keemat|price|cost) (?:क्या है|कितना है|कितनी है|kya hai|kitna hai|kitni hai)$/u],
+  ['hours',/^(?:when (?:does|do) )(.+?) (?:open|opens)$/u],
+  ['hours',/^(.+?) (?:कब|kab) (?:खुलता है|खुलती है|खुलते हैं|khulta hai|khulti hai|khulte hain|open hai)$/u],
+  ['size',/^(?:what is|what's) (?:the )?size of (.+)$/u],
+  ['size',/^(.+?) (?:का|की|के|ka|ki|ke) (?:साइज|साइज़|size|आकार) (?:क्या है|कितना है|kya hai|kitna hai)$/u]
+ ];
+ const matches=[];
+ for(const [intent,pattern] of frames){
+  const m=n.match(pattern);if(!m)continue;
+  const entity=m[1].replace(/^(?:the |your |आपका |आपकी |aapka |aapki )/u,'').trim();
+  const words=entity.split(' ').map(w=>intentWordsV2.get(w)??intentWords.get(w)??w);
+  if(!words.length||words.length>7||words.some(w=>!w||!/^(@?[a-z][a-z0-9_]*|[\p{L}\p{M}]+)$/u.test(w)||/^@(where|when|what|amount|count|price|location|hours|open|close|size)$/.test(w)||/^(?:it|its|this|that|iska|iski|uska|uski|यह|वह|इसका|उसका)$/u.test(w)))continue;
+  matches.push(intent+':'+words.join(' '));
+ }
+ return matches.length===1?matches[0]:null;
+}
 function knowledgeSignature(s,version=1){
  if(!safeRetrieval(s))return null;
+ if(version===3)return structuredKnowledgeSignature(s);
  let n=behaviorSpokenKey(s).replace(/[,.!?।]+/gu,' ').replace(/\s+/g,' ').trim();
  // Match only short interrogatives, not arbitrary statements or commands.
  if(!n||n.split(' ').length>18)return null;
@@ -189,7 +232,7 @@ export const safeBehaviorContextAlias=s=>safeRetrieval(s)&&!uncertain.test(behav
  (questionLikeText(s)||/(?:^|\s)(?:it|its|this|that|iska|iski|iske|uska|uski|uske|यह|इसका|इसकी|इसके|उसका|उसकी|उसके)(?=\s|$)/iu.test(behaviorSpokenKey(s)))&&
  /^[\p{L}\p{M} .?'’,-]+$/u.test(s);
 export function matchBehaviorKnowledge(faq,s,lastFaqIndex=-1){
- if(!valid(s)||behaviorReservedPhrase(s)||privateValue.test(s))return -1;
+ if(!valid(s)||behaviorReservedPhrase(s)||privateValue.test(s)||behaviorDirectHumanRequest(s))return -1;
  const n=behaviorSpokenKey(s),scoped=contextualMatches(faq,s),matches=[];
  if(scoped.length){
   const topic=Number.isInteger(lastFaqIndex)&&lastFaqIndex>=0?faq[lastFaqIndex]?.context?.topic:null;
@@ -203,6 +246,12 @@ export function matchBehaviorKnowledge(faq,s,lastFaqIndex=-1){
   return signature===null?[]:faq.flatMap((f,i)=>[f.question,...(f.aliases||[])].some(v=>knowledgeSignature(v,version)===signature)?[i]:[]);
  };
  const legacy=candidatesFor(1);
+ if(faq.some(f=>f.retrievalVersion===3)){
+  const bilingual=candidatesFor(2),structured=candidatesFor(3),combined=[...new Set([...legacy,...bilingual,...structured])];
+  if(combined.length!==1)return -1;
+  const i=combined[0],version=faq[i].retrievalVersion;
+  return version===3&&(structured.includes(i)||bilingual.includes(i))||version===2&&bilingual.includes(i)||version===1&&legacy.includes(i)?i:-1;
+ }
  if(!faq.some(f=>f.retrievalVersion===2))return legacy.length===1&&faq[legacy[0]].retrievalVersion===1?legacy[0]:-1;
  // All entries, including exact-only entries, can veto an ambiguous
  // bilingual match. Never choose among conflicting approved answers.

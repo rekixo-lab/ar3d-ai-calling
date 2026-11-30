@@ -8,6 +8,7 @@ import {createBehaviorRealtimeBridge,behaviorRealtimeRecognitionURL} from './ai-
 import {industryActorPredicate} from './industry-dispatch-authority.mjs';
 import {dispatchPausePredicate} from './calling-dispatch-pause.mjs';
 import {recordProviderFault,recordSarvamSocketFault} from './provider-safety.mjs';
+import {propertyKnowledgeSourceGuard} from './ai-behavior-property-knowledge.mjs';
 import {signalProviderThrottle} from './capacity-signals.mjs';
 const ROOT='/v1/provider/plivo/scripted-pilot/',enc=new TextEncoder();
 const deny=(status=403)=>new Response('Streaming session unavailable',{status,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
@@ -73,9 +74,10 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
  const activeLimit=j.max_seconds>REALTIME_CALL_SECONDS?behaviorRealtimePolicy(env).activeQueries:28;
  const take=()=>{if(++queries>activeLimit)throw Error('behavior_stream_query_budget')};
  const currentDoc=()=>parseBehaviorSession(j,row);
+ const propertyGuard=propertyKnowledgeSourceGuard(pack.config);
  const crmCheck=async()=>{
   take();const at=clock();
-  return !!await env.CRM_DB.prepare("SELECT 1 AS ok FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=? AND session_id=? AND actor_id=? AND review_sha256=? AND state IN('posting','submitted','unknown') AND revoked_at IS NULL AND review_expires_at>? AND release_expires_at>? AND "+behaviorEligibility).bind(j.tenant_id,j.id,row.id,j.actor_id,j.review_sha256,at,at).first();
+  return !!await env.CRM_DB.prepare("SELECT 1 AS ok FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=? AND session_id=? AND actor_id=? AND review_sha256=? AND state IN('posting','submitted','unknown') AND revoked_at IS NULL AND review_expires_at>? AND release_expires_at>? AND "+behaviorEligibility+propertyGuard.sql).bind(j.tenant_id,j.id,row.id,j.actor_id,j.review_sha256,at,at,...(propertyGuard.sql?[...propertyGuard.args,j.tenant_id]:[])).first();
  };
  // Reuse one complete Control DB guard for periodic authorization and the
  // turn CAS. A successful turn refreshes both checks without two redundant
