@@ -575,13 +575,18 @@ test('actual funded realtime job consent upgrade connects one provider, interrup
   s.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0.1});
   await until(()=>s.doc().phoneMeta.streamState==='finished','durable billing evidence');
   assert.equal(s.row().phase,'completed');assert.equal(s.doc().phoneMeta.sttDurationUnknown,0);
-  assert.equal(s.doc().phoneMeta.sttRoundedSeconds,1);assert.equal(s.doc().phoneMeta.streamInterruptions,2);assert.equal(s.requests(),1);
+  assert.equal(s.doc().phoneMeta.sttRoundedSeconds,1);assert.equal(s.doc().phoneMeta.streamInterruptions,2);
+  assert.equal(s.doc().phoneMeta.streamMetrics.version,1);assert.equal(s.doc().phoneMeta.streamMetrics.responseCount,2);assert.equal(s.requests(),1);
   assert.equal(s.plivo.closed,true);assert.equal(s.sarvam.closed,true);
   const ended=await handleScriptedPhoneCallback(signed(f,s.j,'hangup',{Duration:'35'}),f.env,{now:now+40000});assert.equal(ended.status,204);
   const settled=await recoverBehaviorJob(f.env,{tenantId:tid,jobId:s.id,now:now+110000,fetcher:syntheticCdr});
   assert.equal(settled.state,'settled');const job=jobRow(f,s.id);
   assert.equal(job.result,'callback_requested');assert.equal(JSON.parse(job.result_json).fields.model,'Model A');
   assert.equal(f.r.db.prepare('SELECT kind FROM ai_behavior_followups WHERE job_id=?').get(s.id).kind,'callback');
+  const list=await expect(await handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs?tenantId='+tid),f.env,clientActor,{now:now+111000}),200);
+  const evidence=list.jobs.find(j=>j.id===s.id).voiceEvidence;
+  assert.equal(evidence.state,'finished');assert.equal(evidence.providerBillingVerified,true);assert.equal(evidence.recognizedAudioMs,100);assert.equal(evidence.interruptions,2);assert.equal(evidence.timing.responseCount,2);
+  assert.equal(JSON.stringify(evidence).includes('Model A'),false);assert.equal(JSON.stringify(evidence).includes(callUuid),false);
  }finally{f.close()}
 });
 test('realtime STOP persists after revocation; missing matching provider duration retains the full cost reserve',async()=>{

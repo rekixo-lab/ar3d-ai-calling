@@ -72,6 +72,15 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
   for(const j of state.jobs){
    const row=div('card',node('p',{text:j.purposeCode+' · ••••'+j.destinationLast4+' · '+j.state.replaceAll('_',' ')}),
     node('p',{class:'muted',text:'AI revision '+j.revision+' · '+j.maxSeconds+' sec limit · '+(j.result||'No verified result')+(j.chargedSeconds==null?'':' · billed '+j.chargedSeconds+' sec')}));
+   if(j.voiceEvidence){
+    const e=j.voiceEvidence,t=e.timing,ms=n=>n===null?'not measured':n+' ms';
+    row.append(title('Real-time voice evidence','h4'),node('p',{class:'muted',text:'Stream '+e.state+(e.reason?' · '+e.reason.replaceAll('_',' '):'')+(e.interruptions===null?'':' · '+e.interruptions+' interruptions')}),
+     node('p',{class:'muted',text:e.providerBillingVerified?'Provider STT duration received: '+e.recognizedAudioMs+' ms':'No verified STT duration yet; cost is not assumed to be zero.'}));
+    if(t)row.append(node('p',{class:'muted',text:'Carrier start → recognition ready: '+ms(t.recognitionReadyMs)+' · first audio queued: '+ms(t.firstAudioMs)}),
+     node('p',{class:'muted',text:'Final transcript → response queued: '+ms(t.meanResponseQueueMs)+' average / '+ms(t.maxResponseQueueMs)+' max ('+t.responseCount+' measured)'}),
+     node('p',{class:'muted',text:'Playback checkpoints confirmed: '+t.playbackAcks+' · interruption clear acknowledgment: '+ms(t.meanClearAckMs)}),
+     node('p',{class:'note',text:'Server-side timing and carrier acknowledgments only. These do not measure handset audio quality or end-to-end perceived latency.'}));
+   }
    if(j.resultDetails){
     const entries=Object.entries(j.resultDetails.fields||{});
     if(entries.length)row.append(title('Recognized business answers','h4'),...entries.map(([k,v])=>node('p',{class:'muted',text:k+': '+v})));

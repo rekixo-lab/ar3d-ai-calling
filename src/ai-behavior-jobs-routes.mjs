@@ -5,7 +5,7 @@ import {currentIndustryDispatchAuthorizer} from './industry-dispatch-authority.m
 import {readBoundedBytes} from './scripted-speech.mjs';
 import {approvedCampaignPhone} from './scripted-phone-pilot.mjs';
 import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
-import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,REALTIME_CALL_SECONDS} from './ai-behavior-jobs-common.mjs';
+import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,REALTIME_CALL_SECONDS,behaviorVoiceEvidence} from './ai-behavior-jobs-common.mjs';
 import {behaviorDispatchConfig} from './ai-behavior-dispatch.mjs';
 import {moneyBudgetConfig} from './provider-cost-reservations.mjs';
 const BASE='/v1/human/ai-behavior-jobs';
@@ -13,9 +13,9 @@ const reply=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'pr
 const err=(error,status=400)=>reply({error},status);
 const ids=x=>Array.isArray(x)&&x.length>0&&x.length<=50&&x.every(uuid)&&new Set(x.map(v=>v.toLowerCase())).size===x.length;
 const phone=x=>typeof x==='string'&&/^\+91[6-9]\d{9}$/.test(x);
-const view=j=>({id:j.id,leadId:j.lead_id,agentId:j.agent_id,revision:j.revision,configDigest:j.config_sha256,manifestDigest:j.manifest_sha256,purposeCode:j.purpose_code,maxSeconds:j.max_seconds,
+const view=(j,voiceEvidence=null)=>({id:j.id,leadId:j.lead_id,agentId:j.agent_id,revision:j.revision,configDigest:j.config_sha256,manifestDigest:j.manifest_sha256,purposeCode:j.purpose_code,maxSeconds:j.max_seconds,
  state:j.state,reviewExpiresAt:j.review_expires_at,releaseExpiresAt:j.release_expires_at,revoked:j.revoked_at!==null,connectedSeconds:j.connected_seconds,chargedSeconds:j.billed_seconds,
- result:j.result,resultDetails:j.result_json?JSON.parse(j.result_json):null,destinationLast4:j.destination.slice(-4),
+ result:j.result,resultDetails:j.result_json?JSON.parse(j.result_json):null,destinationLast4:j.destination.slice(-4),voiceEvidence,
  followup:j.followup_kind?{kind:j.followup_kind,state:j.followup_state,createdAt:j.followup_created_at,closedAt:j.followup_closed_at,resolution:j.followup_resolution,contactBlocked:j.followup_contact_blocked===1}:null});
 const taskContactScope="EXISTS(SELECT 1 FROM leads l WHERE l.tenant_id=j.tenant_id AND l.id=j.lead_id AND l.mobile_e164=j.destination AND l.consent_status<>'denied' AND l.dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)))";
 const reviewFields=['tenantId','action','agentId','revision','configDigest','manifestDigest','purposeCode','maxSeconds','leadIds','consentReference','dndReference','providerReference','reviewExpiresAt','confirmReviewedPublicPurpose'];
@@ -43,7 +43,10 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    const versions=admin?await c.prepare("SELECT v.agent_id,v.revision,v.config_sha256,v.config_json FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tid).all():{results:[]};
    const leads=admin?await db.prepare("SELECT id,name,mobile_e164 FROM leads l WHERE tenant_id=? AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND (instr(lower(COALESCE(name,'')),lower(?))>0 OR instr(mobile_e164,?)>0) ORDER BY updated_at DESC,id LIMIT 50").bind(tid,q,q).all():{results:[]};
    const ready=await behaviorDispatchConfig(env,{now});
-   return reply({jobs:jobs.results.slice(0,50).map(view),hasMore:jobs.results.length>50,carrierReady:!!ready,callingWindowOpen:ready?.windowOpen??false,
+   const page=jobs.results.slice(0,50),sessionIds=page.filter(j=>uuid(j.session_id)).map(j=>j.session_id);
+   const sessions=sessionIds.length?(await c.prepare('SELECT * FROM scripted_phone_pilots WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?))').bind(tid,JSON.stringify(sessionIds)).all()).results:[];
+   const bySession=new Map(sessions.map(s=>[s.id,s]));
+   return reply({jobs:page.map(j=>view(j,behaviorVoiceEvidence(j,bySession.get(j.session_id)))),hasMore:jobs.results.length>50,carrierReady:!!ready,callingWindowOpen:ready?.windowOpen??false,
     versions:versions.results.map(v=>({id:v.agent_id,revision:v.revision,digest:v.config_sha256,name:JSON.parse(v.config_json).name,category:JSON.parse(v.config_json).category})),
     leads:leads.results.filter(l=>phone(l.mobile_e164)).map(l=>({id:l.id,name:l.name,last4:l.mobile_e164.slice(-4)}))});
   }

@@ -125,6 +125,7 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
    d.phoneMeta.sttRoundedSeconds=verified?Math.ceil(outcome.billedAudioSeconds):0;
    d.phoneMeta.sttAudioMs=verified?Math.ceil(outcome.billedAudioSeconds*1000):0;
    d.phoneMeta.streamInterruptions=outcome.interruptions||0;
+   if(outcome.metrics)d.phoneMeta.streamMetrics=outcome.metrics;
    d.phoneMeta.streamResult=String(outcome.reason||'needs_review').slice(0,80);
    const phase=s.phase==='suppressing'||s.phase==='declined'?s.phase:outcome.reason==='ended'?'ended':
     ['completed','callback_requested','transfer_requested'].includes(outcome.reason)?'completed':outcome.reason==='declined'?'declined':'needs_review';
