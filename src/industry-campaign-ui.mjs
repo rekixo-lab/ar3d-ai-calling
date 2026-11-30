@@ -58,6 +58,7 @@ function industryNoticePanel(tenantId,content,{admin=false,editable=false}={}){
 
 // School preparation and separately authorized production dispatch.
 function industryCampaignPanel(tenantId,content,{admin=false,editable=false}={}){
+ behaviorCallJobsPanel(tenantId,content,{admin,editable});
  industryNoticePanel(tenantId,content,{admin,editable});
  const card=div('card',title('School production campaigns','h3'),
   node('p',{class:'note',text:'Select a reviewed frozen School agent, add existing CRM contacts, and review each guardian’s permission for School Admission. These records do not start calls or reserve credits.'}));
