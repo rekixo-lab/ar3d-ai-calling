@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture,tid,at,now,admin,client} from './helpers/calling-fixture.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
-import {handleAiBehaviorVoiceRequest} from '../src/ai-behavior-voice-routes.mjs';
+import {handleAiBehaviorVoiceRequest,readApprovedBehaviorPack,readPinnedBehaviorPrompt} from '../src/ai-behavior-voice-routes.mjs';
 import {behaviorVoicePlan,sarvamSpeechRequest} from '../src/ai-behavior-voice-plan.mjs';
 import {syncManualBalance,readManualBalances} from '../src/manual-provider-balances.mjs';
 import {resolveFundingEnv,resolvedFunding} from '../src/provider-funding.mjs';
@@ -145,5 +145,31 @@ test('insufficient balance and stale quotes make no paid request; uncertain TTS 
   await sync(f,'sarvam',1000000,now+120000);
   assert.equal(sarvam(await balance(f)).heldMicros,cost);
   assert.equal((await call(f,v,op,'POST',quote(v,p))).status,409);
+ }finally{f.close()}
+});
+
+test('approved behavior package is complete, tenant scoped, digest pinned and playable across later draft edits',async()=>{
+ const f=fixture();try{
+  const objects=setup(f),v=await create(f);
+  const st=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
+  const scope={tenantId:tid,agentId:v.id,revision:v.revision};
+  await assert.rejects(readApprovedBehaviorPack(f.env,scope),/behavior_pack_audio_incomplete/);
+  for(const p of st.prompts){
+   const a=await expect(await call(f,v,'/prompts/'+p.id+'/upload','POST',bytes,admin,{headers:{'x-behavior-digest':v.digest}}),201);
+   const asset=a.prompts.find(x=>x.id===p.id).asset;
+   await expect(await call(f,v,'/prompts/'+p.id+'/review','POST',listened(asset),reviewer),200);
+  }
+  const pack=await readApprovedBehaviorPack(f.env,scope);
+  assert.equal(pack.callable,false);assert.equal(pack.manifest.entries.length,st.prompts.length);
+  const pin={...scope,configDigest:v.digest,manifestDigest:pack.manifestSha256};
+  assert.deepEqual(await readPinnedBehaviorPrompt(f.env,pin,'greeting'),bytes);
+  await assert.rejects(readPinnedBehaviorPrompt(f.env,{...pin,manifestDigest:'0'.repeat(64)},'greeting'),/behavior_pack_digest_changed/);
+  await assert.rejects(readApprovedBehaviorPack(f.env,{...scope,tenantId:other}),/behavior_pack_tenant_unavailable/);
+  await expect(await handleAiBehaviorRequest(req('/v1/human/ai-behaviors/'+v.id,'PATCH',{tenantId:tid,baseRevision:1,config}),f.env,admin,{now}),200);
+  await assert.rejects(readApprovedBehaviorPack(f.env,scope),/behavior_pack_version_changed/);
+  assert.deepEqual(await readPinnedBehaviorPrompt(f.env,pin,'greeting'),bytes);
+  const obj=[...objects.entries()].find(([key])=>key.includes('/greeting/'))[1];
+  obj.bytes[6]^=255;
+  await assert.rejects(readPinnedBehaviorPrompt(f.env,pin,'greeting'),/behavior_audio_integrity/);
  }finally{f.close()}
 });
