@@ -1313,6 +1313,27 @@ function creditPackagesPanel(main){
  }
  card.append(node('p',{class:'note',text:'Clients receive automatic seven-day quotes for published packages. Prices are fixed and immutable. Retire and publish a replacement to change prices. No subscription or tax invoice is issued here.'}),div('formrow',lab('Package name',titleInput),lab('Calling minutes',minutes),lab('Total customer price INR',price)),publish,status,body,div('formrow',refresh,prev,next));main.append(card);work(load);monthlyRazorpayPlansPanel(main);
 }
+function creditGstDraftPanel(tenantId,id){
+ const box=div('stack'),result=div('stack'),field=(name,maxlength)=>node('input',{class:'field',type:'text',maxlength,'aria-label':name});
+ const supplierName=field('Supplier registered name',120),supplierGstin=field('Supplier GSTIN',15),supplierAddress=field('Supplier registered address',300),recipientName=field('Recipient billing name',120),recipientGstin=field('Recipient GSTIN (if registered)',15),recipientAddress=field('Recipient billing address',300),pos=field('Place of supply state code',2),sac=field('Service accounting code',6),rate=field('Reviewed GST percentage',6);
+ const kind=node('select',{class:'field','aria-label':'GST document type'},node('option',{value:'',text:'Choose reviewed document type'}),node('option',{value:'receipt_voucher',text:'Advance receipt voucher draft'}),node('option',{value:'tax_invoice',text:'Tax invoice draft'}));
+ const confirmed=node('input',{type:'checkbox','aria-label':'Tax treatment reviewed'});
+ const money=p=>'₹'+(p/100).toFixed(2);
+ let busy=false;
+ const preview=btn('Calculate GST draft',async()=>{
+  if(busy)return;busy=true;preview.disabled=true;
+  try{
+   const raw=rate.value.trim();if(!/^\d{1,3}(?:\.\d{1,2})?$/.test(raw))throw Error('Enter the reviewed GST percentage');
+   const [w,f='']=raw.split('.'),rateBps=Number(w)*100+Number(f.padEnd(2,'0'));
+   if(!confirmed.checked)throw Error('Confirm accountant-reviewed tax treatment first');
+   const d=await api('/v1/human/credits/gst-draft','POST',{tenantId,id,documentKind:kind.value,supplierName:supplierName.value.trim(),supplierGstin:supplierGstin.value.trim().toUpperCase(),supplierAddress:supplierAddress.value.trim(),recipientName:recipientName.value.trim(),recipientGstin:recipientGstin.value.trim().toUpperCase(),recipientAddress:recipientAddress.value.trim(),placeOfSupplyCode:pos.value.trim(),sac:sac.value.trim(),rateBps,reviewConfirmed:true});
+   const c=d.calculation;
+   result.replaceChildren(title('DRAFT ONLY — no tax document issued','h4'),node('p',{class:'muted',text:'Recorded purchase '+d.purchase.receiptRef+' · '+d.purchase.purchasedSeconds/60+' calling minutes'}),node('p',{text:'Taxable amount '+money(c.taxablePaise)+' · total GST '+money(c.taxPaise)+' · recorded gross '+money(c.grossPaise)}),...c.components.map(x=>node('p',{text:x.kind+' '+money(x.paise)})),node('p',{class:'note',text:d.notice}));
+  }catch(e){result.replaceChildren(node('p',{class:'note',text:e.message}))}finally{busy=false;preview.disabled=false}
+ });
+ box.append(node('p',{class:'note',text:'Domestic regular forward-charge services only. Enter accountant-reviewed details. The draft does not assign an invoice number, save billing information, or issue a tax document.'}),div('formrow',lab('Document type',kind),lab('Supplier name',supplierName),lab('Supplier GSTIN',supplierGstin),lab('Supplier address',supplierAddress),lab('Recipient name',recipientName),lab('Recipient GSTIN',recipientGstin),lab('Recipient address',recipientAddress),lab('Place of supply state code',pos),lab('SAC',sac),lab('GST %',rate)),node('label',{},confirmed,node('span',{text:' I confirm the supplied amount includes GST and the document type, tax rate and place of supply have been reviewed for domestic regular forward-charge services.'})),preview,result);
+ return box;
+}
 function creditTopupPanel(main,tenantId,admin){
  const card=div('card credit-topup-panel',title('Credit purchase requests','h3')),status=node('p',{class:'note',role:'status'}),body=div('stack');
  const endpoint='/v1/human/credits/topups';
@@ -1348,6 +1369,10 @@ function creditTopupPanel(main,tenantId,admin){
   if(r.receiptRef)details.append(node('p',{class:'muted',text:'External payment reference: '+r.receiptRef}));
   if(r.closeReason)details.append(node('p',{class:'muted',text:r.closeReason}));
   if(r.transactionId)details.append(node('p',{class:'muted',text:'Ledger transaction: '+r.transactionId+' · payment recorded by AR3D, not a GST invoice.'}),creditReceiptLink(tenantId,r.transactionId));
+  if(admin&&r.state==='credited'&&r.transactionId){
+   const gst=div('stack');let opened=false;
+   details.append(btn('Prepare GST review draft',()=>{if(!opened){gst.append(creditGstDraftPanel(tenantId,r.id));opened=true}else gst.hidden=!gst.hidden},true),gst);
+  }
   const send=async(action,data={})=>{await api(endpoint,'POST',{tenantId,id:r.id,action,...data});offset=0;await load();if(action==='approve')status.textContent='Payment recorded and credits allocated. Refresh the credit ledger to see the balance.'};
   if(admin&&r.state==='requested'){
    const amount=node('input',{class:'field',type:'text',inputmode:'decimal','aria-label':'Quote amount INR',maxlength:'12'});
