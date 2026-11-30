@@ -324,6 +324,9 @@ jobs:
       - name: Ensure isolated WhatsApp tick queue without changing the account plan
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.auth.outputs.recovered != 'true'
         run: node scripts/ensure-whatsapp-queue.mjs
+      - name: Ensure isolated custom calling job queue without changing the account plan
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.auth.outputs.recovered != 'true'
+        run: node scripts/ensure-behavior-queue.mjs
       - name: Deploy only the new AR3D AI Calling Worker
         id: publish
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.auth.outputs.recovered != 'true'

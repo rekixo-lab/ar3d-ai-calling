@@ -7,6 +7,7 @@ import {handleCallingCron} from './calling-schedule.mjs';
 import {handlePublicPropertyMedia} from './property-catalog.mjs';
 import {handleWhatsAppWebhook} from './whatsapp-routes.mjs';
 import {enqueueWhatsAppTick,handleWhatsAppQueue} from './whatsapp-queue.mjs';
+import {BEHAVIOR_TICK_QUEUE,handleBehaviorQueue} from './ai-behavior-queue.mjs';
 import {
   checkSlug,checkName,checkStorageMode,normalizeIndianPhone,
   resolveCrmDb,newApiKey,sha256hex,parseJsonBody,SOURCES
@@ -243,6 +244,7 @@ export default {
     return calling;
   },
   async queue(batch,env){
+    if(batch?.queue===BEHAVIOR_TICK_QUEUE)return handleBehaviorQueue(batch,env);
     return handleWhatsAppQueue(batch,env);
   }
 };
