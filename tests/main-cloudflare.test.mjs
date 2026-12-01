@@ -916,14 +916,13 @@ test('production config retains consent, DND and both industry issuer bindings t
  assert.throws(()=>configuredPrivateServices([{binding:'A',service:'same'},{binding:'B',service:'same'}],{}),/Unsafe duplicate/);
 });
 
-test('production publish stops before remote writes when independent consent or carrier DND is not ready',()=>{
+test('production publish keeps official carrier DND as a final external gate while consent is first-party',()=>{
  const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
- const guard=workflow.indexOf('Require verified consent and carrier DND bindings before production publish');
+ const guard=workflow.indexOf('Require official carrier DND binding before production publish');
  const plan=workflow.indexOf('Plan isolated main operation; verify both D1 and R2 identities');
- assert.ok(guard>=0&&plan>guard,'safety gate must run before Cloudflare preflight and remote writes');
- assert.match(workflow,/AR3D_CONSENT_BINDING_READY:\s*\$\{\{ vars\.AR3D_CONSENT_BINDING_READY \}\}/);
+ assert.ok(guard>=0&&plan>guard,'carrier DND gate must run before Cloudflare preflight and remote writes');
+ assert.doesNotMatch(workflow,/AR3D_CONSENT_BINDING_READY/);
  assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
- assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
  assert.ok(workflow.includes('if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]'));
 });
 
@@ -994,7 +993,7 @@ test('manual production deploy executes the same guarded migrations as push and 
  const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8'),privateWorkflow=readFileSync('.github/workflows/deploy-private-authorities.yml','utf8');
  assert.ok(workflow.includes('private_authorities:')&&workflow.includes('authority_reviewed:'));
  assert.ok(workflow.includes('group: ar3d-ai-calling-main-deployment')&&privateWorkflow.includes('group: ar3d-ai-calling-main-deployment'));
- const guard=workflow.indexOf('Require verified consent and carrier DND bindings before production publish');
+ const guard=workflow.indexOf('Require official carrier DND binding before production publish');
  const review=workflow.indexOf('Verify selected private authority review and exact production target');
  const deploy=workflow.indexOf('Deploy only the selected private production Workers');
  const preflight=workflow.indexOf('Verify required private Worker services exist before production migrations');
