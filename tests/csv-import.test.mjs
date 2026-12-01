@@ -51,6 +51,35 @@ test('CSV fails closed for malformed input, duplicate numbers and invalid moneta
   ])assert.throws(()=>parseLeadCsv(source));
 });
 
+
+test('CSV captures lead source, purpose-specific consent claim and Do Not Call declaration',()=>{
+ const source=[
+  'Name,Mobile,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call',
+  'Synthetic lead,9876543210,Website,web-001,2026-11-30,Yes,Explicit,property_information,Website Form,consent-001,2026-11-30T10:00:00Z,,No',
+  'Opted out,9876543211,Referral,ref-002,2026-11-29,No,,,,,,,Yes'
+ ].join('\\n');
+ const rows=parseLeadCsv(source);
+ assert.equal(rows[0].leadSource,'Website');
+ assert.equal(rows[0].sourceReference,'web-001');
+ assert.equal(rows[0].consentDeclared,'yes');
+ assert.equal(rows[0].consentType,'explicit');
+ assert.equal(rows[0].consentPurpose,'property_information');
+ assert.equal(rows[0].consentChannel,'website_form');
+ assert.equal(rows[0].consentEvidenceReference,'consent-001');
+ assert.equal(rows[0].doNotCall,false);
+ assert.equal(rows[1].consentDeclared,'no');
+ assert.equal(rows[1].doNotCall,true);
+});
+test('CSV rejects incomplete consent claims, inferred claims without expiry and invalid Do Not Call values',()=>{
+ const base='Name,Mobile,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call\\n';
+ for(const row of [
+  'A,9876543210,Yes,Explicit,property_information,website_form,,, ,No',
+  'A,9876543210,Yes,Inferred,property_information,website_form,consent-001,2026-11-30T10:00:00Z,,No',
+  'A,9876543210,Yes,Explicit,property_information,bogus,consent-001,2026-11-30T10:00:00Z,,No',
+  'A,9876543210,Unknown,,,,,,,,maybe'
+ ])assert.throws(()=>parseLeadCsv(base+row));
+});
+
 test('1000 unique customers per CSV accepted; 1001 rejected before preview or commit',async()=>{
  assert.equal(MAX_CSV_ROWS,1000);
  const rows=Array.from({length:1001},(_,i)=>'Buyer '+(i+1)+','+String(9000000000+i));
