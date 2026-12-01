@@ -636,7 +636,7 @@ try{
  await adminPage.getByText(/Occupied calling slots: 0 \/ 40/).waitFor();
  assert.deepEqual({...f.c.db.prepare('SELECT max_concurrent_calls AS a,max_calls_per_company AS b FROM calling_dispatch_settings').get()},{a:40,b:5});
  await adminPage.getByLabel('Calling activation reference',{exact:true}).fill('browser-owner-activation-reference');
- await adminPage.getByLabel('Customer consent mode',{exact:true}).selectOption('client_declared');
+ await adminPage.getByLabel('Customer consent mode',{exact:true}).selectOption('reviewed');
  await adminPage.getByRole('button',{name:'Save company calling settings',exact:true}).click();
  await adminPage.getByText('Company calling settings saved.',{exact:true}).waitFor();
  await adminPage.getByLabel('Consent evidence reference',{exact:true}).fill('browser-consent-reference');
@@ -645,7 +645,7 @@ try{
  await adminPage.getByRole('button',{name:'Approve selected customers',exact:true}).click();
  await adminPage.getByText('1 customer approvals saved.',{exact:true}).waitFor();
  await adminPage.evaluate(()=>window.scrollTo(0,0));await adminPage.screenshot({path:'artifacts/premium-super-admin.png',fullPage:true});
- assert.equal(f.c.db.prepare('SELECT consent_mode FROM calling_company_settings WHERE tenant_id=?').get(tid).consent_mode,'client_declared');
+ assert.equal(f.c.db.prepare('SELECT consent_mode FROM calling_company_settings WHERE tenant_id=?').get(tid).consent_mode,'reviewed');
  // Exercise the actual owner activation endpoint with a synthetic, signed-ended
  // acceptance record. This script never runs cron or submits a provider call.
  Object.assign(f.env,{AR3D_SCRIPTED_CAMPAIGNS_ENABLED:'enabled',AR3D_SCRIPTED_PILOT_ENABLED:'enabled',
@@ -673,18 +673,19 @@ try{
  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM calling_jobs').get().n,jobCount);
  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
  await adminContext.close();console.log('Super Admin UI: current MFA session, company policy and selected customer clearances PASS');
- // The Client Admin now declares the consent source on the Calling tab instead of waiting for per-customer review.
- const declareContext=await browser.newContext({viewport:{width:390,height:844}});
- await declareContext.addCookies([{name:COOKIE,value:await newSession(f.env.CONTROL_DB,'client'),url:origin}]);
- const declarePage=await declareContext.newPage();lastPage=declarePage;declarePage.setDefaultTimeout(10000);
- await declarePage.goto(origin+'/app#calling');
- await declarePage.getByRole('heading',{name:'Campaign controls',exact:true}).waitFor();
- await declarePage.getByRole('combobox',{name:'Calling campaign',exact:true}).selectOption(cid); // never started
- await declarePage.getByLabel('Where these customers came from',{exact:true}).selectOption('site_visit_register');
- await declarePage.getByLabel('Consent declaration',{exact:true}).check();
- assert.ok(await declarePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- await declarePage.screenshot({path:'artifacts/client-consent-declaration-390.png',fullPage:true});
- await declareContext.close();console.log('Client consent declaration on Calling tab PASS');
+ // Client Admin cannot self-declare calling consent. The approved evidence
+ // remains in the Super Admin-reviewed customer clearance workflow.
+ const clientContext=await browser.newContext({viewport:{width:390,height:844}});
+ await clientContext.addCookies([{name:COOKIE,value:await newSession(f.env.CONTROL_DB,'client'),url:origin}]);
+ const clientPage=await clientContext.newPage();lastPage=clientPage;clientPage.setDefaultTimeout(10000);
+ await clientPage.goto(origin+'/app#calling');
+ await clientPage.getByRole('heading',{name:'Campaign controls',exact:true}).waitFor();
+ await clientPage.getByRole('combobox',{name:'Calling campaign',exact:true}).selectOption(cid); // never started
+ assert.equal(await clientPage.getByLabel('Where these customers came from',{exact:true}).count(),0);
+ assert.equal(await clientPage.getByLabel('Consent declaration',{exact:true}).count(),0);
+ assert.ok(await clientPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await clientPage.screenshot({path:'artifacts/client-reviewed-consent-390.png',fullPage:true});
+ await clientContext.close();console.log('Client cannot self-declare calling consent; reviewed customer workflow retained PASS');
 
  // Real email/password lifecycle against migrated SQLite and the actual Worker.
  const loginContext=await browser.newContext({viewport:{width:390,height:844}});
