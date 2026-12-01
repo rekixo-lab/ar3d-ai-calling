@@ -126,7 +126,7 @@ test('CSV stores source and pending consent claims; Do Not Call imports create p
    'Name,Mobile,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call',
    'Consent Lead,9000000008,Website,web-lead-001,2026-11-30,Yes,Explicit,property_information,Website Form,web-consent-001,2026-11-30T10:00:00Z,,No',
    'Opt Out Lead,9000000009,Referral,ref-002,2026-11-29,No,,,,,,,Yes'
-  ].join('\\n');
+  ].join('\n');
   const result=await send(f,token,'commit',{tenantId:tid,csv,format:'csv'});
   assert.equal(result.status,201,await result.clone().text());
   const body=await result.json();
