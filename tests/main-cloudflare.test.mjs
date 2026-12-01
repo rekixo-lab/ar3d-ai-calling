@@ -937,3 +937,14 @@ test('grounded voice migration is applied before every post-migration ready chec
  assert.ok(workflow.includes("inputs.operation == 'deploy'"));
  assert.ok(workflow.includes('control_semantic_claim_upgrade')&&workflow.includes('control_semantic_irp_upgrade'));
 });
+
+
+test('approved GST IRP cannot publish without its private service readiness declaration',()=>{
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
+ assert.ok(workflow.includes('AR3D_GST_IRP_ENABLED'));
+ assert.ok(workflow.includes('AR3D_GST_IRP_BINDING_READY'));
+ assert.ok(workflow.includes('GST IRP is marked approved but the private GSP/IRP service binding is not ready'));
+ assert.ok(workflow.includes("add('GST_IRP_SERVICE','ar3d-calling-gst-irp')")===false);
+ const source=readFileSync('scripts/main-cloudflare.mjs','utf8');
+ assert.ok(source.includes("add('GST_IRP_SERVICE','ar3d-calling-gst-irp')"));
+});
