@@ -127,7 +127,7 @@ jobs:
           set -euo pipefail
           node scripts/main-cloudflare.mjs preflight
           state="$(sed -n 's/^schema_state=//p' "$GITHUB_OUTPUT" | tail -n 1)"
-          pending="$(sed -n 's/^needs_\\([^=]*\\)=true$/\\1/p' "$GITHUB_OUTPUT" | paste -sd ', ' -)"
+          pending="$(sed -n 's/^needs_\([^=]*\)=true$/\1/p' "$GITHUB_OUTPUT" | paste -sd ', ' -)"
           {
             echo "### Production D1 schema preflight"
             echo "- Schema state: \`$state\`"
