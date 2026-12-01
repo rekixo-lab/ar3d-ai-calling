@@ -31,7 +31,7 @@ async function vendor(c,path,{body,fetcher}){
  // Only fixed Razorpay API paths, bounded read, no redirects or raw vendor
  // errors in logs. Never automatically repeat a create POST.
  const response=await fetcher('https://api.razorpay.com/v1/'+path,{method:body?'POST':'GET',headers:{Authorization:'Basic '+btoa(c.key+':'+c.pass),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual',signal:AbortSignal.timeout(8000)});
- if(!response.ok)throw Error('razorpay_api_unavailable');
+ if(!response.ok||response.redirected){try{await response.body?.cancel()}catch{}throw Error('razorpay_api_unavailable')}
  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(response,131072)));
 }
 function validateLink(l,row){
@@ -138,6 +138,11 @@ async function reviewPayment(row,c,{now,fetcher,offset=0}){
 
 const SETTLEMENT_PAGE=50;
 const settlementPrefixes={payment:'pay_',refund:'rfnd_',transfer:'trf_',adjustment:'adj_'};
+function settlementUtr(value){
+ if(value===undefined||value===null||value==='')return null;
+ if(typeof value!=='string'||value.length>80||value!==value.trim()||/[\u0000-\u0020\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value))throw Error('razorpay_settlement_utr_mismatch');
+ return value;
+}
 function settlementRecord(v){
  const prefix=settlementPrefixes[v?.type];
  if(!prefix||!validId(v.entity_id,prefix)||v.currency!=='INR'||
@@ -146,13 +151,13 @@ function settlementRecord(v){
     !moneyWithin(v.fee,1000000000000)||!moneyWithin(v.tax,1000000000000)||
     typeof v.settled!=='boolean'||typeof v.on_hold!=='boolean'||
     !Number.isSafeInteger(v.created_at)||v.created_at<1)throw Error('razorpay_settlement_record_mismatch');
- const settlementId=v.settlement_id??null,settledAt=v.settled_at??null,paymentId=v.payment_id??null,orderId=v.order_id??null,utr=v.settlement_utr??null;
+ const settlementId=v.settlement_id??null,settledAt=v.settled_at??null,paymentId=v.payment_id??null,orderId=v.order_id??null,utr=settlementUtr(v.settlement_utr);
  if(settlementId!==null&&!validId(settlementId,'setl_'))throw Error('razorpay_settlement_id_mismatch');
  if(orderId!==null&&!validId(orderId,'order_'))throw Error('razorpay_settlement_order_id_mismatch');
  if(paymentId!==null&&!validId(paymentId,'pay_'))throw Error('razorpay_settlement_payment_id_mismatch');
- if(utr!==null&&(typeof utr!=='string'||!utr.length||utr.length>80||/[\u0000-\u001f\u007f]/u.test(utr)))throw Error('razorpay_settlement_utr_mismatch');
  if(settledAt!==null&&(!Number.isSafeInteger(settledAt)||settledAt<1))throw Error('razorpay_settlement_date_mismatch');
- if(v.settled&&(!settlementId||!settledAt))throw Error('razorpay_settlement_evidence_incomplete');
+ if(v.type==='payment'&&paymentId!==null&&paymentId!==v.entity_id)throw Error('razorpay_settlement_payment_id_mismatch');
+ if(v.settled&&(!settlementId||!settledAt||settledAt<v.created_at))throw Error('razorpay_settlement_evidence_incomplete');
  return {id:v.entity_id,type:v.type,amountPaise:v.amount,debitPaise:v.debit,creditPaise:v.credit,
   feePaise:v.fee,taxPaise:v.tax,currency:v.currency,settled:v.settled,onHold:v.on_hold,
   createdAt:v.created_at,settledAt,settlementId,settlementUtr:utr,paymentId,orderId};
@@ -161,6 +166,28 @@ function settlementCollection(data,paymentId){
  if(data?.entity!=='collection'||!Array.isArray(data.items)||data.count!==data.items.length||data.items.length>SETTLEMENT_PAGE)throw Error('razorpay_settlement_collection_mismatch');
  // Filter merchant-wide rows before parsing; never return unrelated transactions.
  return data.items.filter(x=>(x?.type==='payment'&&x.entity_id===paymentId)||(['refund','transfer'].includes(x?.type)&&x.payment_id===paymentId)).map(settlementRecord);
+}
+// A combined report is a transaction-to-settlement mapping, not independent
+// evidence that the corresponding settlement entity is processed. Match the
+// second GET by exact ID and UTR; keep bank credit unconfirmed at all times.
+// The aggregate settlement amount covers other purchases, so never expose it
+// as this tenant's individual payment amount or infer fee arithmetic from it.
+async function settlementDetailEvidence(c,payment,{now,fetcher}){
+ if(!payment.settled||payment.onHold||!payment.settlementUtr||payment.settledAt>Math.floor(now/1000))
+  return {state:'report_incomplete',providerStatus:null};
+ let detail;
+ try{detail=await vendor(c,'settlements/'+payment.settlementId,{fetcher})}
+ catch{return {state:'detail_unavailable',providerStatus:null}}
+ try{
+  if(detail?.entity!=='settlement'||detail.id!==payment.settlementId||!['created','processed','failed'].includes(detail.status)||
+    !moneyWithin(detail.amount,1000000000000)||!moneyWithin(detail.fees,1000000000000)||!moneyWithin(detail.tax,1000000000000)||
+    !Number.isSafeInteger(detail.created_at)||detail.created_at<1||detail.created_at>Math.floor(now/1000))
+   throw Error('razorpay_settlement_detail_mismatch');
+  const utr=settlementUtr(detail.utr);
+  if(detail.status!=='processed')return {state:'detail_not_processed',providerStatus:detail.status};
+  if(!utr||utr!==payment.settlementUtr)return {state:'detail_mismatch',providerStatus:detail.status};
+  return {state:'verified',providerStatus:detail.status};
+ }catch{return {state:'detail_mismatch',providerStatus:null}}
 }
 function settlementDay(value){
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
@@ -200,11 +227,12 @@ export async function handleRazorpaySettlementRecon(req,env,user,{now=Date.now()
   const payment=paymentRows.length===1?paymentRows[0]:null;
   const amountMatches=!!payment&&payment.amountPaise===purchase.amount_paise;
   const orderMatches=!!payment&&payment.orderId===purchase.order_id;
+  const settlementEvidence=amountMatches&&orderMatches?await settlementDetailEvidence(c,payment,{now,fetcher}):{state:'not_matched',providerStatus:null};
   return json({tenantId:d.tenantId,purchaseId:d.purchaseId,paymentId:purchase.payment_id,purchaseState:purchase.state,
    amountPaise:purchase.amount_paise,settlementDate:d.settlementDate,transactions:transactions.map(x=>({...x,amountMatches:x.type==='payment'?x.amountPaise===purchase.amount_paise:null})),
    providerPage:{offset,limit:SETTLEMENT_PAGE,scanned:report.items.length,hasMore:report.items.length===SETTLEMENT_PAGE},
-   amountMatches,orderMatches,settlementVerified:amountMatches&&orderMatches&&payment.settled===true&&!payment.onHold&&!!payment.settlementUtr,bankCreditConfirmed:false,walletChanged:false,checkedAt:iso(now),
-   notice:'Razorpay-reported settlement evidence only. Match the settlement UTR against the bank statement separately; no wallet balance changed.'});
+   amountMatches,orderMatches,settlementEvidence,settlementVerified:settlementEvidence.state==='verified',bankCreditConfirmed:false,walletChanged:false,checkedAt:iso(now),
+   notice:'Razorpay report and settlement entity are provider evidence only. Match the settlement UTR and batch total against the bank statement separately; no wallet balance changed.'});
  }catch(e){
   console.error('Razorpay settlement reconciliation unavailable',String(e?.name||'error'));
   return err('Settlement report not confirmed. Check the settlement date and retry.',503);
