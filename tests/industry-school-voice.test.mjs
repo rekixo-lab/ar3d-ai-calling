@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHmac} from 'node:crypto';
+import {createHmac,randomUUID} from 'node:crypto';
 import {fixture,tid,lead,admin,client,now,at,configureScriptedCampaign} from './helpers/calling-fixture.mjs';
 import {compileDraftToFlow} from '../src/call-flow-dsl.mjs';
 import {defaultIndustryAgentDraft} from '../src/industry-template-catalog.mjs';
@@ -44,8 +44,15 @@ async function launch(f){
  res=await api('/'+id+'/recipients',{tenantId:tid,leadIds:[lead]});assert.equal(res.status,201);
  res=await api('/'+id+'/recipients',{tenantId:tid},admin,'GET');assert.equal(res.status,200);
  const x=(await res.json()).recipients[0];
+ f.r.db.prepare(`INSERT INTO lead_consent_claims
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+   expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  .run(tid,randomUUID(),lead,'+919000000001','yes','explicit','school_admission','signed_form',
+   'fictional-guardian-evidence',new Date(now-3600000).toISOString(),iso(now+86400000),
+   'Guardian admission form','guardian-form-001','client',at,'approved',admin.id,at);
  res=await api('/'+id+'/review',{tenantId:tid,leadId:lead,baseRevision:0,decision:'cleared',
-  consentReference:'fictional-guardian-evidence',dndReference:'fictional-dnd-evidence',expiresAt:iso(now+3600000),reviewTarget:x.reviewTarget,
+  dndReference:'fictional-dnd-evidence',expiresAt:iso(now+3600000),reviewTarget:x.reviewTarget,
   acknowledgeGuardianAndPurpose:true},admin);assert.equal(res.status,200);
  return readIndustryRecipientScope(f.env,{tenantId:tid,campaignId:id,leadId:lead,now});
 }
