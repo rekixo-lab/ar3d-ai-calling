@@ -1,0 +1,114 @@
+name: AR3D AI Calling - isolated production restore drill
+
+on:
+  schedule:
+    - cron: '47 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ar3d-calling-production-restore-drill
+  cancel-in-progress: false
+
+jobs:
+  restore-drill:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 60
+    env:
+      CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      AR3D_BACKUP_ENCRYPTION_KEY_B64: \${{ secrets.AR3D_BACKUP_ENCRYPTION_KEY_B64 }}
+      AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID: \${{ secrets.AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID }}
+      AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY: \${{ secrets.AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY }}
+      AR3D_BACKUP_R2_BUCKET: \${{ vars.AR3D_BACKUP_R2_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Require read-only backup vault and offline recovery key
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_ACCOUNT_ID AR3D_BACKUP_ENCRYPTION_KEY_B64 \
+            AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY AR3D_BACKUP_R2_BUCKET; do
+            if [ -z "\${!name:-}" ]; then
+              echo "::error::Restore drill cannot run; required private recovery configuration is missing: $name"
+              exit 1
+            fi
+          done
+          if ! [[ "$AR3D_BACKUP_R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]]; then
+            echo "::error::Invalid private backup bucket name."
+            exit 1
+          fi
+      - name: Install pinned rclone
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSLo /tmp/rclone.zip https://downloads.rclone.org/v1.69.1/rclone-v1.69.1-linux-amd64.zip
+          unzip -q /tmp/rclone.zip -d /tmp/rclone-install
+          install -m 0755 /tmp/rclone-install/rclone-v1.69.1-linux-amd64/rclone /usr/local/bin/rclone
+      - name: Download latest authenticated backup and restore both data stores in isolated runner storage
+        shell: bash
+        env:
+          WORK_DIR: \${{ runner.temp }}/ar3d-calling-restore-drill
+          KEY_FILE: \${{ runner.temp }}/ar3d-calling-restore-drill.key
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 0700 "$WORK_DIR"
+          mkdir -m 0700 "$WORK_DIR/latest"
+          python3 - <<'PY'
+          import base64, os
+          raw = base64.b64decode(os.environ["AR3D_BACKUP_ENCRYPTION_KEY_B64"], validate=True)
+          if len(raw) != 32:
+              raise SystemExit("Backup encryption key must decode to exactly 32 bytes.")
+          fd = os.open(os.environ["KEY_FILE"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+          try:
+              os.write(fd, raw)
+          finally:
+              os.close(fd)
+          del raw
+          PY
+          export RCLONE_CONFIG_BACKUPVAULT_TYPE=s3
+          export RCLONE_CONFIG_BACKUPVAULT_PROVIDER=Cloudflare
+          export RCLONE_CONFIG_BACKUPVAULT_ACCESS_KEY_ID="$AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID"
+          export RCLONE_CONFIG_BACKUPVAULT_SECRET_ACCESS_KEY="$AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY"
+          export RCLONE_CONFIG_BACKUPVAULT_ENDPOINT="https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
+          export RCLONE_CONFIG_BACKUPVAULT_REGION=auto
+          export RCLONE_CONFIG_BACKUPVAULT_ENV_AUTH=false
+          REMOTE="backupvault:$AR3D_BACKUP_R2_BUCKET/ar3d-ai-calling"
+          LATEST="$(rclone lsf "$REMOTE" --dirs-only --log-level ERROR | sed 's:/*$::' | grep -E '^20[0-9]{6}T[0-9]{6}Z$' | sort | tail -n 1 || true)"
+          if [ -z "$LATEST" ]; then
+            echo "::error::No timestamped encrypted production backup exists in the private vault."
+            exit 1
+          fi
+          STAMP_EPOCH="$(date -u -d "\${LATEST:0:8} \${LATEST:9:2}:\${LATEST:11:2}:\${LATEST:13:2} UTC" +%s)"
+          NOW_EPOCH="$(date -u +%s)"
+          if [ "$STAMP_EPOCH" -lt "$((NOW_EPOCH - 129600))" ]; then
+            echo "::error::Latest encrypted backup is older than 36 hours; restore drill refused."
+            exit 1
+          fi
+          rclone copy "$REMOTE/$LATEST" "$WORK_DIR/latest" --checkers 4 --transfers 4 --log-level ERROR
+          node scripts/backup-production.mjs verify "$WORK_DIR/latest" "$KEY_FILE" >/dev/null
+          R2_DIR="$(node -e "const m=JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8'));process.stdout.write(m.r2.directory)" "$WORK_DIR/latest/backup-manifest.json")"
+          if ! [[ "$R2_DIR" =~ ^r2-[a-f0-9]{32}$ ]]; then
+            echo "::error::Backup manifest contains an invalid R2 snapshot directory."
+            exit 1
+          fi
+          python3 scripts/backup-r2-local.py "$WORK_DIR/latest" "$KEY_FILE" --restore-from "$WORK_DIR/latest/$R2_DIR" >/dev/null
+          test -n "$(find "$WORK_DIR/latest" -maxdepth 1 -type d -name 'restored-*' -print -quit)"
+          echo "Restore drill passed: latest paired D1 archive and encrypted recordings R2 snapshot were independently restored and verified in isolated runner storage." >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove isolated restore data and ephemeral key
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          rm -rf "\${{ runner.temp }}/ar3d-calling-restore-drill"
+          rm -f "\${{ runner.temp }}/ar3d-calling-restore-drill.key"
+          rm -f /tmp/rclone.zip
