@@ -240,6 +240,8 @@ export const REQUIRED_SAFETY_TRIGGERS = Object.freeze({
   trg_agents_block_active_update: ['before update of status on agents','raise(abort'],
   trg_call_intent_proposal_immutable: ['before update on call_intent_proposals','raise(abort'],
   trg_call_intent_proposal_no_provider: ['before insert on call_intent_proposals','raise(abort'],
+  trg_lead_consent_claim_update: ['before update on lead_consent_claims','old.review_status','raise(abort'],
+  trg_lead_consent_claim_no_delete: ['before delete on lead_consent_claims','raise(abort'],
 });
 
 export const REQUIRED_HANDOFF_ATTEMPT_TRIGGERS=Object.freeze({
@@ -693,12 +695,23 @@ export function checkIndustryCampaignTriggers(records){
   if(parts.some(p=>!rows.get(name)?.includes(p)))throw Error('Industry campaign safety trigger missing or invalid: '+name);
  }
 }
-export function checkSafetyTriggers(records,{allowCallIntentUpgrade=false}={}) {
+export const REQUIRED_GLOBAL_SUPPRESSION_TRIGGERS=Object.freeze({
+ trg_global_call_suppressions_no_update:['before update on global_call_suppressions','raise(abort'],
+ trg_global_call_suppressions_no_delete:['before delete on global_call_suppressions','raise(abort']
+});
+export function checkGlobalSuppressionTriggers(records){
+ if(!Array.isArray(records))throw Error('Invalid global suppression trigger inspection.');
+ const triggers=new Map(records.map(row=>[row?.name,String(row?.sql||'').toLowerCase().replace(/\s+/g,' ').trim()]));
+ for(const [name,parts] of Object.entries(REQUIRED_GLOBAL_SUPPRESSION_TRIGGERS))
+  if(parts.some(part=>!triggers.get(name)?.includes(part)))throw Error('Global suppression safety trigger missing or invalid: '+name);
+}
+export function checkSafetyTriggers(records,{allowCallIntentUpgrade=false,allowFirstPartyConsentUpgrade=false}={}) {
   if (!Array.isArray(records)) throw Error('Invalid CRM trigger inspection result.');
   const triggers = new Map(records.map(row => [row?.name, String(row?.sql || '')
     .toLowerCase().replace(/\s+/g, ' ').trim()]));
   for (const [name, signatures] of Object.entries(REQUIRED_SAFETY_TRIGGERS)) {
     if (allowCallIntentUpgrade && name.startsWith('trg_call_intent_')) continue;
+    if (allowFirstPartyConsentUpgrade && name.startsWith('trg_lead_consent_claim_')) continue;
     const sql = triggers.get(name);
     if (!sql || signatures.some(signature => !sql.includes(signature)))
       throw Error('CRM safety trigger missing or invalid: ' + name + '. Deployment refused.');
