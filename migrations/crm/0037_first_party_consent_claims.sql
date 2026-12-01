@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS lead_consent_claims (
     (review_status='approved' AND declared_status='yes' AND consent_type IS NOT NULL
       AND purpose_code IS NOT NULL AND channel IS NOT NULL AND evidence_reference IS NOT NULL
       AND captured_at IS NOT NULL AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL
+      AND (consent_type='explicit' OR expires_at IS NOT NULL)
       AND review_reason IS NULL)
     OR
     (review_status='rejected' AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL
