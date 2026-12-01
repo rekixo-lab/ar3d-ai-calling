@@ -35,7 +35,7 @@ test('owner activation enables current trial/active companies without starting c
    assert.equal(policy.approval_reference,reference);assert.equal(policy.max_seconds,180);
    assert.equal(policy.expires_at,new Date(now+365*86400000).toISOString());
   }
-  assert.equal(f.c.db.prepare("SELECT COUNT(*) AS n FROM calling_company_settings WHERE consent_mode='client_declared'").get().n,2);
+  assert.equal(f.c.db.prepare("SELECT COUNT(*) AS n FROM calling_company_settings WHERE consent_mode='reviewed'").get().n,2);
   assert.deepEqual(f.r.db.prepare('SELECT * FROM call_campaign_drafts').all(),draft);
   assert.deepEqual(f.r.db.prepare('SELECT * FROM leads').all(),leads);
   for(const table of ['calling_clearances','calling_runs','calling_jobs'])assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM '+table).get().n,0);
