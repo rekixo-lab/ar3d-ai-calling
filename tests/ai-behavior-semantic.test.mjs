@@ -105,7 +105,9 @@ test('semantic claim enforces 20 per call, 40 per minute, the 4 KB request ceili
  const policy=semanticFundingConfig(env);
  assert.equal(await claimSemanticRequest(db,scope,policy,4096,now),true);
  assert.match(sql,/<20/);assert.match(sql,/created_at>\?/);
+ assert.match(sql,/session_id=\? AND created_at>\?/);assert.match(sql,/<1/);
  assert.match(sql,/phase='question'/);assert.match(sql,/s\.turn=\?/);
- assert.equal(values.length,15);assert.equal(values[6],4096);assert.equal(values[10],now-60000);
+ assert.equal(values.length,17);assert.equal(values[6],4096);
+ assert.equal(values[10],scope.sessionId);assert.equal(values[11],now-30000);assert.equal(values[12],now-60000);
  assert.equal(await claimSemanticRequest(db,scope,policy,4097,now),false);
 });
