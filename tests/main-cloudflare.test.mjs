@@ -938,7 +938,13 @@ test('external CRM control and CRM migrations are accepted only as exact additiv
  assert.equal(verifiedSchemaState({CONTROL_DB:'ready',CRM_DB:'crm_external_crm_outbox_upgrade'}),'crm_external_crm_outbox_upgrade');
  assert.throws(()=>checkTables(oldControl.filter(x=>x!=='human_sessions'),'CONTROL_DB','preflight'),/partial schema/);
  assert.throws(()=>checkTables(oldCrm.filter(x=>x!=='leads'),'CRM_DB','preflight'),/partial schema/);
- assert.throws(()=>checkTables(oldCrm.filter(x=>x!=='external_crm_outbox'),'CRM_DB','preflight'),/partial schema/);
+ assert.throws(()=>checkTables([...oldCrm,'external_crm_outbox'],'CRM_DB','preflight'),/partial schema/);
+ const inspected=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,
+  apiFetch:cloudflareMock({controlTables:oldControl,crmTables:oldCrm})});
+ assert.equal(inspected.modes.CONTROL_DB,'control_external_crm_connector_upgrade');
+ assert.equal(inspected.modes.CRM_DB,'crm_external_crm_outbox_upgrade');
+ await assert.rejects(inspectCloudflare({credentials:getCredentials(env),mode:'ready',template,
+  apiFetch:cloudflareMock({controlTables:oldControl,crmTables:oldCrm})}),/missing tables/);
  assert.ok(REQUIRED_COLUMNS.CONTROL_DB.external_crm_connectors.includes('credential_ciphertext'));
  assert.ok(REQUIRED_COLUMNS.CRM_DB.external_crm_outbox.includes('lease_until'));
  const triggers=Object.entries(REQUIRED_EXTERNAL_CRM_TRIGGERS).map(([name,parts])=>({name,sql:parts.join(' ')}));
