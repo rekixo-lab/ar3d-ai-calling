@@ -204,7 +204,7 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
    // Disable the CRM-side trigger before replacing any provider credentials.
    await crm.prepare("INSERT INTO external_crm_sync_settings(tenant_id,enabled,config_version,updated_at) VALUES(?,0,1,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=0,config_version=config_version+1,updated_at=excluded.updated_at").bind(tenantId,at).run();
    await control.batch([
-    control.prepare("INSERT INTO external_crm_connectors(tenant_id,provider,state,settings_json,credential_ciphertext,test_state,tested_at,last_success_at,last_error_code,created_by,updated_by,created_at,updated_at) VALUES(?,?,'configured',?,?,'pending',NULL,NULL,NULL,?,?,?,?) ON CONFLICT(tenant_id) DO UPDATE SET provider=excluded.provider,state='configured',settings_json=excluded.settings_json,credential_ciphertext=excluded.credential_ciphertext,test_state='pending',tested_at=NULL,last_error_code=NULL,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
+    control.prepare("INSERT INTO external_crm_connectors(tenant_id,provider,state,settings_json,credential_ciphertext,test_state,tested_at,last_success_at,last_error_code,created_by,updated_by,created_at,updated_at) VALUES(?,?,'configured',?,?,'pending',NULL,NULL,NULL,?,?,?,?) ON CONFLICT(tenant_id) DO UPDATE SET provider=excluded.provider,state='configured',settings_json=excluded.settings_json,credential_ciphertext=excluded.credential_ciphertext,test_state='pending',tested_at=NULL,last_success_at=NULL,last_error_code=NULL,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
      .bind(tenantId,data.provider,JSON.stringify(cfg),cipher,user.id,user.id,at,at),
     control.prepare("INSERT INTO tenant_audit_events(id,tenant_id,actor,action,target_id,detail_json,created_at) VALUES(?,?,?,'crm_connector.configured',?,?,?)")
      .bind(crypto.randomUUID(),tenantId,'human:'+user.id,tenantId,JSON.stringify({provider:data.provider,fields:cfg.fields}),at)
@@ -279,6 +279,7 @@ async function markOutbox(db,event,state,{now,status=null,code=null,due=null}={}
 }
 function retryDelay(attempt){return Math.min(6*60*60*1000,60000*2**Math.min(attempt,8))}
 async function sendLead(provider,cfg,token,lead,erased,fetcher){
+ if(!erased&&cfg.fields.includes('name')&&!clean(lead.name,1,120))throw Object.assign(Error('crm_lead_name_missing'),{status:422});
  const target=upsertTarget(provider,cfg,lead,erased);
  const response=await requestWithTimeout(fetcher,target.url,token,{method:target.method,body:target.body,timeoutMs:7000});
  if(response.status===401||response.status===403)throw Object.assign(Error('crm_provider_auth_rejected'),{status:response.status});
@@ -291,8 +292,7 @@ async function sendLead(provider,cfg,token,lead,erased,fetcher){
  }
  return {status:response.status};
 }
-export async function runExternalCrmSync(env,{now=Date.now(),fetcher=fetch,limit=1}={}){
- if(!Number.isSafeInteger(now)||now<0||!Number.isInteger(limit)||limit<1||limit>3)return {processed:0};
+async function processExternalCrmEvent(env,{now,fetcher}){
  const db=env.CRM_DB,lease=crypto.randomUUID(),due=await db.prepare("SELECT tenant_id,id FROM external_crm_outbox WHERE (state IN('pending','retry') AND due_ms<=?) OR (state='sending' AND lease_until<=?) ORDER BY due_ms,tenant_id,id LIMIT 1").bind(now,now).first();
  if(!due)return {processed:0};
  const event=await db.prepare("UPDATE external_crm_outbox SET state='sending',lease_id=?,lease_until=? WHERE tenant_id=? AND id=? AND ((state IN('pending','retry') AND due_ms<=?) OR (state='sending' AND lease_until<=?)) RETURNING *")
@@ -317,8 +317,8 @@ export async function runExternalCrmSync(env,{now=Date.now(),fetcher=fetch,limit
    .bind(iso(now),event.tenant_id).run();
   return {processed:1,delivered:1,erased:erased?1:0};
  }catch(e){
-  const status=Number.isInteger(e.status)?e.status:null,auth=e.message==='crm_provider_auth_rejected';
-  if(auth){
+  const status=Number.isInteger(e.status)?e.status:null,auth=e.message==='crm_provider_auth_rejected'||e.message==='crm_credential_unavailable'||e.message==='crm_credential_encryption_unavailable';
+  if(auth||status!==null&&status>=400&&status<500&&status!==408&&status!==429){
    await control.prepare("UPDATE external_crm_connectors SET state='needs_attention',test_state='failed',last_error_code='crm_provider_auth_rejected',updated_at=? WHERE tenant_id=?")
     .bind(iso(now),event.tenant_id).run();
    await db.prepare('UPDATE external_crm_sync_settings SET enabled=0,updated_at=? WHERE tenant_id=?').bind(iso(now),event.tenant_id).run();
@@ -336,3 +336,16 @@ export async function runExternalCrmSync(env,{now=Date.now(),fetcher=fetch,limit
  }
 }
 export {defaultFields as EXTERNAL_CRM_DEFAULT_FIELDS,allowedFields as EXTERNAL_CRM_ALLOWED_FIELDS};
+
+export async function runExternalCrmSync(env,{now=Date.now(),fetcher=fetch,limit=1}={}){
+ if(!Number.isSafeInteger(now)||now<0||!Number.isInteger(limit)||limit<1||limit>3)return {processed:0};
+ const totals={processed:0,delivered:0,retried:0,failed:0,suppressed:0,erased:0,authRequired:false};
+ for(let i=0;i<limit;i++){
+  const result=await processExternalCrmEvent(env,{now:now+i,fetcher});
+  if(!result.processed)break;
+  totals.processed+=result.processed;
+  for(const key of ['delivered','retried','failed','suppressed','erased'])totals[key]+=result[key]||0;
+  totals.authRequired=totals.authRequired||result.authRequired===true;
+ }
+ return totals;
+}
