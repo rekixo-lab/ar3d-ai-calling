@@ -1,5 +1,7 @@
 import json
 import pathlib
+import re
+import sqlite3
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -51,6 +53,32 @@ class MainOnlyDeploymentLayoutTests(unittest.TestCase):
             self.assertFalse(config["observability"]["enabled"])
             for forbidden in ("d1_databases", "r2_buckets", "services", "queues", "triggers", "assets"):
                 self.assertNotIn(forbidden, config)
+
+    def test_fresh_production_workflow_builds_all_current_required_tables_in_order(self):
+        source = (ROOT / ".github/workflows/deploy-production.yml").read_text()
+        for kind, marker, end in (
+            ("control", "Initialize NEW AR3D Calling Control D1 database", "Initialize NEW AR3D Calling Shared CRM D1 database"),
+            ("crm", "Initialize NEW AR3D Calling Shared CRM D1 database", "Install Super Admin team tables in verified Calling Control"),
+        ):
+            section = source.split(marker, 1)[1].split(end, 1)[0]
+            paths = re.findall(r"--file (migrations/" + kind + r"/[0-9]+_[a-z_0-9]+\.sql)", section)
+            self.assertTrue(paths)
+            self.assertIn("inputs.operation == 'deploy'", section)
+            with sqlite3.connect(":memory:") as db:
+                db.execute("PRAGMA foreign_keys=ON")
+                for path in paths:
+                    db.executescript((ROOT / path).read_text())
+                tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                required = (
+                    {"credit_gst_documents", "credit_gst_irp_registrations", "ai_semantic_request_claims", "external_crm_connectors", "customer_erasure_cases", "team_password_resets", "whatsapp_dispatch_passes"}
+                    if kind == "control" else
+                    {"customer_erasure_receipts", "ai_behavior_call_jobs", "ai_behavior_followups", "external_crm_outbox", "external_crm_sync_settings"}
+                )
+                self.assertTrue(required.issubset(tables), required - tables)
+                if kind == "crm":
+                    triggers = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+                    self.assertIn("trg_external_crm_outbox_erasure", triggers)
+                    self.assertIn("trg_behavior_call_erasure_guard", triggers)
 
     def test_main_scripts_and_production_only(self):
         scripts = json.loads((ROOT / "package.json").read_text())["scripts"]

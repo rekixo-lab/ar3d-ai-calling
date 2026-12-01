@@ -683,6 +683,35 @@ export function checkSafetyTriggers(records,{allowCallIntentUpgrade=false}={}) {
 }
 
 const presentMinuteLedger=names=>names.includes('tenant_minute_ledger');
+
+// Recent releases can accumulate while an external deployment prerequisite is
+// missing. Recognize only complete reviewed migration groups. A missing member
+// of a multi-table group or an unrelated table is still a hard schema error.
+const recentControlGroups=Object.freeze({
+ gst_documents:['credit_gst_documents'],
+ billing_reconcile:['razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries'],
+ chargeback_adjustments:['razorpay_chargeback_adjustments'],
+ semantic_claims:['ai_semantic_request_claims'],
+ gst_irp:['credit_gst_irp_registrations'],
+ external_crm_control:['external_crm_connectors']
+});
+const recentControlStates=new Set(['control_recent_release_upgrade','control_gst_document_upgrade','control_billing_reconcile_upgrade','control_chargeback_adjustment_upgrade','control_semantic_irp_upgrade','control_semantic_claim_upgrade','control_gst_irp_upgrade','control_external_crm_connector_upgrade']);
+export function recentReleasePlan(missing,binding){
+ if(!Array.isArray(missing)||new Set(missing).size!==missing.length)return null;
+ if(!missing.length)return [];
+ const set=new Set(missing);
+ const groups=binding==='CONTROL_DB'?recentControlGroups:binding==='CRM_DB'?{external_crm_outbox:['external_crm_sync_settings','external_crm_outbox']}:null;
+ if(!groups)return null;
+ const selected=[];
+ for(const [key,tables] of Object.entries(groups)){
+  const count=tables.filter(t=>set.has(t)).length;
+  if(count&&count!==tables.length)return null;
+  if(count){selected.push(key);for(const t of tables)set.delete(t)}
+ }
+ if(set.size)return null;
+ return selected;
+}
+
 export function checkTables(tables, binding, mode) {
   const expected = REQUIRED_TABLES[binding];
   if (!expected || !Array.isArray(tables)) throw Error('Invalid schema inspection input.');
@@ -708,6 +737,11 @@ export function checkTables(tables, binding, mode) {
     if(binding==='CONTROL_DB'&&exact(['credit_packages','credit_package_orders']))return 'control_credit_packages_upgrade';
     if(binding==='CONTROL_DB'&&exact(['razorpay_topup_links']))return 'control_razorpay_upgrade';
     if(binding==='CONTROL_DB'&&exact(['tenant_credit_topups']))return 'control_credit_topup_upgrade';
+    if(binding==='CONTROL_DB'){
+      const plan=recentReleasePlan(missing,binding);
+      if(plan?.length>1&&(!plan.includes('gst_documents')||plan.includes('gst_irp'))&&
+       (!plan.includes('billing_reconcile')||plan.includes('chargeback_adjustments')))return 'control_recent_release_upgrade';
+    }
     if(binding==='CONTROL_DB'&&exact(['ai_behavior_reviews','ai_behavior_audio_assets']))return 'control_ai_behavior_voice_upgrade';
     if(binding==='CONTROL_DB'&&exact(['ai_behavior_versions']))return 'control_ai_behavior_upgrade';
     if(binding==='CONTROL_DB'&&exact(['whatsapp_platform']))return 'control_whatsapp_platform_upgrade';
@@ -804,7 +838,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
       throw Error('Cloudflare D1 query returned an unexpected result.');
     return result[0].results;
   }
-  const modes = {};
+  const modes = {},pendingRelease=[];
   for (const [binding, id] of [['CONTROL_DB', credentials.control], ['CRM_DB', credentials.crm]]) {
     const info = await call(base + id);
     if (info?.name !== D1_NAME[binding]) throw Error('D1 ID/name mismatch for ' + D1_NAME[binding]);
@@ -812,7 +846,11 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
     const names = rows.map(x => x.name);
     const state = checkTables(names, binding, mode);
     modes[binding] = state;
-    if ([...messagingUpgradeStates,'control_semantic_irp_upgrade','control_gst_irp_upgrade','control_semantic_claim_upgrade','control_chargeback_adjustment_upgrade','control_billing_reconcile_upgrade','control_gst_document_upgrade','control_razorpay_subscriptions_upgrade','control_razorpay_monthly_upgrade','control_razorpay_adjustment_upgrade','control_credit_packages_upgrade','control_razorpay_upgrade','control_credit_topup_upgrade','control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
+    if(mode==='preflight'&&state!=='fresh'){
+      const plan=recentReleasePlan(REQUIRED_TABLES[binding].filter(x=>!names.includes(x)),binding);
+      if(plan)pendingRelease.push(...plan);
+    }
+    if (['control_recent_release_upgrade',...messagingUpgradeStates,'control_semantic_irp_upgrade','control_gst_irp_upgrade','control_semantic_claim_upgrade','control_chargeback_adjustment_upgrade','control_billing_reconcile_upgrade','control_gst_document_upgrade','control_razorpay_subscriptions_upgrade','control_razorpay_monthly_upgrade','control_razorpay_adjustment_upgrade','control_credit_packages_upgrade','control_razorpay_upgrade','control_credit_topup_upgrade','control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
          'control_script_upgrade','crm_dispatch_upgrade','ready','crm_call_intent_upgrade',
          'crm_scripted_results_upgrade','crm_industry_campaign_upgrade','crm_industry_jobs_upgrade','crm_industry_admission_upgrade','crm_industry_cdr_upgrade','crm_industry_terminal_upgrade','crm_industry_dispatch_upgrade','crm_notice_jobs_upgrade','crm_behavior_call_upgrade','crm_behavior_followup_upgrade','control_company_change_upgrade','control_external_crm_connector_upgrade','crm_external_crm_outbox_upgrade','external_crm_connectors_upgrade',
          'control_scripted_pilot_upgrade','control_dispatch_settings_upgrade','control_funding_settings_upgrade','control_manual_balances_upgrade','control_credit_upgrade','control_minute_ledger_upgrade','control_minute_holds_upgrade','control_provider_journal_upgrade','control_credit_purchase_upgrade','control_provider_safety_upgrade','control_provider_reserve_upgrade','control_provider_reconcile_upgrade','crm_staff_upgrade','crm_cdr_upgrade','crm_staff_cdr_upgrade'].includes(state)) {
@@ -931,6 +969,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
       }
       for (const table of Object.keys(REQUIRED_COLUMNS[binding])) {
         if(messagingMissingTables(state).includes(table))continue;
+        if(state==='control_recent_release_upgrade'&&!names.includes(table)&&Object.values(recentControlGroups).flat().includes(table))continue;
         if(state==='control_external_crm_connector_upgrade'&&table==='external_crm_connectors')continue;
         if(state==='crm_external_crm_outbox_upgrade'&&['external_crm_sync_settings','external_crm_outbox'].includes(table))continue;
         if(state==='control_semantic_irp_upgrade'&&['ai_semantic_request_claims','credit_gst_irp_registrations'].includes(table))continue;
@@ -997,7 +1036,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
     throw Error('Main R2 bucket is missing or belongs to an unexpected resource.');
   // Use the same allowlist for inspection and the deployment decision.
   if (mode === 'preflight') verifiedSchemaState(modes);
-  return { config, modes };
+  return { config, modes, pendingRelease };
 }
 
 // A single clean state is mandatory for unattended deployment. Mixed/partial
@@ -1009,6 +1048,8 @@ export function verifiedSchemaState(modes) {
   if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'external_crm_connectors_upgrade';
   if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='ready')return 'control_external_crm_connector_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'crm_external_crm_outbox_upgrade';
+  if(recentControlStates.has(modes?.CONTROL_DB)&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'recent_release_upgrade';
+  if(modes?.CONTROL_DB==='control_recent_release_upgrade'&&modes?.CRM_DB==='ready')return 'recent_release_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_followup_upgrade')return 'crm_behavior_followup_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_call_upgrade')return 'crm_behavior_call_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_notice_jobs_upgrade')return 'crm_notice_jobs_upgrade';
@@ -1112,14 +1153,18 @@ async function run() {
   const mode = process.argv[2] || 'preflight';
   const credentials = getCredentials(process.env);
   const template = JSON.parse(readFileSync('wrangler.example.jsonc', 'utf8'));
-  const { config, modes } = await inspectCloudflare({ credentials, mode, template });
+  const { config, modes, pendingRelease } = await inspectCloudflare({ credentials, mode, template });
   const privateServices=configuredPrivateServices(config.services||[],process.env);
   if(privateServices.length)config.services=privateServices;
   const state = verifiedSchemaState(modes);
   writeFileSync('wrangler.jsonc', JSON.stringify(config, null, 2));
   // Safe output for GitHub Actions step conditions: state only, never any
   // account ID, database UUID, token or credential-derived worker URL.
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'schema_state=' + state + '\n');
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT,'schema_state='+state+'\n');
+    for(const key of [...Object.keys(recentControlGroups),'external_crm_outbox'])
+      appendFileSync(process.env.GITHUB_OUTPUT,'needs_'+key+'='+String(pendingRelease.includes(key))+'\n');
+  }
   console.log('AR3D main Cloudflare identity verified. CONTROL_DB=' + modes.CONTROL_DB + ', CRM_DB=' + modes.CRM_DB + '.');
   console.log('Only new ar3d-ai-calling Worker bindings were configured; no other AR3D services were touched.');
 }

@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ar3d-calling-private-production-deploy
+  group: ar3d-ai-calling-main-deployment
   cancel-in-progress: false
 
 jobs:

@@ -109,3 +109,14 @@ After independently verifying the real authority endpoints and access permission
 Use Actions → Deploy private production authorities → Run workflow, select **calling-authorities**, and confirm actual authority review. The job validates the private configuration and all selected credentials before uploading only the named private Workers. It neither contacts customers nor changes readiness flags. Do not use synthetic credentials to pass this step.
 
 The same workflow can deploy the notice record/identity pair and GST IRP relay after their respective real upstream contracts are implemented. See `docs/private-industry-authorities.md` and `docs/gst-irp-production-setup.md`.
+
+## One-run main production release
+
+When the actual authority services have been independently accepted and the existing readiness variables are configured, use the main workflow instead of running the two deployment workflows separately.
+
+1. Add the two real private authority secret JSON objects to the production environment (or the selected optional issuer/IRP secrets).
+2. Confirm the readiness variables for the selected bindings. Do not set them until authorized provider acceptance is complete.
+3. Open Actions → AR3D AI Calling - guarded main auto deployment → Run workflow on main. Enter AR3D_MAIN_ONLY, choose deploy, select calling-authorities (or all when every authority is independently reviewed), and confirm authority_reviewed.
+4. The single run validates the exact production identity and selected secrets, deploys only the selected private services, rechecks required Worker existence, applies the exact reviewed schema upgrades, validates the complete schema and publishes the main Worker. The standalone private deployment workflow remains available for recovery. Both use the same deployment concurrency group.
+
+Preflight remains read-only. The workflow cannot create real upstream authority access, prove customer consent by itself, bypass failed proof checks, or confirm live carrier/GST acceptance. Existing readiness variables and runtime safeguards are not automatically overridden. If a selected private upload fails, the main release stops and the summary identifies the failing service; previously uploaded private Workers may remain deployed.
