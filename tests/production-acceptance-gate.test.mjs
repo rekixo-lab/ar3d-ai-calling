@@ -19,3 +19,12 @@ test('guarded production deployment embeds and verifies the actual checkout',()=
  assert.equal(deploy.split('AR3D_EXPECTED_RELEASE_COMMIT: ${{ github.sha }}').length-1,2);
  assert.ok(readiness.includes('AR3D_EXPECTED_RELEASE_COMMIT: ${{ github.sha }}'));
 });
+
+test('production deployment checks main branch protection before any production writes',()=>{
+ const deploy=readFileSync(new URL('../.github/workflows/deploy-production.yml',import.meta.url),'utf8');
+ const gate=deploy.indexOf('node scripts/verify-main-branch-protection.mjs');
+ const firstWrite=deploy.indexOf('d1 execute');
+ assert.ok(gate>0&&firstWrite>gate);
+ assert.match(deploy,/administration:\s*read/);
+ assert.match(deploy,/GITHUB_TOKEN:\s*\$\{\{ github\.token \}\}/);
+});
