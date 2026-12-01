@@ -194,7 +194,7 @@ async function stillEligibleForSubmission(env,db,job,policy,needed,reservedAt,no
  WHERE j.tenant_id=? AND j.id=? AND j.state='reserved' AND j.reserved_at=? AND j.flow_id=?
  AND j.destination=? AND r.state='running' AND c.purpose=? AND c.language_mode=?
  AND p.enabled=1 AND p.flow_id=j.flow_id AND p.updated_at=? AND p.expires_at>? AND p.max_seconds>=?
- AND v.reviewed_at=? AND v.reviewed_at>=p.updated_at AND v.expires_at>?
+ AND v.reviewed_at=? AND v.reviewed_at>=p.updated_at AND v.expires_at>? AND v.consent_reference NOT LIKE 'client-declared:%'
  AND l.id=? AND l.mobile_e164=j.destination AND l.updated_at=? AND l.consent_status!='denied' AND l.dnd_status!='blocked'
  AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)`)
  .bind(job.tenant_id,job.id,reservedAt,SCRIPTED_CALLING_POLICY,job.destination,job.purpose,job.language,policy.updated_at,at,needed,job.clearance_reviewed_at,at,job.lead_id,job.lead_updated_at).first();
@@ -214,8 +214,8 @@ export async function dialNextForTenant(env,db,tid,config,{apiFetch=fetch,now=Da
   JOIN leads l ON l.tenant_id=j.tenant_id AND l.id=j.lead_id
   JOIN calling_clearances v ON v.tenant_id=j.tenant_id AND v.lead_id=j.lead_id AND v.purpose=c.purpose
   WHERE j.tenant_id=? AND j.state='queued' AND j.flow_id=? AND r.state='running'
-  AND v.expires_at>? AND v.reviewed_at>=?
-  AND v.reviewed_at>COALESCE((SELECT MAX(h.reserved_at) FROM calling_jobs h WHERE h.tenant_id=j.tenant_id AND h.lead_id=j.lead_id),'')
+  AND v.expires_at>? AND v.reviewed_at>=? AND v.consent_reference NOT LIKE 'client-declared:%'
+  AND v.consent_reference NOT LIKE 'client-declared:%' AND v.reviewed_at>COALESCE((SELECT MAX(h.reserved_at) FROM calling_jobs h WHERE h.tenant_id=j.tenant_id AND h.lead_id=j.lead_id),'')
   AND NOT EXISTS(SELECT 1 FROM industry_funded_admissions a WHERE a.tenant_id=j.tenant_id AND a.lead_id=j.lead_id AND ${industryOccupiedFor('a')}) AND NOT EXISTS(SELECT 1 FROM industry_notice_jobs WHERE tenant_id=j.tenant_id AND lead_id=j.lead_id AND ${noticeOccupied}) AND NOT EXISTS(SELECT 1 FROM ai_behavior_call_jobs WHERE tenant_id=j.tenant_id AND lead_id=j.lead_id AND ${behaviorCallOccupied})
   ORDER BY j.created_at,j.id LIMIT 1`).bind(tid,SCRIPTED_CALLING_POLICY,at,policy.updated_at).first();
  if(!job){
