@@ -274,7 +274,7 @@ test('main deploy preflight refuses an incorrectly named or missing R2 bucket', 
 test('ready schema refuses absent CRM safety triggers even when all tables exist', async () => {
   await assert.rejects(inspectCloudflare({credentials:getCredentials(env),mode:'ready',template,
     apiFetch:cloudflareMock({controlTables:REQUIRED_TABLES.CONTROL_DB,
-      crmTables:REQUIRED_TABLES.CRM_DB,triggers:mockTriggers.slice(1)})}),/safety trigger/);
+      crmTables:REQUIRED_TABLES.CRM_DB,triggers:mockTriggers.filter(t=>t.name!==Object.keys(REQUIRED_SAFETY_TRIGGERS)[0])})}),/safety trigger/);
 });
 test('ready schema checks post-migration safety columns, not just original tables', async () => {
   assert.throws(()=>checkColumns(['tenant_id','status'],'CRM_DB','call_campaign_drafts'),/missing columns/);
