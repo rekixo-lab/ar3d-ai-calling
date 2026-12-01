@@ -1,9 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture,configureScriptedCampaign,tid,lead,now,at} from './helpers/calling-fixture.mjs';
+import {randomUUID} from 'node:crypto';
 import {reviewDigest,noticeSessionDoc,exactNoticeSession} from '../src/industry-notice-common.mjs';
 const id='77777777-7777-4777-8777-777777777777',snapshot='88888888-8888-4888-8888-888888888888';
+function seedConsent(f,leadId,destination,purpose,reference){
+ const capturedAt=new Date(now-3600000).toISOString();
+ f.r.db.prepare(`INSERT INTO lead_consent_claims
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+   expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  .run(tid,randomUUID(),leadId,destination,'yes','explicit',purpose,'website_form',reference,capturedAt,
+   new Date(now+86400000).toISOString(),'Website enquiry','notice-source-'+leadId,'client',at,'approved','admin',at);
+}
 async function seed(f,template='finance_due_notice_v1'){
+ seedConsent(f,lead,'+919000000001',template,'consent-ref');
  const j={tenant_id:tid,id,lead_id:lead,snapshot_id:snapshot,graph_sha256:'a'.repeat(64),template_id:template,language:'hi',delivery_mode:'general',destination:'+919000000001',lead_updated_at:at,consent_ref:'consent-ref',dnd_ref:'dnd-ref',provider_ref:'provider-reviewed',private_speech_ref:null,reviewed_by:'admin',reviewed_at:now,review_expires_at:now+3600000,updated_at:now};
  j.review_sha256=await reviewDigest(j);
  const keys=Object.keys(j);
@@ -94,7 +105,7 @@ test('provider authorization is checked against the supplied exact review refere
  const f=fixture();try{
   configureScriptedCampaign(f);
   f.env.AR3D_NOTICE_CARRIER_APPROVAL_REFERENCE='provider-reviewed';
-  const body={action:'review',snapshotId:snapshot,leadIds:[lead],consentReference:'consent-ref',dndReference:'dnd-ref',providerReference:'provider-reviewed',privateSpeechReference:null,deliveryMode:'general',reviewExpiresAt:now+3600000,confirmReviewedRecipients:true};
+  const body={action:'review',snapshotId:snapshot,leadIds:[lead],dndReference:'dnd-ref',providerReference:'provider-reviewed',privateSpeechReference:null,deliveryMode:'general',reviewExpiresAt:now+3600000,confirmReviewedRecipients:true};
   const response=await handleIndustryNoticeJobs(noticeReq(body),f.env,admin,{now});
   assert.equal(response.status,409);
   assert.equal((await response.json()).error,'reviewed_current_announcement_snapshot_required');
@@ -126,7 +137,8 @@ test('real review and release APIs atomically authorize all 50 reviewed recipien
    const next=crypto.randomUUID();leadIds.push(next);
    f.r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,?,?,'excel',?,?)").run(tid,next,'Synthetic recipient '+i,'+919000000'+String(i).padStart(3,'0'),at,at);
   }
-  const review={action:'review',snapshotId,leadIds,consentReference:'synthetic-consent-reference',dndReference:'synthetic-DND-reference',providerReference:'provider-reviewed',privateSpeechReference:null,deliveryMode:'general',reviewExpiresAt:now+3600000,confirmReviewedRecipients:true};
+  for(const leadId of leadIds){const row=f.r.db.prepare('SELECT mobile_e164 FROM leads WHERE tenant_id=? AND id=?').get(tid,leadId);seedConsent(f,leadId,row.mobile_e164,'finance_due_notice_v1','notice-consent-'+leadId)}
+  const review={action:'review',snapshotId,leadIds,dndReference:'synthetic-DND-reference',providerReference:'provider-reviewed',privateSpeechReference:null,deliveryMode:'general',reviewExpiresAt:now+3600000,confirmReviewedRecipients:true};
   const result=await handleIndustryNoticeJobs(noticeReq(review),f.env,admin,{now});assert.equal(result.status,201,await result.clone().text());
   const ids=(await result.json()).jobIds;assert.equal(ids.length,50);
   const start={action:'start',jobIds:ids,confirmDialing:true};
