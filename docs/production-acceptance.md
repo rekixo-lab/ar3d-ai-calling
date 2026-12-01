@@ -17,6 +17,8 @@ Start with one consenting Hindi property-enquiry client on the provider-approved
 
 ## Private service bindings
 
+* `AR3D_CONSENT_BINDING_READY` binds `CALLING_CONSENT_SERVICE` to `ar3d-calling-consent`. The independent issuer must resolve the exact tenant, lead, destination, calling purpose and consent reference. It must return a nonce-bound JSON proof with audience `ar3d_calling_consent`, a SHA-256 evidence digest, a recorded-at timestamp no later than the request time, and an expiry no more than 60 seconds ahead. Unknown, expired, revoked, mismatched, or unavailable consent must deny the call. A client-entered reference is never proof of consent.
+
 The deploy workflow accepts two GitHub environment variables set to the literal value `true` after the named Workers exist in the Calling account. Configure the services without public routes. Secrets belong to the service that needs them.
 
 * `AR3D_DND_BINDING_READY` binds `ar3d-calling-dnd`. Its authoritative source must be the provider-approved suppression service. The Worker receives a private POST at `/v1/check` with tenantId, destination, purpose and a one-use nonce. Only a JSON 200 response that echoes all four fields, has decision "allowed" and expiresAt within the next 60 seconds permits submission. A provider outage, blocked recipient, or missing configuration must deny clearance. A local allowlist cannot establish a carrier decision.
