@@ -206,8 +206,15 @@ test('CSV campaign → approved dial → seven signed answers → client CRM res
    const env=f.env,config=await approvedCampaignPhone(env);
    const waiting=await tickScriptedTenant(env,f.r.wrap,tid,config,{now,apiFetch:()=>assert.fail('clearance is required')});
    assert.equal(waiting.state,'idle_or_clearance_required');
+   const capturedAt=new Date(now-3600000).toISOString(),reviewedAt=new Date(now).toISOString();
+   f.r.db.prepare(`INSERT INTO lead_consent_claims
+    (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+     source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(tid,crypto.randomUUID(),csvLead,'+919000000005','yes','explicit','property_information','website_form',
+     'consent-ref',capturedAt,'Website form','lead-0005','client',reviewedAt,'approved',admin.id,reviewedAt);
    const clearance=await route(f,'clearances',{tenantId:tid,leadIds:[csvLead],purpose:'property_information',
-    consentReference:'consent-ref',dndReference:'dnd-ref',expiresAt:until},admin);
+    dndReference:'dnd-ref',expiresAt:until},admin);
    assert.equal(clearance.status,200,await clearance.text());
    let hook;
    const responses=['flat','Raipur','Shankar Nagar','3BHK','35 lakh','yes','2027-01-12'];
@@ -951,16 +958,18 @@ test('commercial POST rechecks scope-bound expiry after final authorization and 
    let rejected=false,posted=0,checked=0;
    const control={prepare(sql){
     if(sql.includes('AS paused'))return {first:async()=>({paused:0,providerBlocked:0})};
+    if(sql.includes('global_call_suppressions'))return {bind:()=>({first:async()=>null})};
     assert.match(sql,/phase='(?:rejected|unknown)'/);
     return {bind:()=>({run:async()=>{if(sql.includes("SET phase='rejected'"))rejected=true;return {meta:{changes:1}}}})};
    }};
    let expires;
-   const consentBinding={async fetch(req){
-    const body=await req.json();
-    const expiry=Date.now()+(expiring==='consent'?1000:30000);
-    if(expiring==='consent')expires=expiry;
-    return Response.json({version:1,audience:'ar3d_calling_consent',...body,decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt:expiry});
-   }};
+   const crmDb={prepare(sql){return {bind:()=>({first:async()=>{
+    if(sql.includes('FROM lead_consent_claims'))return {capturedAt:new Date(Date.now()-1000).toISOString(),
+     expiresAt:expiring==='consent'?new Date(Date.now()+1000).toISOString():null,reviewStatus:'approved',
+     declaredStatus:'yes',destination:internalNumber,mobile:internalNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
+    if(sql.includes('FROM leads l'))return {mobile:internalNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
+    return null;
+   }})}}};
    const binding={async fetch(req){
     const body=await req.json();
     const expiry=Date.now()+(expiring==='dnd'?1000:30000);
@@ -974,7 +983,7 @@ test('commercial POST rechecks scope-bound expiry after final authorization and 
    try{
     result=await submitScriptedPhone(control,config,callId,internalNumber,60,async()=>{
      posted++;throw Error('synthetic unknown carrier outcome');
-    },{commercial:true,dnd:{binding,consentBinding,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},beforeSubmit:async()=>{
+    },{commercial:true,dnd:{binding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},beforeSubmit:async()=>{
      checked++;
      if(expiring)Date.now=()=>expires;
      return true;
