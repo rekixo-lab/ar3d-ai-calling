@@ -30,7 +30,7 @@ export async function firstPartyConsentExpiry(db,scope,{now=Date.now()}={}){
       ORDER BY x.submitted_at DESC,x.id DESC LIMIT 1)
     AND NOT EXISTS(SELECT 1 FROM lead_consent_claims n WHERE n.tenant_id=c.tenant_id
       AND n.lead_id=c.lead_id AND n.declared_status='no'
-      AND (n.submitted_at>c.submitted_at OR (n.submitted_at=c.submitted_at AND n.id>c.id)))
+      AND n.submitted_at>=c.submitted_at)
    ORDER BY c.reviewed_at DESC,c.id DESC LIMIT 1`)
    .bind(scope.tenantId,scope.leadId,scope.destination,scope.destination,scope.purpose,scope.consentReference).first();
   if(!row||row.reviewStatus!=='approved'||row.declaredStatus!=='yes'||row.destination!==scope.destination||
