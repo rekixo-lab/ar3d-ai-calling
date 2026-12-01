@@ -912,3 +912,14 @@ test('production publish stops before remote writes when independent consent or 
  assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
  assert.ok(workflow.includes('if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]'));
 });
+
+test('grounded voice migration is applied before every post-migration ready check',()=>{
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
+ const migration=workflow.indexOf('Install grounded natural voice reply request and usage bounds');
+ const postInit=workflow.indexOf('Verify post-initialization schema before proceeding');
+ const recheck=workflow.indexOf('Recheck complete safety triggers, columns and identities before deploy');
+ assert.ok(migration>=0&&postInit>migration&&recheck>migration);
+ assert.ok(workflow.includes('--file migrations/control/0056_ai_grounded_voice_replies.sql'));
+ assert.ok(workflow.includes('elif [ "$MANUAL_OPERATION" = "deploy" ]; then\\n            node scripts/main-cloudflare.mjs preflight'));
+ assert.ok(workflow.includes("inputs.operation == 'deploy')) && contains(fromJSON('[\\"control_semantic_claim_upgrade\\",\\"control_semantic_irp_upgrade\\"]')"));
+});
