@@ -374,7 +374,7 @@ export const REQUIRED_SEMANTIC_CLAIM_TRIGGERS=Object.freeze({
  trg_ai_semantic_claim_delete:['before delete on ai_semantic_request_claims','raise(abort']
 });
 export function checkSemanticClaimTriggers(records,{requireGrounded=false}={}){
- const map=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\\s+/g,' ')]));
+ const map=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\s+/g,' ')]));
  for(const name of ['trg_ai_semantic_claim_update','trg_ai_semantic_claim_delete'])
   if(REQUIRED_SEMANTIC_CLAIM_TRIGGERS[name].some(part=>!map.get(name)?.includes(part)))throw Error('Semantic claim guard missing: '+name);
  const insert=map.get('trg_ai_semantic_claim_insert')||'';
