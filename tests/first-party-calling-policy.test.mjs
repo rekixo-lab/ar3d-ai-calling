@@ -21,7 +21,7 @@ function crm({consent=claim(),local={mobile:destination,consentStatus:'unknown',
   }
   if(sql.includes('FROM leads l'))return local;
   return null;
- }}}}};
+ }}}}}};
 }
 function control(global=null){
  return {prepare(sql){return {bind(){return {first:async()=>sql.includes('global_call_suppressions')?global:null}}}}};
