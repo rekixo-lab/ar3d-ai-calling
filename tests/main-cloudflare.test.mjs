@@ -1025,3 +1025,29 @@ test('staff transfer attempt migration catches up together with pending CRM and 
  const r=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,apiFetch:cloudflareMock({controlTables:REQUIRED_TABLES.CONTROL_DB,crmTables:old})});
  assert.deepEqual(r.pendingRelease,['external_crm_outbox','handoff_attempts']);assert.throws(()=>checkHandoffAttemptTriggers([]),/safety trigger/);
 });
+
+test('first-party consent and platform-wide DND migrations have exact fail-closed release states',async()=>{
+ const oldControl=REQUIRED_TABLES.CONTROL_DB.filter(x=>x!=='global_call_suppressions');
+ const oldCrm=REQUIRED_TABLES.CRM_DB.filter(x=>x!=='lead_consent_claims');
+ assert.equal(checkTables(oldControl,'CONTROL_DB','preflight'),'control_global_suppressions_upgrade');
+ assert.equal(checkTables(oldCrm,'CRM_DB','preflight'),'crm_first_party_consent_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'crm_first_party_consent_upgrade'}),'first_party_calling_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'ready'}),'control_global_suppressions_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'ready',CRM_DB:'crm_first_party_consent_upgrade'}),'crm_first_party_consent_upgrade');
+ assert.throws(()=>checkTables(oldControl,'CONTROL_DB','ready'),/missing tables/);
+ assert.throws(()=>checkTables(oldCrm,'CRM_DB','ready'),/missing tables/);
+ assert.throws(()=>checkTables(oldControl.filter(x=>x!=='human_sessions'),'CONTROL_DB','preflight'),/partial schema/);
+ assert.throws(()=>checkTables(oldCrm.filter(x=>x!=='leads'),'CRM_DB','preflight'),/partial schema/);
+ const inspection=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,
+  apiFetch:cloudflareMock({controlTables:oldControl,crmTables:oldCrm})});
+ assert.deepEqual(inspection.modes,{CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'crm_first_party_consent_upgrade'});
+ const triggerRows=Object.entries(REQUIRED_GLOBAL_SUPPRESSION_TRIGGERS).map(([name,parts])=>({name,sql:parts.join(' ')}));
+ assert.doesNotThrow(()=>checkGlobalSuppressionTriggers(triggerRows));
+ assert.throws(()=>checkGlobalSuppressionTriggers(triggerRows.slice(1)),/Global suppression safety trigger/);
+ assert.throws(()=>checkSafetyTriggers(mockTriggers.filter(x=>x.name!=='trg_lead_consent_claim_no_delete')),/trg_lead_consent_claim_no_delete/);
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
+ assert.ok(workflow.includes('migrations/control/0059_global_call_suppressions.sql'));
+ assert.ok(workflow.includes('migrations/crm/0037_first_party_consent_claims.sql'));
+ assert.ok(workflow.indexOf('migrations/crm/0036_ai_handoff_attempts.sql')<workflow.indexOf('migrations/crm/0037_first_party_consent_claims.sql'));
+ assert.equal(workflow.includes('AR3D_CONSENT_BINDING_READY'),false);
+});
