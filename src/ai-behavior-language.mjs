@@ -7,7 +7,10 @@ const stop=/(?:\bstop calling\b|\bdo not (?:call|contact)\b|\bdon['’]?t (?:cal
 const end=/^(?:hang up|end call|not interested|no more questions|done|bye|thank you|thanks|बात नहीं करनी|अभी बात नहीं करनी|रुचि नहीं है|अलविदा|बस|धन्यवाद|और कुछ नहीं|abhi baat nahi karni|abhi nahi baat karni|bas dhanyavad)$/iu;
 const repeat=/^(?:repeat|again|say again|pardon|hello|hi|दोबारा बोलिए|फिर से पूछिए|सुनाई नहीं दिया|हेलो|नमस्ते|हम्म|phir se boliye|dobara boliye|sunai nahi diya)$/iu;
 const skip=/^(?:skip|skip question|छोड़िए|छोड़ दो|नहीं बताना|chhodiye|chhod do|nahi batana)$/iu;
-export const behaviorStopRequested=s=>typeof s==='string'&&s.length<=2000&&!bad.test(s)&&stop.test(behaviorSpokenKey(s));
+// Additional explicit suppression requests in natural English/Hindi/Hinglish.
+ // Keep ordinary refusals, unanswered calls and callback requests distinct.
+const moreStop=/(?:\b(?:stop (?:contacting|phoning|ringing) me|never (?:call|contact|ring|phone) me again|do not ring me again|don['’]?t ring me again|i (?:do not|don['’]?t) want (?:to receive )?(?:any more|any further) calls|(?:take|remove) (?:me|my number) (?:off|from) (?:your|the) (?:calling|call|contact|marketing) list)\b|(?:कॉल|फोन|फ़ोन)\s+(?:न\s*(?:करें|करे|करना|कीजिए|लगाएं|लगाएँ)|नहीं\s*(?:लगाना|लगाइए)|ना\s*(?:करें|करना|कीजिए))|(?:call|phone)\s+na\s+(?:karna|karo|karein|karen|kariye|lagana)\b|(?:mera|mere)\s+(?:number|nambar)\s+(?:ko\s+)?(?:calling|call|contact)\s+list\s+se\s+hata)/iu;
+export const behaviorStopRequested=s=>typeof s==='string'&&s.length<=2000&&!bad.test(s)&&(stop.test(behaviorSpokenKey(s))||moreStop.test(behaviorSpokenKey(s)));
 export const behaviorEndRequested=s=>end.test(behaviorSpokenKey(s));
 export const behaviorRepeatRequested=s=>repeat.test(behaviorSpokenKey(s));
 export const behaviorSkipRequested=s=>skip.test(behaviorSpokenKey(s));
@@ -261,8 +264,10 @@ export function matchBehaviorKnowledge(faq,s,lastFaqIndex=-1){
  return faq[i].retrievalVersion===2&&bilingual.includes(i)||faq[i].retrievalVersion===1&&legacy.includes(i)?i:-1;
 }
 
-// One utterance may contain up to three complete, independently reviewed
-// questions. Never answer only the known half of a mixed/unknown request.
+// One utterance may contain up to three independently reviewed questions.
+// A later exact reviewed context alias can use the immediately preceding
+// resolved FAQ topic within that utterance. Never invent an entity, answer a
+// partial request, or carry a topic across an ambiguous/unknown clause.
 // Exact approved single questions take precedence over splitting.
 const answerRepeat=/^(?:repeat (?:the|your|that) answer|repeat that|say that again|please repeat that|please repeat the answer|फिर से बताइए|दोबारा बताइए|जवाब दोबारा बताइए|वही जवाब फिर से बताइए|phir se bataiye|dobara bataiye|wahi jawab phir se batao)$/u;
 export function matchBehaviorKnowledgeTurn(faq,s,previous=[]){
@@ -271,12 +276,27 @@ export function matchBehaviorKnowledgeTurn(faq,s,previous=[]){
  if(prior.length&&answerRepeat.test(behaviorSpokenKey(s)))return [...prior];
  const single=matchBehaviorKnowledge(faq,s,prior.length===1?prior[0]:-1);
  if(single>=0)return [single];
- // A conjunction is a separator only when both resulting clauses are
- // independently answerable. No ellipsis/entity completion or guessing.
- const pieces=s.trim().replace(/[?？।]\s*$/u,'').split(/\s*(?:[?？।]\s*(?:(?:and|और|aur)\s+)?|\s+(?:and|और|aur)\s+)\s*/iu);
- if(pieces.length<2||pieces.length>3||pieces.some(x=>!valid(x)))return [];
- const selected=pieces.map(x=>matchBehaviorKnowledge(faq,x,-1));
- return selected.every(i=>i>=0)&&new Set(selected).size===selected.length?selected:[];
+ // Preserve a spoken conjunction when checking an exact reviewed context
+ // alias (e.g. "और इसका साइज"). The first clause must independently resolve.
+ // If the bare and conjunction-prefixed forms disagree, fail closed.
+ const parts=s.trim().replace(/[?？।]\s*$/u,'').split(/\s*([?？।]\s*(?:(?:and|और|aur)\s+)?|\s+(?:and|और|aur)\s+)\s*/iu);
+ if(parts.length!==3&&parts.length!==5)return [];
+ const selected=[];
+ for(let p=0;p<parts.length;p+=2){
+  const clause=parts[p];
+  if(!valid(clause))return [];
+  const previousIndex=selected.at(-1)??-1;
+  const connector=p?parts[p-1].trim().match(/(?:^|[?？।]\s*)(and|और|aur)$/iu)?.[1]:null;
+  const forms=[clause,...(connector?[connector+' '+clause]:[])];
+  const scoped=forms.filter(form=>behaviorContextOnlyQuestion(faq,form));
+  const scopedIndices=scoped.map(form=>matchBehaviorKnowledge(faq,form,previousIndex));
+  const bare=matchBehaviorKnowledge(faq,clause,previousIndex);
+  if(scopedIndices.some(i=>i<0)||new Set(scopedIndices).size>1||scopedIndices.length&&bare>=0&&bare!==scopedIndices[0])return [];
+  const chosen=scopedIndices.length?scopedIndices[0]:bare;
+  if(chosen<0||selected.includes(chosen))return [];
+  selected.push(chosen);
+ }
+ return selected;
 }
 export function behaviorFaqContinue(s){
  return valid(s)&&normalizeBehaviorAnswer({type:'yes_no'},s)==='yes';

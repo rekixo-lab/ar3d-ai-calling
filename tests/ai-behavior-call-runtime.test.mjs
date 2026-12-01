@@ -258,3 +258,23 @@ test('compound questions with unknown, repeated, ambiguous or opt-out clauses ne
  const stop=await advanceBehaviorCall(p,start.state,input(0,'Where is the showroom? Do not call again. Do not call me.'));
  assert.equal(stop.status,'opted_out');assert.deepEqual(stop.play,['system_optout']);
 });
+
+test('same-turn reviewed topic follow-up preserves audio order, frozen progress and opt-out priority',async()=>{
+ const raw=config({mode:'conversational',questions:[q('location','Preferred location?','text',{retries:2})],faq:[
+  {question:'Where is Alpha?',answer:'Durg',context:{topic:'alpha',followUps:[]}},
+  {question:'What is the size of Alpha?',answer:'1000 square feet',context:{topic:'alpha',followUps:['और इसका साइज?','What is its size?']}},
+  {question:'Where is Beta?',answer:'Bhilai',context:{topic:'beta',followUps:[]}},
+  {question:'What is the size of Beta?',answer:'2000 square feet',context:{topic:'beta',followUps:['और इसका साइज?','What is its size?']}}
+ ]});
+ const p=await pack(raw),start=await beginBehaviorCall(p);
+ const phrase='Where is Beta? और इसका साइज?';
+ const r=await advanceBehaviorCall(p,start.state,input(0,phrase));
+ assert.deepEqual(r.play,['faq_3','faq_4','question_1']);assert.deepEqual(r.fields,{});
+ assert.deepEqual(r.state.events[0].value,[2,3]);assert.equal(JSON.stringify(r.state).includes(phrase),false);
+ assert.deepEqual((await inspectBehaviorCall(p,r.state)).play,r.play);
+ const rehearsal=runBehaviorRehearsal(raw,{answers:[phrase]});
+ assert.ok(rehearsal.transcript.some(x=>x.text==='2000 square feet'));
+ assert.ok(!rehearsal.transcript.some(x=>x.text==='1000 square feet'));
+ const stop=await advanceBehaviorCall(p,start.state,input(0,'Where is Alpha? आगे से मेरे नंबर पर फोन न करें।','b',true));
+ assert.equal(stop.status,'opted_out');assert.deepEqual(stop.effects,['record_opt_out']);assert.deepEqual(stop.play,['system_optout']);
+});
