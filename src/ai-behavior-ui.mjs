@@ -46,7 +46,21 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
  }
  const create=btn('Create custom behavior',()=>{if(busy||!canDiscard())return;activeId='';selectedRevision=0;latestRevision=0;copyMode=false;savedVersion=null;list.value='';history.replaceChildren();show(defaultConfig());dirty=true;status.textContent='Enter your business category and purpose, then save the new draft.';syncControls()},true);
  const refresh=btn('Refresh custom agents',()=>{if(!canDiscard())return;return work(async()=>{await loadAgents();if(!connected())return;if(activeId&&agents.some(x=>x.id===activeId))await loadVersion(activeId);else clearEditor()})},true);
- const save=btn('Save custom behavior version',()=>work(async()=>{
+ const industryDrafts=options('Import safe industry draft',[['','Load Real Estate / School drafts']]),industryImportStatus=node('p',{class:'muted',role:'status'});
+ const loadIndustryDrafts=btn('Load industry drafts',()=>work(async()=>{
+  const r=await api('/v1/human/ai-flows'+query);if(!connected())return;
+  const safe=(r.drafts||[]).filter(x=>['property_enquiry_v1','school_admission_v1'].includes(x.templateId)&&x.status==='draft');
+  industryDrafts.replaceChildren(node('option',{value:'',text:'Choose a Real Estate / School draft'}),...safe.map(x=>node('option',{value:x.id,text:x.config.name+' · '+x.industry+' · r'+x.revision})));
+  industryImportStatus.textContent=safe.length+' safe interactive draft(s). Finance, Banking, Insurance and appointment notices stay in their verified-notice workflow.';
+ }),true);
+ const importIndustryDraft=btn('Import as Custom AI draft',()=>work(async()=>{
+  if(!industryDrafts.value)throw Error('Choose an industry draft first.');
+  const r=await api(endpoint+'/import-industry','POST',{tenantId,industryDraftId:industryDrafts.value,confirmImport:true});
+  if(!connected())return;
+  status.textContent='Industry draft imported as Custom AI version 1. Independent script and audio approval are still required; no calls enabled.';
+  await loadAgents();if(!connected())return;await loadVersion(r.version.id,1);
+ }),true);
+ const save=btn('Save custom behavior version' const save=btn('Save custom behavior version',()=>work(async()=>{
   if(!hasEditor||readOnly())return;
   const config=collect(),id=activeId,baseRevision=latestRevision;
   const response=id?await api(endpoint+'/'+encodeURIComponent(id),'PATCH',{tenantId,baseRevision,config}):await api(endpoint,'POST',{tenantId,config});
@@ -290,7 +304,9 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
   div('formrow',lab('Voice speaking speed',pace),lab('Natural pause milliseconds',pause)),node('label',{class:'row'},[barge,'Allow customer interruptions']),node('label',{class:'row'},[controlReply,'Use reviewed acknowledgement for staff and callback requests']),node('label',{class:'row'},[consentVoice,'Use the selected AI voice for opening consent']),node('p',{class:'muted',text:'The required AI identity, selected company name, recording notice, consent and opt-out wording are fixed by the system. When enabled, approve the opening consent clip with the rest of this version’s audio before calling. Older versions retain their original carrier consent voice.'}));
  preview.append(title('Rehearse an exact saved version','h4'),node('p',{class:'muted',text:'Use fictional answers only, one per line. Use natural Hindi, English or Hinglish yes/no replies, exact numeric amounts, dates with a year, approved alternative FAQ phrases, skip for optional questions, and done after conversational FAQs.'}),lab('Fictional custom conversation answers',replies),rehearse,result);
  editor.append(div('formrow',lab('Custom behavior version',history),copy),historyNote,form,save,preview,openVoice,voiceBox);
- card.append(div('formrow',lab('Saved custom agents',list),create,refresh),status,editor);
+ card.append(div('formrow',lab('Saved custom agents',list),create,refresh),
+  div('card',title('Import Multi-Industry AI draft','h4'),node('p',{class:'muted',text:'Bring safe Real Estate or School drafts into the independently reviewed Custom AI lifecycle. Regulated notices remain on their dedicated verified-notice path.'}),
+   div('formrow',loadIndustryDrafts,lab('Industry draft',industryDrafts),importIndustryDraft),industryImportStatus),status,editor); card.append(div('formrow',lab('Saved custom agents',list),create,refresh),status,editor);
  syncControls();work(loadAgents);
 }
 `;
