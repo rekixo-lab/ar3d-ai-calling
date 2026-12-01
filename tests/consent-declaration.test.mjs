@@ -4,9 +4,9 @@ import {fixture,tid,cid,lead,admin,client,now,until,route,configureScriptedCampa
 import {approvedCampaignPhone} from '../src/scripted-phone-pilot.mjs';
 import {tickScriptedTenant} from '../src/scripted-campaign-dispatch.mjs';
 
-// Client-declared consent: AR3D approves the company once; the Client Admin
-// declares the consent source when starting. No per-customer Super Admin step.
-test('client-declared consent clears campaign customers at Start, never opted-out ones',async()=>{
+// Client declarations remain intake metadata only. They never replace an
+// independently verified purpose-specific consent record at the final dial gate.
+test('client-declared consent is recorded but never authorizes a carrier call',async()=>{
  const f=fixture();
  try{
   configureScriptedCampaign(f);
@@ -37,10 +37,15 @@ test('client-declared consent clears campaign customers at Start, never opted-ou
   assert.equal(cleared[0].reviewed_by,'client:client');
   assert.equal(cleared[0].expires_at,yearly);
   assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM crm_audit_events WHERE action='calling.consent_declared'").get().n,1);
-  // The declared customer is dialed; the stopped customer never is.
-  const config=await approvedCampaignPhone(f.env);let to=null;
-  const tick=await tickScriptedTenant(f.env,f.r.wrap,tid,config,{now:now+1000,apiFetch:async(_u,opts)=>{to=JSON.parse(opts.body).to;return accepted()}});
-  assert.equal(tick.state,'submitted');assert.equal(to,'+919000000001');
+  // A synthetic verifier cannot promote a client-attested reference into
+  // verified consent. No Plivo request is attempted for this customer.
+  const config=await approvedCampaignPhone(f.env);let posts=0;
+  const tick=await tickScriptedTenant(f.env,f.r.wrap,tid,config,{now:now+1000,apiFetch:async()=>{posts++;return accepted()}});
+  assert.equal(tick.state,'failed');assert.equal(posts,0);
+  const session=f.c.db.prepare("SELECT phase,survey_json FROM scripted_phone_pilots WHERE job_id IS NOT NULL").get();
+  assert.equal(session.phase,'rejected');
+  assert.equal(JSON.parse(session.survey_json).phoneMeta.preSubmissionBlocked,1);
+  assert.equal(f.r.db.prepare('SELECT state FROM calling_jobs WHERE lead_id=?').get(lead).state,'failed');
   assert.equal(f.r.db.prepare('SELECT state FROM calling_jobs WHERE lead_id=?').get(stopped)?.state??'blocked','blocked');
  }finally{f.close()}
 });
