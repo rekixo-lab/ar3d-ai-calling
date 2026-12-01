@@ -59,7 +59,14 @@ export function configureScriptedCampaign(f){
 export async function setup(f){
  configureScriptedCampaign(f);
  let r=await route(f,'policy',{tenantId:tid,enabled:true,approvalReference:'provider-approval-ref',expiresAt:until,dailyLimit:10,maxSeconds:180},admin);assert.equal(r.status,200,await r.text());
- r=await route(f,'clearances',{tenantId:tid,leadIds:[lead],purpose:'property_information',consentReference:'consent-ref',dndReference:'dnd-ref',expiresAt:until},admin);assert.equal(r.status,200,await r.text());
+ const capturedAt=new Date(now-3600000).toISOString();
+ f.r.db.prepare(`INSERT INTO lead_consent_claims
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+   expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  .run(tid,'55555555-5555-4555-8555-555555555555',lead,'+919000000001','yes','explicit','property_information',
+   'signed_form','consent-ref',capturedAt,until,'Signed form','consent-form-001','client',at,'approved',admin.id,at);
+ r=await route(f,'clearances',{tenantId:tid,leadIds:[lead],purpose:'property_information',dndReference:'dnd-ref',expiresAt:until},admin);assert.equal(r.status,200,await r.text());
  r=await route(f,'runs',{tenantId:tid,campaignId:cid,action:'start'});assert.equal(r.status,202,await r.text());
 }
 export function accepted(){return Response.json({request_uuid:'synthetic-plivo-request-123'},{status:202})}
