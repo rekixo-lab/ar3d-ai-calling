@@ -208,7 +208,7 @@ export async function dialNextForTenant(env,db,tid,config,{apiFetch=fetch,now=Da
  const policy=pre.policy;
  // Choose the next eligible job, so an earlier unapproved lead cannot stall approved customers.
  const job=await db.prepare(`SELECT j.id,j.tenant_id,j.lead_id,l.mobile_e164 AS destination,l.updated_at AS lead_updated_at,
-  c.purpose,c.language_mode AS language,r.created_by,v.reviewed_at AS clearance_reviewed_at
+  c.purpose,c.language_mode AS language,r.created_by,v.reviewed_at AS clearance_reviewed_at,v.consent_reference
   FROM calling_jobs j JOIN calling_runs r ON r.tenant_id=j.tenant_id AND r.id=j.run_id
   JOIN call_campaign_drafts c ON c.tenant_id=r.tenant_id AND c.id=r.campaign_id
   JOIN leads l ON l.tenant_id=j.tenant_id AND l.id=j.lead_id
@@ -260,7 +260,7 @@ export async function dialNextForTenant(env,db,tid,config,{apiFetch=fetch,now=Da
    return {state:'locked'};
   }
   const id=await reserveCampaignQuestionnaire(env.CONTROL_DB,{...config,promptMode},job,now);
-  const outcome=await submitScriptedPhone(env.CONTROL_DB,config,id,job.destination,needed,apiFetch,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,tenantId:tid,purpose:job.purpose},beforeSubmit:()=>stillEligibleForSubmission(env,db,job,policy,needed,at,now+Math.max(0,Date.now()-started))});
+  const outcome=await submitScriptedPhone(env.CONTROL_DB,config,id,job.destination,needed,apiFetch,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,consentBinding:env.CALLING_CONSENT_SERVICE,tenantId:tid,leadId:job.lead_id,purpose:job.purpose,consentReference:job.consent_reference},beforeSubmit:()=>stillEligibleForSubmission(env,db,job,policy,needed,at,now+Math.max(0,Date.now()-started))});
   if(outcome==='rejected'||outcome==='cancelled'){
    const rejected=await env.CONTROL_DB.prepare('SELECT id,phase,provider_call_id,provider_request_id,survey_json FROM scripted_phone_pilots WHERE tenant_id=? AND job_id=? AND id=?').bind(tid,job.id,id).first();
    await releaseRejectedHold(env,job,rejected,now);
