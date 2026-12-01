@@ -1047,6 +1047,9 @@ async function run() {
   const credentials = getCredentials(process.env);
   const template = JSON.parse(readFileSync('wrangler.example.jsonc', 'utf8'));
   const { config, modes } = await inspectCloudflare({ credentials, mode, template });
+  if(process.env.AR3D_CONSENT_BINDING_READY==='true'){
+    config.services=[...(config.services||[]),{binding:'CALLING_CONSENT_SERVICE',service:'ar3d-calling-consent'}];
+  }
   if(process.env.AR3D_DND_BINDING_READY==='true'){
     config.services=[{binding:'CALLING_DND_SERVICE',service:'ar3d-calling-dnd'}];
   }
