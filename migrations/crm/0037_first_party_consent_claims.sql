@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS lead_consent_claims (
   tenant_id TEXT NOT NULL,
   id TEXT NOT NULL,
   lead_id TEXT NOT NULL,
-  destination TEXT NOT NULL CHECK(length(destination) BETWEEN 8 AND 16),
+  destination TEXT NOT NULL CHECK(length(destination)=13 AND destination GLOB '+91[6-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'),
   declared_status TEXT NOT NULL CHECK(declared_status IN('yes','no','unknown')),
   consent_type TEXT CHECK(consent_type IS NULL OR consent_type IN('explicit','inferred','service')),
   purpose_code TEXT CHECK(purpose_code IS NULL OR (
@@ -70,4 +70,10 @@ WHEN NEW.tenant_id<>OLD.tenant_id OR NEW.id<>OLD.id OR NEW.lead_id<>OLD.lead_id
  OR OLD.review_status<>'pending' OR NEW.review_status NOT IN('approved','rejected')
 BEGIN
   SELECT RAISE(ABORT,'immutable consent claim or invalid review transition');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_lead_consent_claim_no_delete
+BEFORE DELETE ON lead_consent_claims
+BEGIN
+  SELECT RAISE(ABORT,'consent claim evidence is retained and immutable');
 END;
