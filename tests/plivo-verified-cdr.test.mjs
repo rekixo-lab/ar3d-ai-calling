@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readVerifiedPlivoCdr} from '../src/plivo-verified-cdr.mjs';
+import {readVerifiedPlivoCdr,readVerifiedPlivoTransferCdr} from '../src/plivo-verified-cdr.mjs';
 
 const env={PLIVO_AUTH_ID:'TESTACCOUNT123',PLIVO_AUTH_TOKEN:'SYNTHETICAUTHTOKEN123'};
 const job={accountSid:env.PLIVO_AUTH_ID,callUuid:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',caller:'+918000000000',destination:'+919000000001'};
@@ -49,4 +49,40 @@ test('CDR body is bounded by actual UTF-8 bytes even without content-length',asy
  ]){
   assert.equal((await readVerifiedPlivoCdr(env,job,{fetcher:async()=>response})).ok,false);
  }
+});
+
+const staffCallUuid='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const staffDestination='+919000000002';
+const transfer={...job,staffCallUuid,staffDestination};
+const staffGood={...good,call_uuid:staffCallUuid,to_number:staffDestination,parent_call_uuid:job.callUuid,call_duration:15,billed_duration:30,total_amount:'0.00617'};
+const legs=(a,b)=>async url=>Response.json(url.endsWith('/'+job.callUuid+'/')?a:b);
+test('a primary call cannot be settled with an explicitly linked B-leg CDR',async()=>{
+ assert.equal((await readVerifiedPlivoCdr(env,job,{fetcher:gateway({...good,parent_call_uuid:staffCallUuid})})).ok,false);
+ assert.equal((await readVerifiedPlivoCdr(env,job,{fetcher:gateway({...good,parent_call_uuid:null})})).ok,true);
+});
+test('transfer CDRs are individually scoped to the account, destinations and provider parent linkage',async()=>{
+ const result=await readVerifiedPlivoTransferCdr(env,transfer,{fetcher:legs(good,staffGood)});
+ assert.equal(result.ok,true);
+ assert.equal(result.primary.billed_duration,60);
+ assert.equal(result.staff.billed_duration,30);
+ assert.equal(result.staff.total_amount,'0.00617');
+ assert.equal(result.staff.call_uuid,staffCallUuid);
+ assert.equal(Object.hasOwn(result,'total_amount'),false);
+ for(const bad of [
+  {...staffGood,parent_call_uuid:null},
+  {...staffGood,parent_call_uuid:staffCallUuid},
+  {...staffGood,parent_call_uuid:undefined},
+  {...staffGood,to_number:job.destination},
+  {...staffGood,from_number:staffDestination},
+  {...staffGood,call_uuid:job.callUuid},
+  {...staffGood,billed_duration:0}
+ ])assert.equal((await readVerifiedPlivoTransferCdr(env,transfer,{fetcher:legs(good,bad)})).ok,false);
+});
+test('ambiguous or repeated transfer legs fail before any provider request',async()=>{
+ let reads=0;
+ for(const bad of [{...transfer,staffCallUuid:job.callUuid},{...transfer,staffDestination:job.destination},{...transfer,staffDestination:job.caller},{...transfer,staffDestination:'sip:unknown@example.com'},{...transfer,staffCallUuid:''}]){
+  const r=await readVerifiedPlivoTransferCdr(env,bad,{fetcher:async()=>{reads++;throw Error('unexpected request')}});
+  assert.equal(r.ok,false);
+ }
+ assert.equal(reads,0);
 });
