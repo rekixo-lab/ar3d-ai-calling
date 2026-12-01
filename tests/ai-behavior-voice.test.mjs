@@ -952,3 +952,43 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
   assert.equal(meter.ttsV3Characters,0);assert.equal(meter.ttsUsageUnknown,0);
  }finally{f.close()}
 });
+
+test('signed customer transfer uses one funded reviewed staff leg and independently settles both CDRs',async()=>{
+ const f=fixture();try{
+  setupCallFixture(f);
+  f.env.AR3D_LIVE_HANDOFF_ENABLED='approved';f.env.AR3D_LIVE_HANDOFF_CARRIER_APPROVAL_REF='fictional-staff-carrier-approval';
+  f.c.db.prepare("INSERT INTO ai_handoff_routes(tenant_id,revision,state,staff_user_id,staff_number,consent_ref,actor_id,created_at) VALUES(?,1,'proposed','client','+919000000002','fictional-staff-permission','client',?)").run(tid,now);
+  f.c.db.prepare("INSERT INTO ai_handoff_routes(tenant_id,revision,state,staff_user_id,staff_number,consent_ref,provider_ref,expires_at,actor_id,created_at) VALUES(?,2,'approved','client','+919000000002','fictional-staff-permission',?,?,'admin',?)").run(tid,f.env.AR3D_LIVE_HANDOFF_CARRIER_APPROVAL_REF,now+86400000,now+1);
+  const {v,pack}=await approvePack(f),id=await reviewJob(f,v,pack);await releaseJob(f,id);
+  assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
+  assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async()=>Response.json({request_uuid:requestUuid},{status:202})})).state,'submitted');
+  const j=jobRow(f,id);
+  await handleScriptedPhoneCallback(signed(f,j,'answer'),f.env,{now:now+4000});
+  await handleScriptedPhoneCallback(signed(f,j,'behavior-consent',{Digits:'1'}),f.env,{now:now+5000});
+  const record='synthetic-staff-request';
+  const turn=await handleScriptedPhoneCallback(signed(f,j,'behavior-turn/0',{RecordingID:record}),f.env,{now:now+10000,fetcher:async(url)=>{
+   if(url==='https://api.sarvam.ai/speech-to-text')return Response.json({transcript:'I want to speak to a human agent'});
+   if(url.includes('api.plivo.com')&&url.endsWith('/Recording/'+record+'/'))return Response.json({recording_id:record,call_uuid:callUuid,recording_format:'mp3',recording_duration_ms:1400,recording_url:'https://media.plivo.com/v1/Account/'+f.env.PLIVO_AUTH_ID+'/Recording/'+record+'.mp3'});
+   if(url.includes('media.plivo.com'))return new Response(bytes,{headers:{'content-type':'audio/mpeg'}});
+   assert.fail('unexpected request '+url);
+  }});
+  assert.match(await turn.text(),/behavior-handoff/);
+  const denied=await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff',{To:'919000000099'}),f.env,{now:now+14000});
+  assert.doesNotMatch(await denied.text(),/<Dial /);
+  const offer=await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff'),f.env,{now:now+15000});const xml=await offer.text();
+  assert.match(xml,/<Dial /);assert.match(xml,/<Number>\+919000000002<\/Number>/);
+  assert.doesNotMatch(await (await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff'),f.env,{now:now+16000})).text(),/<Dial /);
+  const a=f.r.db.prepare('SELECT * FROM ai_handoff_attempts WHERE job_id=?').get(id);assert.equal(a.state,'offered');
+  assert.equal(f.c.db.prepare('SELECT reserved_seconds FROM tenant_minute_holds WHERE job_id=?').get(a.id).reserved_seconds,60);
+  const staff='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff-done',{DialALegUUID:callUuid,DialBLegUUID:staff,DialStatus:'completed'}),f.env,{now:now+40000});
+  await handleScriptedPhoneCallback(signed(f,j,'hangup',{Duration:'35'}),f.env,{now:now+41000});
+  const {recoverHandoffAttempt}=await import('../src/ai-handoff-live.mjs');
+  const latest=f.r.db.prepare('SELECT * FROM ai_handoff_attempts WHERE job_id=?').get(id);
+  assert.equal(latest.staff_uuid,staff);
+  assert.equal(await recoverHandoffAttempt(f.env,latest,{now:now+110000,fetcher:async url=>url.endsWith('/'+staff+'/')?Response.json({call_uuid:staff,parent_call_uuid:callUuid,call_direction:'outbound',from_number:'918000000000',to_number:'919000000002',billed_duration:30,call_duration:10,total_amount:'0.01'}):syntheticCdr()}),'settled');
+  assert.equal(f.c.db.prepare('SELECT charged_seconds FROM tenant_minute_holds WHERE job_id=?').get(a.id).charged_seconds,30);
+  assert.equal((await recoverBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+111000,fetcher:syntheticCdr})).state,'settled');
+  assert.equal(f.c.db.prepare('SELECT charged_seconds FROM tenant_minute_holds WHERE job_id=?').get(id).charged_seconds,60);
+ }finally{f.close()}
+});

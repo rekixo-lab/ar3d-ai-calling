@@ -2,6 +2,7 @@ import {inspectScriptedPromptPack,inspectInternalPilotLead} from './scripted-pho
 import {fundingCap} from './minute-holds.mjs';
 import {moneyBudgetConfig} from './provider-cost-reservations.mjs';
 import {resolveFundingEnv,resolvedFunding} from './provider-funding.mjs';
+import {liveHandoffConfigured} from './ai-handoff-live.mjs';
 import {behaviorRealtimePolicy,behaviorCallsEnabled} from './ai-behavior-jobs-common.mjs';
 import {semanticFundingConfig} from './ai-behavior-semantic.mjs';
 import {gstIrpConfig} from './credit-gst-irp.mjs';
@@ -67,7 +68,7 @@ export function buildPlivoReadinessSnapshot(env){
   realTimeConversationImplemented:false, // unrestricted world-knowledge LLM (legacy field)
   groundedRealTimeConversationImplemented:true,
   boundedCustomRealtimeImplemented:true,
-  customRealtime:{maxConfiguredSeconds:behaviorRealtimePolicy(env).maxSeconds,callingSwitchConfigured:behaviorCallsEnabled(env),liveAudioVerified:false,liveStaffTransferImplemented:false},
+  customRealtime:{maxConfiguredSeconds:behaviorRealtimePolicy(env).maxSeconds,callingSwitchConfigured:behaviorCallsEnabled(env),liveAudioVerified:false,liveStaffTransferImplemented:true,liveStaffTransferConfigured:liveHandoffConfigured(env),liveStaffTransferVerified:false},
   billing:{gateway:'Razorpay',credentialsSyntacticallyConfigured:razorpayRecoveryConfigured(env),newCheckoutEnabled:razorpayCheckoutAvailable(env),recurringCheckoutConfigured:razorpayCheckoutAvailable(env)&&env.AR3D_RAZORPAY_SUBSCRIPTIONS_ENABLED==='true',automaticRefundRecoveryConfigured:env.AR3D_RAZORPAY_REFUND_RECOVERY_ENABLED==='true',recoveryQueueConfigured:typeof env.BEHAVIOR_TICKS?.send==='function',gstNumberingSwitchConfigured:env.AR3D_GST_DOCUMENTS_ENABLED==='true',merchantSettlementVerified:false,liveRenewalVerified:false,statutoryIssuanceVerified:false,gstIrpRegistrationImplemented:true,gstIrpConfigured:!!gstIrpConfig(env||{})},
   commercialControls:{semanticSelectionImplemented:true,semanticFundingConfigured:!!semanticFundingConfig(env||{}),groundedVoiceRepliesImplemented:true,groundedVoiceRepliesReady,privateRecordIssuerAdapterImplemented:true,privateIdentityIssuerAdapterImplemented:true,consentIssuerBindingConfigured:typeof env?.CALLING_CONSENT_SERVICE?.fetch==='function',privateIssuerBindingsConfigured:typeof env?.INDUSTRY_NOTICE_RECORD_SERVICE?.fetch==='function'&&typeof env?.INDUSTRY_NOTICE_IDENTITY_SERVICE?.fetch==='function',privateIssuerKeyRegistryPresent:noticeIssuerRegistryConfigured(env),carrierDndBindingConfigured:typeof env?.CALLING_DND_SERVICE?.fetch==='function',strictPairedRestoreImplemented:true,productionBackupVerified:false,independentSecurityReviewVerified:false},
   approvedLocalCallerBinding:env?.AR3D_PLIVO_CALLER_NUMBER==='+918065491333',
@@ -77,7 +78,7 @@ export function buildPlivoReadinessSnapshot(env){
   liveCallAttempted:false,
   customerCallsAuthorizedByThisReport:false,
   canClaimProductionReady:false,
-  notice:'Grounded natural-language answers from approved public FAQs are implemented in the selected live voice. Unrestricted world-knowledge answers and live staff transfer are not. Configuration, stored audio and payment code do not establish carrier approval, merchant settlement or live audio quality.'
+  notice:'Grounded natural-language answers from approved public FAQs are implemented in the selected live voice. Unrestricted world-knowledge answers are not implemented. Staff transfer is gated by tenant route review, independent funding and carrier approval; live carrier acceptance remains unverified. Configuration, stored audio and payment code do not establish carrier approval, merchant settlement or live audio quality.'
  };
 }
 

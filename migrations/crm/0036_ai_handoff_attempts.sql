@@ -41,3 +41,19 @@ CREATE TRIGGER IF NOT EXISTS trg_handoff_attempt_update BEFORE UPDATE ON ai_hand
  BEGIN SELECT RAISE(ABORT,'immutable handoff attempt'); END;
 CREATE TRIGGER IF NOT EXISTS trg_handoff_attempt_delete BEFORE DELETE ON ai_handoff_attempts
  BEGIN SELECT RAISE(ABORT,'immutable handoff attempt'); END;
+
+-- Existing notes remain immutable; future notes must not imply a verified connection.
+DROP TRIGGER IF EXISTS trg_behavior_followup_note;
+CREATE TRIGGER IF NOT EXISTS trg_behavior_followup_note AFTER INSERT ON ai_behavior_followups
+ BEGIN
+ INSERT INTO lead_notes(tenant_id,id,lead_id,text,actor,created_at)
+ VALUES(NEW.tenant_id,'ai-behavior-followup:'||NEW.job_id,NEW.lead_id,
+ CASE NEW.kind WHEN 'callback' THEN 'Verified AI call: customer callback requested.'
+ WHEN 'staff_handoff' THEN 'Verified AI call: staff handoff requested; check staff-leg evidence for the outcome.'
+ WHEN 'human_review' THEN 'Verified AI call: staff review required.'
+ ELSE 'Verified AI call: not-interested outcome needs staff review.' END||
+ ' See Custom AI calling campaigns for the task. Recheck contact permission before any outreach.',
+ 'system:ai-behavior',strftime('%Y-%m-%dT%H:%M:%fZ',NEW.created_at/1000.0,'unixepoch'));
+ INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at)
+ VALUES(NEW.tenant_id,'ai-behavior-followup:'||NEW.job_id,'system:ai-behavior','calling.custom_followup_created',NEW.job_id,strftime('%Y-%m-%dT%H:%M:%fZ',NEW.created_at/1000.0,'unixepoch'));
+ END;
