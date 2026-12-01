@@ -36,9 +36,6 @@ jobs:
         with:
           python-version: '3.13'
       - name: Require read-only backup vault and offline recovery key
-        env:
-          AR3D_CALLING_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_CALLING_R2_ACCESS_KEY_ID }}
-          AR3D_BACKUP_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_BACKUP_R2_ACCESS_KEY_ID }}
         shell: bash
         run: |
           set -euo pipefail
@@ -53,7 +50,7 @@ jobs:
             echo "::error::Invalid private backup bucket name."
             exit 1
           fi
-          node scripts/backup-configuration.mjs
+          node scripts/backup-configuration.mjs --restore-only
       - name: Install pinned rclone
         shell: bash
         run: |
