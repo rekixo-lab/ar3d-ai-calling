@@ -47,6 +47,14 @@ jobs:
           AR3D_GST_IRP_ENABLED: ${{ vars.AR3D_GST_IRP_ENABLED }}
           AR3D_BACKUP_R2_BUCKET: ${{ vars.AR3D_BACKUP_R2_BUCKET }}
         run: node scripts/production-readiness.mjs
+      - name: Audit deployed production Worker configuration without revealing values
+        if: always()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AR3D_MAIN_CONTROL_DB_ID: ${{ secrets.AR3D_MAIN_CONTROL_DB_ID }}
+          AR3D_MAIN_CRM_DB_ID: ${{ secrets.AR3D_MAIN_CRM_DB_ID }}
+        run: node scripts/production-runtime-inventory.mjs
       - name: Check exact public production domain without calls or writes
         if: always()
         run: node scripts/monitor-production.mjs
