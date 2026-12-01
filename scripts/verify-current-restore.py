@@ -84,6 +84,69 @@ def load_dump(kind, sql):
         raise
 
 
+def handoff_pair_mismatches(control, crm):
+    """Validate both directions of historical handoff evidence across stores.
+
+    Review expiry or later staff revocation does not erase historical billing.
+    Intermediate receipt/unused states may span a legitimate interrupted
+    cross-store settlement; a settled attempt cannot lack its matching hold.
+    """
+    bad_scope = bad_funding = 0
+    attempts = crm.execute("""SELECT a.tenant_id,a.job_id,a.id,a.session_id,
+        a.route_revision,a.primary_uuid,a.staff_uuid,a.state,a.created_at,
+        a.deadline,a.reserved_seconds,a.billed_seconds,
+        j.session_id,j.provider_account_id,j.caller,j.destination,j.lead_id,
+        j.call_uuid
+        FROM ai_handoff_attempts a LEFT JOIN ai_behavior_call_jobs j
+        ON j.tenant_id=a.tenant_id AND j.id=a.job_id""")
+    for (tid, job, attempt, session, revision, primary, staff, state, created,
+         deadline, reserved, billed, job_session, account, caller, destination,
+         lead, job_call) in attempts:
+        route = control.execute("""SELECT state,created_at,expires_at,staff_number
+            FROM ai_handoff_routes WHERE tenant_id=? AND revision=?""",
+            (tid, revision)).fetchone()
+        source = control.execute("""SELECT tenant_id,job_id,provider_call_id,
+            provider_account_id,caller,destination,lead_id FROM scripted_phone_pilots
+            WHERE id=?""", (session,)).fetchone()
+        scope_ok = (
+            job_session == session and
+            (job_call is None or job_call == primary) and
+            source == (tid, job, primary, account, caller, destination, lead) and
+            route is not None and route[0] == "approved" and
+            route[1] <= created < deadline <= route[2] and
+            route[3] not in (caller, destination)
+        )
+        if not scope_ok:
+            bad_scope += 1
+        hold = control.execute("""SELECT state,reserved_seconds,charged_seconds,evidence_ref
+            FROM tenant_minute_holds WHERE tenant_id=? AND job_id=?""",
+            (tid, attempt)).fetchone()
+        reservation = control.execute("""SELECT reserved_seconds FROM provider_cost_reservations
+            WHERE tenant_id=? AND job_id=?""", (tid, attempt)).fetchone()
+        # Both records are atomically created by the reservation trigger.
+        # A definitively unsubmitted/released claim may have never reserved.
+        if hold is None:
+            valid = reservation is None and state in ("claiming", "unused", "released")
+        elif reservation != (reserved,) or hold[1] != reserved:
+            valid = False
+        else:
+            held = hold == ("held", reserved, None, None)
+            released = hold == ("released", reserved, 0, "handoff-no-submission:" + attempt)
+            settled = staff is not None and billed is not None and hold == (
+                "settled", reserved, billed, "plivo-cdr:" + staff)
+            valid = {
+                "claiming": held,
+                "offered": held,
+                "unused": held or released,
+                "released": released,
+                "receipt": held or settled,
+                "settled": settled,
+            }.get(state, False)
+        if not valid:
+            bad_funding += 1
+    return bad_scope, bad_funding
+
+
 def paired(control, crm):
     tenants = dict(control.execute("SELECT id,storage_mode FROM tenants"))
     # Every tenant-scoped CRM table must belong to a known shared tenant.
@@ -149,11 +212,13 @@ def paired(control, crm):
       AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164))
       OR (EXISTS(SELECT 1 FROM lead_opt_out_events e WHERE e.tenant_id=l.tenant_id
       AND e.lead_id=l.id) AND (l.consent_status<>'denied' OR l.dnd_status<>'blocked'))""").fetchone()[0]
+    handoff_scope, handoff_funding = handoff_pair_mismatches(control, crm)
     return dict(sharedScopeMismatches=bad_scope, settledHoldsChecked=checked,
+                handoffScopeMismatches=handoff_scope, handoffFundingMismatches=handoff_funding,
                 mismatchedReceipts=mismatched, brokenLedgerLinks=broken_ledger,
                 overcommittedWallets=committed, erasureEvidenceMismatches=mismatched_erasures,
                 reactivatedContacts=reactivated,
-                passed=not any((bad_scope,mismatched,broken_ledger,committed,mismatched_erasures,reactivated)))
+                passed=not any((bad_scope,mismatched,broken_ledger,committed,mismatched_erasures,reactivated,handoff_scope,handoff_funding)))
 
 
 def verify_pair(control_sql, crm_sql):
