@@ -5,6 +5,7 @@ import {mutationOriginAllowed} from './human-auth.mjs';
 import {sha256hex} from './core.mjs';
 import {validateBehaviorConfig,runBehaviorRehearsal} from './ai-behavior-core.mjs';
 import {propertyKnowledgeDraft} from './ai-behavior-property-knowledge.mjs';
+import {getIndustryTemplate,validateIndustryAgentDraft} from './industry-template-catalog.mjs';
 const BASE='/v1/human/ai-behaviors',MAX_BYTES=56000;
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
@@ -46,10 +47,11 @@ export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
  const url=new URL(req.url),path=url.pathname;
  if(path!==BASE&&!path.startsWith(BASE+'/'))return null;
  const propertyFaq=path===BASE+'/property-faq',propertyFollowups=path===BASE+'/property-followup-options',propertyLookup=propertyFaq||propertyFollowups;
- const matched=path===BASE||propertyLookup?null:path.match(/^\/v1\/human\/ai-behaviors\/([^/]+)(?:\/(rehearse))?$/);
- if(path!==BASE&&!propertyLookup&&(!matched||!uuid(matched[1])))return error('not_found',404);
+ const importIndustry=path===BASE+'/import-industry';
+ const matched=path===BASE||propertyLookup||importIndustry?null:path.match(/^\/v1\/human\/ai-behaviors\/([^/]+)(?:\/(rehearse))?$/);
+ if(path!==BASE&&!propertyLookup&&!importIndustry&&(!matched||!uuid(matched[1])))return error('not_found',404);
  const id=matched?.[1]||null,rehearse=matched?.[2]==='rehearse',method=req.method;
- const allowed=propertyLookup?['GET']:rehearse?['POST']:id?['GET','PATCH']:['GET','POST'];
+ const allowed=propertyLookup?['GET']:importIndustry?['POST']:rehearse?['POST']:id?['GET','PATCH']:['GET','POST'];
  if(!allowed.includes(method))return error('method_not_allowed',405);
  const admin=user?.globalRole==='super_admin';
  if(!user?.id)return error('forbidden',403);
@@ -81,6 +83,55 @@ export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
   }
   const db=env.CONTROL_DB,denied=await industryEditorDenied(db,user,tid,{write:!admin||method!=='GET',now});
   if(denied)return error(denied.code,denied.status);
+ if(importIndustry){
+  if(!exact(d,['tenantId','industryDraftId','confirmImport'])||!uuid(d.industryDraftId)||d.confirmImport!==true)
+   return error('invalid_behavior_industry_import');
+  const source=await db.prepare("SELECT id,template_id,industry_code,config_json,revision,status FROM ai_flow_definitions WHERE tenant_id=? AND id=? AND status='draft'")
+   .bind(tid,d.industryDraftId).first();
+  if(!source)return error('industry_draft_not_found',404);
+  const template=getIndustryTemplate(source.template_id);
+  if(!template||template.regulated||!['property_enquiry_v1','school_admission_v1'].includes(template.id))
+   return error('industry_template_requires_verified_notice_path',409);
+  let sourceConfig;
+  try{sourceConfig=validateIndustryAgentDraft(JSON.parse(source.config_json),{existingTemplateId:source.template_id})}
+  catch{return error('industry_draft_integrity',503)}
+  if(JSON.stringify(sourceConfig)!==source.config_json||source.industry_code!==template.industry)
+   return error('industry_draft_integrity',503);
+  const tenant=await db.prepare("SELECT display_name FROM tenants WHERE id=? AND status IN('active','trial')").bind(tid).first();
+  if(!tenant)return error('tenant_unavailable',404);
+  const category=template.id==='property_enquiry_v1'?'Real Estate':'Education';
+  const purpose=template.id==='property_enquiry_v1'?'Property enquiry and qualification':'School admission enquiry';
+  const questions=sourceConfig.questions.map((prompt,index)=>({
+   field:'industry_question_'+(index+1),text:prompt,type:'text',choices:[],when:null,rules:[],retries:1,optional:false
+  }));
+  const companyName=typeof tenant.display_name==='string'?tenant.display_name.normalize('NFC').trim():'';
+  const voice={
+   delivery:'hybrid',speaker:'default',style:'friendly',pace:0.95,pauseMs:450,bargeIn:true,
+   prosodyVersion:1,controlReplyVersion:1,...(companyName?{consentCompany:companyName}:{})
+  };
+  const config=validateBehaviorConfig({
+   schemaVersion:1,category,purpose,name:sourceConfig.name,mode:'interactive',language:sourceConfig.language,
+   greeting:sourceConfig.greeting,information:'',questions,faq:[],closing:sourceConfig.closing,voice
+  });
+  const configJson=JSON.stringify(config),agentId=crypto.randomUUID(),stamp=new Date(now).toISOString();
+  const hash=await digest(tid,agentId,1,configJson);
+  const clientGuard=admin?'':" AND EXISTS(SELECT 1 FROM tenant_memberships m JOIN tenants t ON t.id=m.tenant_id JOIN human_users u ON u.id=m.user_id JOIN human_sessions s ON s.user_id=u.id WHERE m.tenant_id=? AND m.user_id=? AND m.role='client_admin' AND m.status='active' AND t.status IN('active','trial') AND u.status='active' AND s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?)";
+  const authArgs=admin?[]:[tid,user.id,user.token_hash,now];
+  const insert=db.prepare("INSERT INTO ai_behavior_versions(tenant_id,agent_id,revision,config_json,config_sha256,created_by,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM ai_flow_definitions f WHERE f.tenant_id=? AND f.id=? AND f.template_id=? AND f.industry_code=? AND f.status='draft' AND f.revision=? AND f.config_json=?) AND (SELECT COUNT(DISTINCT agent_id) FROM ai_behavior_versions WHERE tenant_id=?)<25"+clientGuard)
+   .bind(tid,agentId,1,configJson,hash,user.id,stamp,tid,source.id,source.template_id,source.industry_code,source.revision,source.config_json,tid,...authArgs);
+  const audit=db.prepare("INSERT INTO tenant_audit_events(id,tenant_id,actor,action,target_id,detail_json,created_at) SELECT ?,?,?,?,?,?,? WHERE changes()=1")
+   .bind(crypto.randomUUID(),tid,'human:'+user.id,'ai_behavior.imported_industry_draft',agentId,
+    JSON.stringify({sourceDraftId:source.id,sourceRevision:source.revision,templateId:source.template_id}),stamp);
+  const results=await db.batch([insert,audit]);
+  if(Number(results[0]?.meta?.changes)!==1)return error('industry_draft_changed_or_agent_limit_reached',409);
+  if(Number(results[1]?.meta?.changes)!==1)return error('behavior_save_unconfirmed_refresh',503);
+  return json({
+   saved:true,imported:true,source:{id:source.id,revision:source.revision,templateId:source.template_id,mode:sourceConfig.mode},
+   sourceModeAdjusted:sourceConfig.mode!=='interactive',
+   version:{id:agentId,revision:1,digest:hash,createdAt:stamp,config,callable:false,published:false},
+   lifecycle:{draft:true,independentReviewRequired:true,voiceApprovalRequired:true,callable:false,published:false}
+  },201);
+ }
   if(method==='GET'&&!id){
    const records=await db.prepare("SELECT v.* FROM ai_behavior_versions v WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC,v.agent_id LIMIT 25").bind(tid).all();
    const agents=await Promise.all(records.results.map(async r=>summary(await verify(r))));
