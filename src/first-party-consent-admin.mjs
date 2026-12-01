@@ -14,7 +14,7 @@ async function body(req,max=4096){
  if(Number(req.headers.get('content-length'))>max)throw Error('request body too large');
  if(!req.body)throw Error('request body required');
  let raw='',size=0;const reader=req.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
- try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error('request body too large')}raw+=decoder.decode(value,{stream:true)}raw+=decoder.decode()}finally{reader.releaseLock()}
+ try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error('request body too large')}raw+=decoder.decode(value,{stream:true})}raw+=decoder.decode()}finally{reader.releaseLock()}
  return parseJsonBody(raw,max);
 }
 async function requireAdmin(env,user,now){
@@ -32,7 +32,7 @@ async function reviewClaim(req,env,user,claimId,now){
  if(!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).some(k=>!['tenantId','decision','reason'].includes(k))||
     !uuid(d.tenantId)||!['approve','reject'].includes(d.decision))return fail('invalid consent review request');
  const reason=d.reason??'';
- if(d.decision==='reject'&&(!reference(reason)||reason.length>500))return fail('rejection reason must be 4-500 characters');
+ if(d.decision==='reject'&&(typeof reason!=='string'||reason.trim().length<4||reason.trim().length>500||/[\\u0000-\\u001f]/u.test(reason)))return fail('rejection reason must be 4-500 characters');
  if(d.decision==='approve'&&reason!=='')return fail('approval does not accept a rejection reason');
  const tenant=await sharedTenant(env,d.tenantId);
  if(!tenant)return fail('tenant unavailable',404);
