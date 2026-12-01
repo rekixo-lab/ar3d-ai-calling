@@ -190,7 +190,9 @@ test('grounded answer streams a one-use generated 8 kHz voice clip and records t
  assert.equal(f.bridge.snapshot().metrics.ttsV4FlashCharacters,Array.from(answer).length);
  assert.equal(f.bridge.snapshot().metrics.ttsV3Characters,0);
  assert.equal(f.bridge.snapshot().metrics.ttsUsageUnknown,0);
- await f.played();assert.equal(f.clips.at(-1),'system_more');
+ await f.played();assert.equal(f.clips.at(-1),'question_1');
+ await f.played();await f.final(1,'yes');
+ assert.equal(f.commits.at(-1).next.events.at(-1).value,'yes');assert.equal(f.clips.at(-1),'system_more');
 });
 test('grounded answer falls back to the exact approved FAQ audio when dynamic TTS is unavailable',async()=>{
  const f=await fixture({conversational:true,semantic:true,grounded:true,generateGroundedReply:async()=>({
@@ -212,4 +214,60 @@ test('grounded live voice requires the TTS-safe Sarvam reserve without changing 
  assert.equal(realtimeBudgetOkay(funding(289100),grounded),false);
  assert.equal(realtimeBudgetOkay(funding(3099999),grounded),false);
  assert.equal(realtimeBudgetOkay(funding(3100000),grounded),true);
+});
+
+test('continuous authenticated carrier media does not fill the control queue during a slow FAQ/TTS turn',async()=>{
+ let started,release;
+ const began=new Promise(resolve=>{started=resolve}),pending=new Promise(resolve=>{release=resolve});
+ const f=await fixture({conversational:true,semantic:true,grounded:true,generateGroundedReply:async()=>{
+  started();await pending;
+  return {kind:'answer',index:0,audioBytes:raw,requestCount:1,inputTokens:12,outputTokens:5,usageUnknown:0};
+ }});
+ await f.start();await f.begin();await f.played();await f.played();
+ const result=f.final(0,'What can you tell about the showroom?');await began;
+ try{
+  const payload=btoa(String.fromCharCode(...raw.subarray(0,160)));
+  await Promise.all(Array.from({length:250},(_,i)=>f.plivo('media',{media:{track:'inbound',chunk:i+1,payload}})));
+  assert.equal(f.s.filter(x=>x.event==='audio_input').length,250);
+  assert.equal(f.bridge.snapshot().inputAudioMs,5000);
+  assert.equal(f.bridge.snapshot().finished,false);
+ }finally{release();await result}
+ assert.equal(f.commits.length,1);assert.equal(f.commits[0].next.events[0].kind,'faq');
+ await f.played();assert.equal(f.clips.at(-1),'question_1');
+});
+test('STOP is latched while an asynchronous model request is pending; no later reply is committed or played',async()=>{
+ for(const useKeypad of [true,false]){
+  let started,release;
+  const began=new Promise(resolve=>{started=resolve}),pending=new Promise(resolve=>{release=resolve});
+  const f=await fixture({conversational:true,semantic:true,grounded:true,generateGroundedReply:async()=>{
+   started();await pending;
+   return {kind:'answer',index:0,audioBytes:raw,requestCount:1,inputTokens:12,outputTokens:5,usageUnknown:0};
+  }});
+  await f.start();await f.begin();await f.played();await f.played();
+  const running=f.final(0,'What can you tell about the showroom?');await began;
+  const audioCount=f.p.filter(x=>x.event==='playAudio').length;
+  const stop=useKeypad?f.plivo('dtmf',{dtmf:{track:'inbound',digit:'2'}}):f.final(1,'Please do not call me again');
+  try{
+   const payload=btoa(String.fromCharCode(...raw.subarray(0,160)));
+   await f.plivo('media',{media:{track:'inbound',chunk:1,payload}});
+   assert.equal(f.s.filter(x=>x.event==='audio_input').length,0);
+  }finally{release();await running;await stop}
+  assert.equal(f.stops(),1);assert.equal(f.commits.length,0);
+  assert.equal(f.p.filter(x=>x.event==='playAudio').length,audioCount);
+  assert.equal(f.bridge.snapshot().status,'opted_out');
+  await f.sarvam('session.end',{request_id:'synthetic-stt',audio_duration_s:0});
+  assert.equal(f.finished[0].status,'opted_out');
+ }
+});
+test('carrier ingress preserves stream identity and monotonically increasing media chunks',async()=>{
+ const f=await fixture();await f.start();
+ const payload=btoa(String.fromCharCode(...raw));
+ await f.plivo('media',{media:{track:'inbound',chunk:1,payload}});
+ assert.equal(f.s.filter(x=>x.event==='audio_input').length,0);
+ await f.begin();
+ await f.plivo('media',{media:{track:'inbound',chunk:2,payload}});
+ assert.equal(f.s.filter(x=>x.event==='audio_input').length,1);
+ await f.plivo('media',{media:{track:'inbound',chunk:2,payload}});
+ assert.equal(f.s.at(-1).event,'end');
+ assert.equal(f.s.filter(x=>x.event==='audio_input').length,1);
 });

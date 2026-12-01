@@ -39,7 +39,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
  let view=await beginBehaviorCall(pack);
  const started=now(),deadline=Math.min(started+maxSeconds*1000,deadlineAt??Infinity);
  if(!int(started)||deadlineAt!==null&&(!int(deadlineAt)||deadlineAt<=started))invalid();
- let stream=null,request=null,seq=0,lastChunk=-1,lastFinal=-1,activeCheckpoint=null,playQueue=[],generation=0,
+ let stream=null,ingressStream=null,ingressRejected=false,stopPending=false,request=null,seq=0,lastChunk=-1,lastFinal=-1,activeCheckpoint=null,playQueue=[],generation=0,
   clearing=false,clearAt=0,pendingPlay=null,pendingAudio=null,playing=false,questionStarted=false,blockedSpeech=false,spoken=false,speechAt=0,
   ending=false,endAt=0,finished=false,finishReason=null,inputBytes=0,interruptions=0,billed=null,queueDepth=0,
   lastActivity=started,checkpointDeadline=0,waitingSince=0,optedOut=false;
@@ -49,7 +49,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
  const elapsed=t=>Math.min(600000,Math.max(0,Math.round(now()-t)));
  let chain=Promise.resolve();
  const plivo=x=>sendPlivo(JSON.stringify(x)),sarvam=x=>sendSarvam(JSON.stringify(x));
- const authorized=async()=>{if(finished||ending||now()>=deadline||!await authorize())throw Error('behavior_stream_scope_changed')};
+ const authorized=async()=>{if(finished||ending||stopPending||ingressRejected||now()>=deadline||!await authorize()||stopPending||ingressRejected)throw Error('behavior_stream_scope_changed')};
  const costMeterVersion=pack.config.voice.groundedRepliesVersion===1?2:1;
  const snapshot=()=>({status:optedOut?'opted_out':view.status,turn:view.turn,carrierStarted:!!stream,connected:!!stream&&!!request,playing,interruptions,inputAudioMs:inputBytes/8,
   providerBillingVerified:billed!==null,billedAudioSeconds:billed,finished,reason:finishReason,
@@ -109,7 +109,9 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   if(!(bytes instanceof Uint8Array)||bytes.length>80000||!validTelephonyAudio(bytes))throw Error('behavior_stream_generated_audio_invalid');
   const duration=Math.ceil(bytes.length/8);
   if(now()+duration+1000>=deadline)throw Error('behavior_stream_deadline');
-  playQueue=['system_more'];questionStarted=false;pendingPlay=null;pendingAudio=null;
+  // Dynamic FAQ playback replaces only the FAQ clip, not the next approved cue.
+  // If a questionnaire field is pending, resume that exact question.
+  playQueue=[view.expectedField==='faq'?'system_more':'question_'+(view.index+1)];questionStarted=false;pendingPlay=null;pendingAudio=null;
   playing=true;waitingSince=0;activeCheckpoint='ar3d-'+view.turn+'-'+(++generation);
   checkpointDeadline=now()+duration+5000;
   if(carrierAt!==null&&firstAudioMs===null)firstAudioMs=elapsed(carrierAt);
@@ -127,27 +129,62 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
   clearing=true;clearAt=now();interruptions++;playing=false;activeCheckpoint=null;playQueue=[];
   plivo({event:'clearAudio',streamId:stream});
  }
- async function plivoEvent(raw){
+ // Carrier ingress ordering is synchronous. Raw media never joins the
+ // business-turn promise chain: a model/TTS request can span hundreds of
+ // ordinary 20 ms carrier frames. Validate identity, sequence and byte caps
+ // before forwarding, and never buffer or upload pre-handshake speech.
+ function receivePlivo(raw){
+  if(finished)return Promise.resolve(snapshot());
+  try{
+   const m=message(raw);
+   if(!Number.isSafeInteger(m.sequenceNumber)||m.sequenceNumber<=seq)invalid();
+   seq=m.sequenceNumber;
+   if(m.event==='start'){
+    if(ingressStream||ending||m.start?.callId!==callId||m.start?.accountId!==accountId||!uuid(m.start?.streamId)||
+     !Array.isArray(m.start?.tracks)||m.start.tracks.length!==1||m.start.tracks[0]!=='inbound'||
+     m.start?.mediaFormat?.encoding!=='audio/x-mulaw'||Number(m.start?.mediaFormat?.sampleRate)!==8000)invalid();
+    ingressStream=m.start.streamId;
+    return enqueue(()=>plivoEvent(m));
+   }
+   if(!ingressStream||m.streamId!==ingressStream)invalid();
+   if(m.event==='media'){
+    if(!ending&&!stopPending&&!ingressRejected){
+     if(m.media?.track!=='inbound'||!int(m.media.chunk)||m.media.chunk<=lastChunk)invalid();
+     lastChunk=m.media.chunk;const n=mediaBytes(m.media.payload);
+     if(stream&&request){
+      if(now()>=deadline||inputBytes+n>maxSeconds*8000)throw Error('behavior_stream_audio_limit');
+      inputBytes+=n;lastActivity=now();sarvam({event:'audio_input',audio:m.media.payload});
+     }
+    }
+    return Promise.resolve(snapshot());
+   }
+   const urgent=m.event==='dtmf'&&stream===ingressStream&&m.dtmf?.track==='inbound'&&m.dtmf.digit==='2'&&!stopPending;
+   if(urgent)stopPending=true;
+   return enqueue(()=>plivoEvent(m),urgent);
+  }catch{
+   ingressRejected=true;
+   return enqueue(()=>endingRequest('needs_review'),true);
+  }
+ }
+ function receiveSarvam(raw){
+  let urgent=false;
+  if(!finished&&request&&!stopPending)try{
+   const m=message(raw);
+   urgent=m.event==='transcript.final'&&int(m.utterance_idx)&&m.utterance_idx<=1000&&m.utterance_idx>lastFinal&&
+    typeof m.text==='string'&&m.text.length<=2000&&!bad.test(m.text)&&behaviorCallStopRequested(m.text);
+   if(urgent)stopPending=true;
+  }catch{}
+  return enqueue(()=>sarvamEvent(raw),urgent);
+ }
+ async function plivoEvent(m){
   if(finished)return;
-  const m=message(raw);
-  if(!Number.isSafeInteger(m.sequenceNumber)||m.sequenceNumber<=seq)invalid();
-  seq=m.sequenceNumber;
   if(m.event==='start'){
-   if(stream||ending||m.start?.callId!==callId||m.start?.accountId!==accountId||!uuid(m.start?.streamId)||
-    !Array.isArray(m.start?.tracks)||m.start.tracks.length!==1||m.start.tracks[0]!=='inbound'||
-    m.start?.mediaFormat?.encoding!=='audio/x-mulaw'||Number(m.start?.mediaFormat?.sampleRate)!==8000)invalid();
+   if(stream||ending||m.start.streamId!==ingressStream)invalid();
    await authorized();stream=m.start.streamId;lastActivity=now();carrierAt=lastActivity;return;
   }
   if(!stream||m.streamId!==stream)invalid();
   // DTMF opt-out still applies while a graceful STT close is pending.
   if(ending&&m.event!=='dtmf')return;
-  if(m.event==='media'){
-   if(m.media?.track!=='inbound'||!int(m.media.chunk)||m.media.chunk<=lastChunk)invalid();
-   lastChunk=m.media.chunk;const n=mediaBytes(m.media.payload);
-   if(!request)return; // no pre-handshake speech is uploaded
-   if(now()>=deadline||inputBytes+n>maxSeconds*8000)throw Error('behavior_stream_audio_limit');
-   inputBytes+=n;lastActivity=now();sarvam({event:'audio_input',audio:m.media.payload});return;
-  }
   if(m.event==='playedStream'){
    if(m.name!==activeCheckpoint)return; // old checkpoint after clear
    activeCheckpoint=null;playing=false;checkpointDeadline=0;playbackAcks++;
@@ -259,6 +296,8 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
    if(clearing){pendingPlay='question';return}
    await playNext();return;
   }
+  if(stopPending)return optOut();
+  if(ingressRejected||ending||finished)throw Error('behavior_stream_scope_changed');
   if(!await commitTurn(view.state,next.state))throw Error('behavior_stream_progress_conflict');
   view=next;questionStarted=false;
   if(groundedAudio){
@@ -277,23 +316,37 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
    spoken&&t-speechAt>15000||waitingSince&&t-waitingSince>15000){await endingRequest('needs_review');return}
   await authorized();
  }
- function enqueue(work){
+ let overflow=null;
+ function enqueue(work,priority=false){
   if(finished)return Promise.resolve(snapshot());
-  if(queueDepth>=100){
-   // The queued terminal action runs before any later event can be accepted.
-   ending=true;finishReason='behavior_stream_backpressure';endAt=now();
-   return chain.then(()=>finish(finishReason)).then(snapshot);
+  if(queueDepth>=100&&!priority){
+   // Bounded control work. A validated STOP is the one urgent exception.
+   if(!overflow){
+    ending=true;finishReason='behavior_stream_backpressure';endAt=now();
+    overflow=chain.then(async()=>{
+     if(stopPending&&!optedOut)try{await optOut()}catch{}
+     await finish(finishReason);
+     return snapshot();
+    });
+   }
+   return overflow;
   }
   queueDepth++;
   const result=chain.then(async()=>{
-   try{await work()}catch{await endingRequest('needs_review')}
+   try{
+    if(stopPending&&!optedOut)await optOut();
+    if(!finished)await work();
+   }catch{
+    if(stopPending&&!optedOut)try{await optOut()}catch{}
+    await endingRequest('needs_review');
+   }
    return snapshot();
   }).finally(()=>queueDepth--);
   chain=result.catch(()=>{});
   return result;
  }
  return Object.freeze({
-  onPlivo:raw=>enqueue(()=>plivoEvent(raw)),onSarvam:raw=>enqueue(()=>sarvamEvent(raw)),
+  onPlivo:receivePlivo,onSarvam:receiveSarvam,
   tick:()=>enqueue(tickEvent),stop:()=>enqueue(()=>endingRequest('ended')),abort:()=>enqueue(()=>finish('needs_review')),snapshot
  });
 }
