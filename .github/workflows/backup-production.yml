@@ -31,13 +31,13 @@ jobs:
       AR3D_BACKUP_R2_SECRET_ACCESS_KEY: ${{ secrets.AR3D_BACKUP_R2_SECRET_ACCESS_KEY }}
       AR3D_BACKUP_R2_BUCKET: ${{ vars.AR3D_BACKUP_R2_BUCKET }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
       - name: Check backup vault configuration without exposing secrets
@@ -71,7 +71,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSLo /tmp/rclone.zip https://downloads.rclone.org/v1.69.1/rclone-v1.69.1-linux-amd64.zip
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSLo /tmp/rclone.zip https://downloads.rclone.org/v1.69.1/rclone-v1.69.1-linux-amd64.zip
+          # SHA-256 published in https://downloads.rclone.org/v1.69.1/SHA256SUMS
+          printf '%s  %s\n' '231841f8d8029ae6cfca932b601b3b50d0e2c3c2cb9da3166293f1c3eae7d79c' /tmp/rclone.zip | sha256sum --check --strict
           unzip -q /tmp/rclone.zip -d /tmp/rclone-install
           install -m 0755 /tmp/rclone-install/rclone-v1.69.1-linux-amd64/rclone /usr/local/bin/rclone
           rclone version | head -n 1
