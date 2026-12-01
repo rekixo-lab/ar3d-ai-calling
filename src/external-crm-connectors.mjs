@@ -96,20 +96,20 @@ async function testProvider(provider,config,token,fetcher){
  if(provider==='hubspot'){
   const response=await requestWithTimeout(fetcher,'https://api.hubapi.com/crm/v3/properties/contacts?archived=false',token);
   const data=await readJson(response),fields=hubspotPropertyNames(data),key=fields.get('ar3d_lead_id'),erased=fields.get('ar3d_erased');
-  if(!key||key.hasUniqueValue!==true||key.archived===true)throw Error('hubspot_unique_lead_id_property_required');
-  if(!erased||erased.archived===true)throw Error('hubspot_erasure_property_required');
+  if(!key||key.hasUniqueValue!==true||key.archived===true||key.modificationMetadata?.readOnlyValue===true)throw Error('hubspot_unique_lead_id_property_required');
+  if(!erased||erased.archived===true||erased.modificationMetadata?.readOnlyValue===true)throw Error('hubspot_erasure_property_required');
   for(const field of config.fields)for(const name of providerFieldMap.hubspot[field]||[]){
-   const p=fields.get(name);if(!p||p.archived===true)throw Error('hubspot_property_missing');
+   const p=fields.get(name);if(!p||p.archived===true||p.modificationMetadata?.readOnlyValue===true)throw Error('hubspot_property_missing');
   }
   return {provider,verified:true,uniqueExternalId:true};
  }
  if(provider==='salesforce'){
   const response=await requestWithTimeout(fetcher,config.instanceUrl+'/services/data/v60.0/sobjects/Contact/describe',token);
   const data=await readJson(response),fields=salesforceFieldMap(data),key=fields.get('AR3D_Lead_Id__c'),erased=fields.get('AR3D_Erased__c');
-  if(!key||key.externalId!==true||key.unique!==true||key.createable!==true)throw Error('salesforce_unique_external_id_field_required');
-  if(!erased||erased.createable!==true)throw Error('salesforce_erasure_field_required');
+  if(!key||key.externalId!==true||key.unique!==true||key.createable!==true||key.updateable!==true)throw Error('salesforce_unique_external_id_field_required');
+  if(!erased||erased.createable!==true||erased.updateable!==true)throw Error('salesforce_erasure_field_required');
   for(const field of config.fields)for(const name of providerFieldMap.salesforce[field]||[]){
-   const p=fields.get(name);if(!p||p.createable!==true)throw Error('salesforce_contact_field_unavailable');
+   const p=fields.get(name);if(!p||p.createable!==true||p.updateable!==true||name!=='LastName'&&p.nillable!==true)throw Error('salesforce_contact_field_unavailable');
   }
   return {provider,verified:true,uniqueExternalId:true};
  }
@@ -131,10 +131,11 @@ function mappedLead(provider,config,lead,erased){
   for(const field of config.fields){
    if(field==='name'){
     if(provider==='hubspot'){props.firstname='';props.lastname=''}
-    else{props.FirstName='';props.LastName=''}
+    // Salesforce Contact.LastName is mandatory; use a non-PII tombstone.
+    else{props.FirstName=null;props.LastName='Erased contact'}
    }else{
     const target=providerFieldMap[provider][field][0];
-    props[target]=provider==='salesforce'&&['budgetMinInr','budgetMaxInr'].includes(field)?null:'';
+    props[target]=provider==='salesforce'?null:'';
    }
   }
   return props;
@@ -213,7 +214,8 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
    const existing=await connectorRow(control,tenantId);
    if(existing){
     const previous=JSON.parse(existing.settings_json);
-    if(existing.provider!==data.provider||JSON.stringify(previous.fields)!==JSON.stringify(cfg.fields))
+    if(existing.provider!==data.provider||JSON.stringify(previous.fields)!==JSON.stringify(cfg.fields)||
+     data.provider==='salesforce'&&previous.instanceUrl!==cfg.instanceUrl)
      return error('crm_connector_field_changes_require_external_cleanup',409);
    }
    const cipher=await encryptToken(env,tenantId,data.accessToken);
@@ -261,8 +263,17 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
     await crm.prepare('UPDATE external_crm_sync_settings SET enabled=0,updated_at=? WHERE tenant_id=?').bind(at,tenantId).run();
     return error('crm_connector_enable_race',409);
    }
+   const recovered=await recoverErasureOutbox(crm,tenantId,now);
    await audit(control,tenantId,user,'enabled',row.provider,at);
-   return json({enabled:true,connector:viewConnector({...row,state:'enabled'})});
+   return json({enabled:true,erasureRecoveryQueued:Number(recovered.meta?.changes)||0,connector:viewConnector({...row,state:'enabled'})});
+  }
+  if(data.action==='recover-erasure'){
+   if(!exact(data,['tenantId','action','confirmCleanup'])||data.confirmCleanup!==true)return error('explicit_erasure_cleanup_confirmation_required');
+   const row=await connectorRow(control,tenantId);
+   if(!row||row.state!=='enabled'||row.test_state!=='verified')return error('enabled_verified_crm_connector_required',409);
+   const result=await recoverErasureOutbox(crm,tenantId,now);
+   await audit(control,tenantId,user,'erasure_recovery_queued',row.provider,at);
+   return json({queued:Number(result.meta?.changes)||0,limit:50});
   }
   if(data.action==='backfill'){
    if(!exact(data,['tenantId','action','confirmDataTransfer','limit'])||data.confirmDataTransfer!==true||
@@ -290,6 +301,12 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
   return error('crm_connector_unavailable',503);
  }
 }
+// Receipts created while a previously configured connector was paused must
+// not be lost. Only requeue known prior exports/erasure attempts, never live
+// customer fields. A disabled connector sends nothing until explicitly enabled.
+async function recoverErasureOutbox(db,tenantId,now){
+ return db.prepare("INSERT INTO external_crm_outbox(tenant_id,id,lead_id,event_type,source_updated_at,state,attempts,due_ms,created_at) SELECT e.tenant_id,lower(hex(randomblob(16))),e.lead_id,'lead.erased',e.erased_at,'pending',0,?,? FROM customer_erasure_receipts e WHERE e.tenant_id=? AND EXISTS(SELECT 1 FROM external_crm_outbox p WHERE p.tenant_id=e.tenant_id AND p.lead_id=e.lead_id AND (p.event_type='lead.erased' OR p.state='delivered' OR p.attempts>0 OR p.state='sending')) AND NOT EXISTS(SELECT 1 FROM external_crm_outbox o WHERE o.tenant_id=e.tenant_id AND o.lead_id=e.lead_id AND o.event_type='lead.erased' AND o.source_updated_at=e.erased_at AND o.state IN('pending','retry','sending','delivered')) ORDER BY e.erased_at,e.lead_id LIMIT 50 ON CONFLICT(tenant_id,lead_id,event_type,source_updated_at) DO UPDATE SET state='pending',attempts=0,due_ms=excluded.due_ms,lease_id=NULL,lease_until=NULL,last_http_status=NULL,last_error_code=NULL,delivered_at=NULL WHERE external_crm_outbox.state IN('failed','suppressed')").bind(now,iso(now),tenantId).run();
+}
 async function markOutbox(db,event,state,{now,status=null,code=null,due=null}={}){
  await db.prepare('UPDATE external_crm_outbox SET state=?,attempts=attempts+1,due_ms=COALESCE(?,due_ms),lease_id=NULL,lease_until=NULL,last_http_status=?,last_error_code=?,delivered_at=? WHERE tenant_id=? AND id=? AND lease_id=?')
   .bind(state,due,status,code,state==='delivered'?iso(now):null,event.tenant_id,event.id,event.lease_id).run();
@@ -310,10 +327,12 @@ async function sendLead(provider,cfg,token,lead,erased,fetcher){
  return {status:response.status};
 }
 async function processExternalCrmEvent(env,{now,fetcher}){
- const db=env.CRM_DB,lease=crypto.randomUUID(),due=await db.prepare("SELECT tenant_id,id FROM external_crm_outbox WHERE (state IN('pending','retry') AND due_ms<=?) OR (state='sending' AND lease_until<=?) ORDER BY due_ms,tenant_id,id LIMIT 1").bind(now,now).first();
+ const db=env.CRM_DB,lease=crypto.randomUUID(),due=await db.prepare("SELECT e.tenant_id,e.id FROM external_crm_outbox e WHERE ((e.state IN('pending','retry') AND e.due_ms<=?) OR (e.state='sending' AND e.lease_until<=?)) AND NOT EXISTS(SELECT 1 FROM external_crm_outbox a WHERE a.tenant_id=e.tenant_id AND a.lead_id=e.lead_id AND a.id<>e.id AND a.state='sending' AND a.lease_until>?) ORDER BY CASE WHEN e.event_type='lead.erased' THEN 0 ELSE 1 END,e.due_ms,e.tenant_id,e.id LIMIT 1").bind(now,now,now).first();
  if(!due)return {processed:0};
- const event=await db.prepare("UPDATE external_crm_outbox SET state='sending',lease_id=?,lease_until=? WHERE tenant_id=? AND id=? AND ((state IN('pending','retry') AND due_ms<=?) OR (state='sending' AND lease_until<=?)) RETURNING *")
-  .bind(lease,now+LEASE_MS,due.tenant_id,due.id,now,now).first();
+ // Serialize the same lead across concurrent queue consumers. An erasure
+ // must not be dispatched ahead of a still-running earlier upsert.
+ const event=await db.prepare("UPDATE external_crm_outbox SET state='sending',lease_id=?,lease_until=? WHERE tenant_id=? AND id=? AND ((state IN('pending','retry') AND due_ms<=?) OR (state='sending' AND lease_until<=?)) AND NOT EXISTS(SELECT 1 FROM external_crm_outbox a WHERE a.tenant_id=external_crm_outbox.tenant_id AND a.lead_id=external_crm_outbox.lead_id AND a.id<>external_crm_outbox.id AND a.state='sending' AND a.lease_until>?) RETURNING *")
+  .bind(lease,now+LEASE_MS,due.tenant_id,due.id,now,now,now).first();
  if(!event)return {processed:0};
  const control=env.CONTROL_DB,connector=await connectorRow(control,event.tenant_id),syncSettings=await db.prepare('SELECT enabled FROM external_crm_sync_settings WHERE tenant_id=?').bind(event.tenant_id).first();
  // Enable is a two-database operation: preserve a pending event during the
@@ -328,9 +347,12 @@ async function processExternalCrmEvent(env,{now,fetcher}){
    .bind(event.tenant_id,event.lead_id).first();
   const receipt=await db.prepare('SELECT 1 AS erased FROM customer_erasure_receipts WHERE tenant_id=? AND lead_id=?')
    .bind(event.tenant_id,event.lead_id).first();
-  const erased=event.event_type==='lead.erased'||!crm||!!receipt;
-  const lead=erased?{id:event.lead_id}:{id:crm.id,...crm};
+  let erased=event.event_type==='lead.erased'||!crm||!!receipt;
   const cfg=JSON.parse(connector.settings_json),token=await decryptToken(env,event.tenant_id,connector.credential_ciphertext);
+  // Decryption is asynchronous; recheck privacy state immediately before
+  // the provider request. Any later erasure waits for this lead's lease.
+  if(!erased)erased=!!await db.prepare('SELECT 1 AS erased FROM customer_erasure_receipts WHERE tenant_id=? AND lead_id=?').bind(event.tenant_id,event.lead_id).first();
+  const lead=erased?{id:event.lead_id}:{id:crm.id,...crm};
   const sent=await sendLead(connector.provider,cfg,token,lead,erased,fetcher);
   await markOutbox(db,event,'delivered',{now,status:sent.status});
   await control.prepare("UPDATE external_crm_connectors SET last_success_at=?,last_error_code=NULL WHERE tenant_id=? AND state='enabled'")
