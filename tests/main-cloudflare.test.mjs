@@ -920,6 +920,6 @@ test('grounded voice migration is applied before every post-migration ready chec
  const recheck=workflow.indexOf('Recheck complete safety triggers, columns and identities before deploy');
  assert.ok(migration>=0&&postInit>migration&&recheck>migration);
  assert.ok(workflow.includes('--file migrations/control/0056_ai_grounded_voice_replies.sql'));
- assert.match(workflow,/elif \\[ "\\$MANUAL_OPERATION" = "deploy" \\]; then\\s+node scripts\\/main-cloudflare\\.mjs preflight/);
- assert.match(workflow,/inputs\\.operation == 'deploy'\\)\\) && contains\\(fromJSON\\('\["control_semantic_claim_upgrade","control_semantic_irp_upgrade"\]'\\)/);
+ assert.match(workflow,/elif \[ "\$MANUAL_OPERATION" = "deploy" \]; then\s+node scripts\/main-cloudflare\.mjs preflight/);
+ assert.match(workflow,/inputs\.operation == 'deploy'\)\) && contains\(fromJSON\('\["control_semantic_claim_upgrade","control_semantic_irp_upgrade"\]'\)/);
 });
