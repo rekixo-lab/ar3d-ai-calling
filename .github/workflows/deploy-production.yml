@@ -74,6 +74,12 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
+      - name: Require protected main before production migrations and deployment
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/verify-main-protection.mjs
       # The required reusable acceptance job already ran Node/Python and
       # Chrome for this exact event SHA. Do not rerun the same npm test suite
       # in the credentialed production job. Remote identity/schema/smoke

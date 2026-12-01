@@ -8,3 +8,7 @@ Use only the **production** GitHub environment and **main** branch. Never paste 
 4. Run the readiness workflow again with backup_and_restore selected when the dedicated backup vault and its scoped access keys are configured. It creates an encrypted backup, then runs the isolated restore drill only on backup success. This does not overwrite live databases.
 
 Provider-native approvals, live call acceptance, billing/settlement checks, human handoff completion and an independent commercial/security review cannot be established by a configuration check. Existing feature switches are not changed. No dummy approval or credential is valid.
+
+## GitHub main branch protection (manual administrator step)
+
+Before the next production deployment, open **Settings → Branches → Add branch protection rule** for `main`. Require pull requests, require the `foundation-tests` and `browser-e2e` status checks and require the branch to be up to date, enforce the rule for administrators, require linear history, and block force pushes and deletions. Require one approval if a second reviewer is available. The deployment now checks GitHub's read-only `protected` flag and stops before migrations when `main` is unprotected. That flag confirms some protection exists; it does not prove each setting above, so verify the rule itself in Settings.
