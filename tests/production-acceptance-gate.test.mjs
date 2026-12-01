@@ -26,4 +26,7 @@ test('guarded production deployment refuses to migrate or publish an unprotected
  const firstRemoteWrite=deploy.indexOf('d1 execute');
  assert.ok(guard>0&&firstRemoteWrite>guard);
  assert.match(deploy,/GITHUB_TOKEN:\s*\$\{\{ github\.token \}\}/);
+ const privateDeploy=readFileSync(new URL('../.github/workflows/deploy-private-authorities.yml',import.meta.url),'utf8');
+ assert.ok(privateDeploy.indexOf('node scripts/verify-main-protection.mjs')>privateDeploy.indexOf('actions/setup-node'));
+ assert.match(privateDeploy,/GITHUB_TOKEN:\s*\$\{\{ github\.token \}\}/);
 });
