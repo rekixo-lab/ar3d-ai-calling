@@ -416,24 +416,34 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
   // Keep the expiry, not just a boolean: a proof can expire during the
   // final durable job authorization. Never POST with a stale proof.
   let consentUntil=null,localDndUntil=null,carrierDndUntil=null;
-  if(commercial&&dnd){
-   const scope={tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference};
+  const scope=commercial&&dnd?{tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference}:null;
+  const refreshPermission=async()=>{
+   if(!commercial)return true;
+   if(!scope)return false;
    consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope);
-   if(consentUntil!==null)localDndUntil=await firstPartyDndExpiry(control,dnd.crmDb,scope);
-   if(localDndUntil!==null)carrierDndUntil=await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
-  }
+   localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope);
+   carrierDndUntil=localDndUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
+   return Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&
+    Math.min(consentUntil,localDndUntil,carrierDndUntil)>Date.now();
+  };
   const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(localDndUntil)&&
    Number.isSafeInteger(carrierDndUntil)&&Math.min(consentUntil,localDndUntil,carrierDndUntil)>Date.now());
+  if(commercial)await refreshPermission();
   const gate=commercial?await campaignDispatchInterlock(control):{paused:false,providerBlocked:false};
   if(gate.providerBlocked){
    const stopped=await control.prepare("UPDATE scripted_phone_pilots SET phase='rejected' WHERE id=? AND phase='requested' AND provider_request_id IS NULL AND provider_call_id IS NULL").bind(id).run();
    return stopped.meta.changes===1?'rejected':'unknown';
   }
-  if(!permitted()||gate.paused||(commercial&&(!beforeSubmit||!await beforeSubmit()))||!permitted()){
+  const blockBeforePost=async()=>{
    // No carrier POST has been attempted. Release only an untouched session.
    const stopped=await control.prepare("UPDATE scripted_phone_pilots SET phase='rejected',survey_json=json_set(survey_json,'$.phoneMeta.preSubmissionBlocked',1) WHERE id=? AND phase='requested' AND provider_request_id IS NULL AND provider_call_id IS NULL").bind(id).run();
    return stopped.meta.changes===1?'cancelled':'unknown';
-  }
+  };
+  if(!permitted()||gate.paused||(commercial&&(!beforeSubmit||!await beforeSubmit()))||!permitted())return await blockBeforePost();
+  // Re-read the immutable consent claim, tenant/global opt-out state and the
+  // carrier DND authority after all other pre-submit work. This closes the
+  // stale-proof window if a customer opts out while a job is being prepared.
+  if(commercial&&(!await refreshPermission()||!permitted()))return await blockBeforePost();
   const response=await fetcher('https://api.plivo.com/v1/Account/'+config.authId+'/Call/',{
    method:'POST',redirect:'manual',signal:AbortSignal.timeout(8000),
    headers:{Authorization:config.authorization,'Content-Type':'application/json'},body:JSON.stringify({
