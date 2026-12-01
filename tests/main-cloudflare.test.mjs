@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-  REQUIRED_GST_IRP_TRIGGERS, checkGstIrpTriggers, REQUIRED_SEMANTIC_CLAIM_TRIGGERS, checkSemanticClaimTriggers, REQUIRED_CHARGEBACK_ADJUSTMENT_TRIGGERS, checkChargebackAdjustmentTriggers, REQUIRED_BILLING_RECONCILE_TRIGGERS, checkBillingReconcileTriggers, REQUIRED_GST_DOCUMENT_TRIGGERS, checkGstDocumentTriggers, REQUIRED_RAZORPAY_SUBSCRIPTION_TRIGGERS, checkRazorpaySubscriptionTriggers, REQUIRED_RAZORPAY_MONTHLY_PLAN_TRIGGERS, checkRazorpayMonthlyPlanTriggers, REQUIRED_RAZORPAY_ADJUSTMENT_TRIGGERS, checkRazorpayAdjustmentTriggers, REQUIRED_CREDIT_PACKAGE_TRIGGERS, checkCreditPackageTriggers, REQUIRED_RAZORPAY_TRIGGERS, checkRazorpayTriggers, REQUIRED_TOPUP_TRIGGERS, checkTopupTriggers, REQUIRED_BEHAVIOR_FOLLOWUP_TRIGGERS, checkBehaviorFollowupTriggers, REQUIRED_BEHAVIOR_CALL_JOB_TRIGGERS, checkBehaviorCallJobTriggers, REQUIRED_AI_BEHAVIOR_VOICE_TRIGGERS, checkAiBehaviorVoiceTriggers, REQUIRED_AI_BEHAVIOR_TRIGGERS, checkAiBehaviorTriggers, REQUIRED_COLUMNS, REQUIRED_TABLES, REQUIRED_SAFETY_TRIGGERS, INDUSTRY_SNAPSHOT_TABLES, REQUIRED_INDUSTRY_SNAPSHOT_TRIGGERS, checkIndustrySnapshotTriggers, REQUIRED_INDUSTRY_LAUNCH_TRIGGERS, checkIndustryLaunchTriggers, REQUIRED_DISPATCH_PAUSE_TRIGGERS, checkDispatchPauseTriggers, REQUIRED_SCHOOL_AUDIO_TRIGGERS, checkSchoolAudioTriggers, INDUSTRY_CAMPAIGN_TABLES, REQUIRED_INDUSTRY_CAMPAIGN_TRIGGERS, checkIndustryCampaignTriggers, REQUIRED_INDUSTRY_JOB_TRIGGERS, checkIndustryJobTriggers, REQUIRED_INDUSTRY_ADMISSION_TRIGGERS, checkIndustryAdmissionTriggers, REQUIRED_INDUSTRY_CDR_TRIGGERS, checkIndustryCdrTriggers, REQUIRED_INDUSTRY_TERMINAL_TRIGGERS, checkIndustryTerminalTriggers, REQUIRED_INDUSTRY_DISPATCH_TRIGGERS, checkIndustryDispatchTriggers, REQUIRED_NOTICE_JOB_TRIGGERS, checkNoticeJobTriggers, REQUIRED_MINUTE_LEDGER_TRIGGERS, REQUIRED_HOLD_TRIGGERS, REQUIRED_PROVIDER_JOURNAL_TRIGGERS, REQUIRED_PURCHASE_TRIGGERS, REQUIRED_PROVIDER_SAFETY_TRIGGERS, REQUIRED_PROVIDER_RESERVE_TRIGGERS, REQUIRED_PROVIDER_RECONCILE_TRIGGERS, REQUIRED_FUNDING_SETTINGS_TRIGGERS, REQUIRED_MANUAL_BALANCE_TRIGGERS, checkManualBalanceTriggers, checkFundingSettingsTriggers, checkProviderReconcileTriggers, checkProviderReserveTriggers, checkProviderSafetyTriggers, checkPurchaseTriggers, checkProviderJournalTriggers, checkHoldTriggers, checkMinuteLedgerTriggers, getCredentials, makeMainConfig, checkTables, checkColumns, checkSafetyTriggers, inspectCloudflare, verifiedSchemaState,
+  REQUIRED_GST_IRP_TRIGGERS, checkGstIrpTriggers, REQUIRED_SEMANTIC_CLAIM_TRIGGERS, checkSemanticClaimTriggers, REQUIRED_CHARGEBACK_ADJUSTMENT_TRIGGERS, checkChargebackAdjustmentTriggers, REQUIRED_BILLING_RECONCILE_TRIGGERS, checkBillingReconcileTriggers, REQUIRED_GST_DOCUMENT_TRIGGERS, checkGstDocumentTriggers, REQUIRED_RAZORPAY_SUBSCRIPTION_TRIGGERS, checkRazorpaySubscriptionTriggers, REQUIRED_RAZORPAY_MONTHLY_PLAN_TRIGGERS, checkRazorpayMonthlyPlanTriggers, REQUIRED_RAZORPAY_ADJUSTMENT_TRIGGERS, checkRazorpayAdjustmentTriggers, REQUIRED_CREDIT_PACKAGE_TRIGGERS, checkCreditPackageTriggers, REQUIRED_RAZORPAY_TRIGGERS, checkRazorpayTriggers, REQUIRED_TOPUP_TRIGGERS, checkTopupTriggers, REQUIRED_BEHAVIOR_FOLLOWUP_TRIGGERS, checkBehaviorFollowupTriggers, REQUIRED_BEHAVIOR_CALL_JOB_TRIGGERS, checkBehaviorCallJobTriggers, REQUIRED_AI_BEHAVIOR_VOICE_TRIGGERS, checkAiBehaviorVoiceTriggers, REQUIRED_AI_BEHAVIOR_TRIGGERS, checkAiBehaviorTriggers, REQUIRED_COLUMNS, REQUIRED_TABLES, REQUIRED_SAFETY_TRIGGERS, INDUSTRY_SNAPSHOT_TABLES, REQUIRED_INDUSTRY_SNAPSHOT_TRIGGERS, checkIndustrySnapshotTriggers, REQUIRED_INDUSTRY_LAUNCH_TRIGGERS, checkIndustryLaunchTriggers, REQUIRED_DISPATCH_PAUSE_TRIGGERS, checkDispatchPauseTriggers, REQUIRED_SCHOOL_AUDIO_TRIGGERS, checkSchoolAudioTriggers, INDUSTRY_CAMPAIGN_TABLES, REQUIRED_INDUSTRY_CAMPAIGN_TRIGGERS, checkIndustryCampaignTriggers, REQUIRED_INDUSTRY_JOB_TRIGGERS, checkIndustryJobTriggers, REQUIRED_INDUSTRY_ADMISSION_TRIGGERS, checkIndustryAdmissionTriggers, REQUIRED_INDUSTRY_CDR_TRIGGERS, checkIndustryCdrTriggers, REQUIRED_INDUSTRY_TERMINAL_TRIGGERS, checkIndustryTerminalTriggers, REQUIRED_INDUSTRY_DISPATCH_TRIGGERS, checkIndustryDispatchTriggers, REQUIRED_NOTICE_JOB_TRIGGERS, checkNoticeJobTriggers, REQUIRED_MINUTE_LEDGER_TRIGGERS, REQUIRED_HOLD_TRIGGERS, REQUIRED_PROVIDER_JOURNAL_TRIGGERS, REQUIRED_PURCHASE_TRIGGERS, REQUIRED_PROVIDER_SAFETY_TRIGGERS, REQUIRED_PROVIDER_RESERVE_TRIGGERS, REQUIRED_PROVIDER_RECONCILE_TRIGGERS, REQUIRED_FUNDING_SETTINGS_TRIGGERS, REQUIRED_MANUAL_BALANCE_TRIGGERS, checkManualBalanceTriggers, checkFundingSettingsTriggers, checkProviderReconcileTriggers, checkProviderReserveTriggers, checkProviderSafetyTriggers, checkPurchaseTriggers, checkProviderJournalTriggers, checkHoldTriggers, checkMinuteLedgerTriggers, getCredentials, makeMainConfig, configuredPrivateServices, checkTables, checkColumns, checkSafetyTriggers, inspectCloudflare, verifiedSchemaState,
 } from '../scripts/main-cloudflare.mjs';
 
 test('new CDR cost observation is additive only and guarded by exact Calling CRM state',async()=>{
@@ -866,4 +866,26 @@ test('combined semantic and IRP upgrade and partial migration recovery are exact
  assert.equal(verifiedSchemaState({CONTROL_DB:'control_semantic_irp_upgrade',CRM_DB:'ready'}),'control_semantic_irp_upgrade');
  assert.equal(checkTables(REQUIRED_TABLES.CONTROL_DB.filter(x=>x!=='credit_gst_irp_registrations'),'CONTROL_DB','preflight'),'control_gst_irp_upgrade');
  assert.throws(()=>checkGstIrpTriggers(mockTriggers.filter(x=>x.name!=='trg_gst_irp_document_gate')),/trg_gst_irp_document_gate/);
+});
+
+test('production config retains consent, DND and both industry issuer bindings together',()=>{
+ const services=configuredPrivateServices([{binding:'EXISTING_SERVICE',service:'existing-service'}],{
+  AR3D_CONSENT_BINDING_READY:'true',
+  AR3D_DND_BINDING_READY:'true',
+  AR3D_NOTICE_BINDINGS_READY:'true'
+ });
+ assert.deepEqual(services,[
+  {binding:'EXISTING_SERVICE',service:'existing-service'},
+  {binding:'CALLING_CONSENT_SERVICE',service:'ar3d-calling-consent'},
+  {binding:'CALLING_DND_SERVICE',service:'ar3d-calling-dnd'},
+  {binding:'INDUSTRY_NOTICE_RECORD_SERVICE',service:'ar3d-calling-notice-record'},
+  {binding:'INDUSTRY_NOTICE_IDENTITY_SERVICE',service:'ar3d-calling-notice-identity'}
+ ]);
+ assert.equal(configuredPrivateServices(services,{
+  AR3D_CONSENT_BINDING_READY:'true',AR3D_DND_BINDING_READY:'true',AR3D_NOTICE_BINDINGS_READY:'true'
+ }).length,5,'reapplying the same settings is idempotent');
+ assert.throws(()=>configuredPrivateServices([{binding:'CALLING_DND_SERVICE',service:'wrong-service'}],{
+  AR3D_DND_BINDING_READY:'true'
+ }),/Conflicting private service binding/);
+ assert.throws(()=>configuredPrivateServices([{binding:'A',service:'same'},{binding:'B',service:'same'}],{}),/Unsafe duplicate/);
 });
