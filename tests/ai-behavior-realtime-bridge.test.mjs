@@ -198,7 +198,7 @@ test('grounded answer falls back to the exact approved FAQ audio when dynamic TT
   ttsRequestCount:1,ttsCharacters:32,ttsModel:'bulbul:v4-flash',ttsUsageUnknown:1
  })});
  await f.start();await f.begin();await f.played();await f.played();
- await f.final(0,'Where is the Metro City showroom located?');
+ await f.final(0,'Can you explain the showroom directions?');
  assert.equal(f.commits.length,1);assert.equal(f.clips.at(-1),'faq_1');
  assert.equal(f.bridge.snapshot().metrics.ttsRequests,1);
  assert.equal(f.bridge.snapshot().metrics.ttsUsageUnknown,1);
