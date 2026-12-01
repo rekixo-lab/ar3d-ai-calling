@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeBehaviorAnswer,matchBehaviorKnowledge,behaviorStopRequested,safeBehaviorKnowledgeAlias,behaviorDirectHumanRequest} from '../src/ai-behavior-language.mjs';
+import {normalizeBehaviorAnswer,matchBehaviorKnowledge,matchBehaviorKnowledgeTurn,behaviorStopRequested,safeBehaviorKnowledgeAlias,behaviorDirectHumanRequest} from '../src/ai-behavior-language.mjs';
 import {transcribeSarvamRecordedAnswer} from '../src/scripted-speech.mjs';
 const q=type=>({type,choices:[]});
 test('natural Indian spoken quantities are canonical only when unambiguous',()=>{
@@ -119,4 +119,33 @@ test('multilingual direct assistance is recognized only as unambiguous whole-utt
  for(const s of ['Could you call me back tomorrow?','मुझे कल फोन कीजिए','mujhe baad mein phone karo'])assert.equal(behaviorDirectHumanRequest(s),'callback',s);
  for(const s of ['Do not connect me to a human','मुझे एजेंट से बात नहीं करनी है','agent se baat nahi karni hai','call me back or send a message','If available connect me to an agent']){assert.equal(behaviorDirectHumanRequest(s),null,s);assert.equal(normalizeBehaviorAnswer(q('text'),s),null,s)}
  assert.equal(behaviorDirectHumanRequest('Do not call me again. Could you call me back?'),null);
+});
+
+test('compound FAQ resolves exact reviewed context in speech order, never a guessed topic or partial reply',()=>{
+ const faq=[
+  {question:'Where is Alpha?',answer:'Durg',context:{topic:'alpha',followUps:[]}},
+  {question:'What is the size of Alpha?',answer:'1000 square feet',context:{topic:'alpha',followUps:['What is its size?','और इसका साइज?']}},
+  {question:'Where is Beta?',answer:'Bhilai',context:{topic:'beta',followUps:[]}},
+  {question:'What is the size of Beta?',answer:'2000 square feet',context:{topic:'beta',followUps:['What is its size?','और इसका साइज?']}}
+ ];
+ for(const [phrase,want] of [
+  ['Where is Alpha? And what is its size?',[0,1]],
+  ['Where is Beta? और इसका साइज?',[2,3]],
+  ['Where is Alpha? Where is Beta? What is its size?',[0,2,3]],
+  ['Where is Alpha और इसका साइज?',[0,1]]
+ ])assert.deepEqual(matchBehaviorKnowledgeTurn(faq,phrase),want,phrase);
+ for(const phrase of ['What is its size? Where is Alpha?','Where is Alpha? What is its price?','Where is Alpha? What is its size? What is its size?','Where is Alpha? What is its size? Do not call me.'])
+  assert.deepEqual(matchBehaviorKnowledgeTurn(faq,phrase),[],phrase);
+ const ambiguous=[...faq,{question:'Alpha other size?',answer:'Conflicting',context:{topic:'alpha',followUps:['What is its size?']}}];
+ assert.deepEqual(matchBehaviorKnowledgeTurn(ambiguous,'Where is Alpha? What is its size?'),[]);
+ const conflict=[...faq,{question:'What is its size?',answer:'Other',context:{topic:'beta',followUps:['और इसका साइज?']}}];
+ assert.deepEqual(matchBehaviorKnowledgeTurn(conflict,'Where is Beta? और इसका साइज?'),[]);
+});
+test('recognize explicit suppression in English, Hindi and Hinglish without treating an ordinary callback/refusal as opt-out',()=>{
+ for(const s of ['Please take me off your calling list.','I don’t want any more calls.','Never contact me again.','आगे से मेरे नंबर पर फोन न करें।','मुझे दोबारा फ़ोन ना करें।','mujhe dobara call na karein','mera number calling list se hata do']){
+  assert.equal(behaviorStopRequested(s),true,s);
+  assert.equal(safeBehaviorKnowledgeAlias(s),false,s);
+  assert.equal(normalizeBehaviorAnswer(q('text'),s),null,s);
+ }
+ for(const s of ['Please call me later','Not interested','मुझे अभी बात नहीं करनी','मुझे कॉल नहीं आया','mujhe call nahi aaya','क्या आप मुझे फोन करेंगे?'])assert.equal(behaviorStopRequested(s),false,s);
 });
