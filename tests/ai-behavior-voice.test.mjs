@@ -506,11 +506,7 @@ async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,custom
  if(selected.maxSeconds===90)assert.equal((await jobReq(f,reviewData(v,pack))).status,409);
  const r=await expect(await jobReq(f,reviewData(v,pack,{maxSeconds})),201),id=r.jobIds[0];
  assert.equal((await jobReq(f,{action:'start',jobIds:[id],confirmDialing:true},clientActor,now+1000)).status,409);
- Object.assign(f.env,{
-  AR3D_PLIVO_BUDGET_CURRENCY:'INR',AR3D_PLIVO_BUDGET_CEILING_MICROS:'100000000',AR3D_PLIVO_BUDGET_PULSE_MICROS:'224200',
-  AR3D_SARVAM_BUDGET_CURRENCY:'INR',AR3D_SARVAM_BUDGET_CEILING_MICROS:'100000000',
-  AR3D_SARVAM_BUDGET_PULSE_MICROS:customConfig.voice.groundedRepliesVersion===1?'3100000':'306800'
- });
+ f.env.AR3D_SARVAM_BUDGET_PULSE_MICROS=customConfig.voice.groundedRepliesVersion===1?'3100000':'306800';
  await releaseJob(f,id);
  assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
  assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async(url,o)=>{
@@ -932,6 +928,7 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
    assert.fail('unexpected grounded voice provider request '+url);
   };
   const stream=await liveFixture(f,undefined,{maxSeconds:90,customConfig,fetcherOverride});
+  await stream.next(); // acknowledge the reviewed system_more prompt before sending the answer
   const before=stream.checkpoint();
   stream.sendSarvam('transcript.final',{utterance_idx:0,text:'What can you tell about the showroom?'});
   await until(()=>stream.checkpoint()!==before,'grounded generated voice checkpoint');
