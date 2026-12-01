@@ -76,7 +76,8 @@ test('MFA Super Admin sees nonsecret configuration checks and honest launch bloc
     pack.optionalRepeat,pack.ready]),[['hi',11,11,'present',true],['en',11,11,'present',true]]);
   assert.ok(data.audioPacks.every(pack=>pack.scope==='internal_pilot'));
   assert.ok(audioHeads.every(key=>key.startsWith('scripted-phone-pilot/')));
-  assert.ok(data.engineering.some(x=>x.id==='open_conversation'&&x.ready===true));
+  assert.ok(data.engineering.some(x=>x.id==='grounded_voice_replies'&&x.ready===true));
+  assert.ok(data.engineering.some(x=>x.id==='open_conversation'&&x.ready===false));
   assert.equal(data.commercialControls.groundedVoiceRepliesImplemented,true);
   assert.equal(data.commercialControls.groundedVoiceRepliesReady,false,'separate conversation key and written funding approval are absent');
   assert.equal(data.setupActions.find(x=>x.id==='semantic_faq').ready,false);
