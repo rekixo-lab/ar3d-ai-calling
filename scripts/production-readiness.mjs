@@ -3,7 +3,8 @@
 import {readFileSync,appendFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {getCredentials,inspectCloudflare,verifiedSchemaState} from './main-cloudflare.mjs';
-import {privateDeploymentSecrets,privateDeploymentPlan} from './prepare-private-worker-deploy.mjs';
+import {privateDeploymentSecrets,privateDeploymentPlan,assertIndependentAuthorityCredentials} from './prepare-private-worker-deploy.mjs';
+import {auditPrivateWorkerRoutes} from './private-worker-route-audit.mjs';
 import {verifyPrivateWorkerServices} from './verify-private-worker-services.mjs';
 import {backupCredentialReuse,backupKeyValid} from './backup-configuration.mjs';
 const kinds=['consent','dnd','notice-record','notice-identity','gst-irp'];
@@ -25,10 +26,14 @@ export function configurationInventory(env,now=Date.now()){
  }
  // Check distinct authority secrets across every configured group, not just
  // the group selected in a deployment; never expose the conflicting values.
- if(kinds.every(k=>rows.find(r=>r.name===privateName(k))?.status==='valid format')){
-  try{privateDeploymentPlan('all',env,now);add('Independent authority credential set','valid')}
-  catch{add('Independent authority credential set','invalid or reused')}
- }else add('Independent authority credential set','not verified');
+ try{
+  const candidates=[];
+  for(const kind of kinds){try{candidates.push({kind,secrets:privateDeploymentSecrets(kind,env[privateName(kind)],0)})}catch{}}
+  assertIndependentAuthorityCredentials(candidates);
+  if(kinds.every(k=>rows.find(r=>r.name===privateName(k))?.status==='valid format')){
+   privateDeploymentPlan('all',env,now);add('Independent authority credential set','valid');
+  }else add('Independent authority credential set','not verified');
+ }catch{add('Independent authority credential set','invalid or reused')}
  for(const k of bindingFlags)add(k,env[k]==='true'?'configured (not provider approval)':'not configured');
  add('AR3D_GST_IRP_ENABLED',env.AR3D_GST_IRP_ENABLED==='approved'?'operator marked approved':'not marked approved');
  for(const k of backup){
@@ -40,7 +45,7 @@ export function configurationInventory(env,now=Date.now()){
  add('AR3D_BACKUP_R2_BUCKET',!present(bucket)?'missing':/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)&&bucket!=='ar3d-calling-recordings'?'valid format':'invalid format');
  return rows;
 }
-export async function readinessReport(env,{now=Date.now(),inspect=inspectCloudflare,verify=verifyPrivateWorkerServices,template}={}){
+export async function readinessReport(env,{now=Date.now(),inspect=inspectCloudflare,verify=verifyPrivateWorkerServices,auditRoutes=auditPrivateWorkerRoutes,template}={}){
  const rows=configurationInventory(env,now);
  const add=(name,status)=>rows.push({name,status});
  let credentials;
@@ -57,7 +62,13 @@ export async function readinessReport(env,{now=Date.now(),inspect=inspectCloudfl
    try{await verify({accountId:credentials.account,token:credentials.token,env:{[flag]:'true'}});add(flag+' private Worker presence','verified')}
    catch{add(flag+' private Worker presence','not verified')}
   }
+  try{
+   const audit=await auditRoutes({accountId:credentials.account,token:credentials.token});
+   const status=audit.exposed.length?'public route detected':audit.complete?'no matching routes in visible zones':'not verified';
+   add('Private Worker routes in token-visible zones',status);
+  }catch{add('Private Worker routes in token-visible zones','not verified')}
  }else{
+  add('Private Worker routes in token-visible zones','not verified');
   add('Production database and R2 identity/schema','not verified');
   for(const flag of bindingFlags)add(flag+' private Worker presence','not verified');
  }
@@ -68,7 +79,7 @@ export async function readinessReport(env,{now=Date.now(),inspect=inspectCloudfl
  return rows;
 }
 export function renderReadiness(rows){
- return ['## Production readiness — configuration and read-only checks','','| Check | Result |','|---|---|',...rows.map(r=>'| '+r.name+' | '+r.status+' |'),'','Values are never displayed. Private Worker verification checks script existence, disabled workers.dev/preview URLs, and absence of custom domains. Zone-level route inventory and provider authorization still require independent acceptance.','Manual action: fill missing/invalid entries in the production environment, obtain real provider acceptance, and run the guarded deployment.','Backup/restore evidence is reported by the separate acceptance jobs when requested.'].join('\n')+'\n';
+ return ['## Production readiness — configuration and read-only checks','','| Check | Result |','|---|---|',...rows.map(r=>'| '+r.name+' | '+r.status+' |'),'','Values are never displayed. Private Worker verification checks script existence, disabled workers.dev/preview URLs, and absence of custom domains. Zone route checks cover only zones visible to the current token; verify token scope and all inaccessible zones independently. Provider authorization still requires independent acceptance.','Manual action: fill missing/invalid entries in the production environment, obtain real provider acceptance, and run the guarded deployment.','Backup/restore evidence is reported by the separate acceptance jobs when requested.'].join('\n')+'\n';
 }
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
  try{
@@ -77,6 +88,6 @@ if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
   const report=renderReadiness(rows);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,report);
   console.log(report);
-  if(rows.some(r=>['missing','invalid format','invalid format or expired','invalid or missing','invalid or reused','not configured','not verified','migration or initialization needed'].includes(r.status)))process.exitCode=1;
+  if(rows.some(r=>['missing','invalid format','invalid format or expired','invalid or missing','invalid or reused','not configured','not verified','migration or initialization needed','public route detected'].includes(r.status)))process.exitCode=1;
  }catch{console.error('Production readiness inspection failed. No secret values or provider details emitted.');process.exitCode=1}
 }
