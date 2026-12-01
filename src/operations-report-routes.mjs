@@ -64,7 +64,7 @@ export async function handleOperationsReportRequest(req,env,user){
    if(!Number.isSafeInteger(n)||n<0)throw Error('invalid operations counter');
    return n;
   };
-  const allCalling=await readAllCallingReport(db,tid,totals(jobs.results,JOB_STATES),member.storage_mode);
+  const allCalling=await readAllCallingReport(db,tid,totals(jobs.results,JOB_STATES),member.storage_mode,now);
   const runs=totals(campaigns.results,RUN_STATES),
     v=totals(visits.results,VISIT_STATES),
     j=totals(jobs.results,JOB_STATES);
@@ -81,11 +81,11 @@ export async function handleOperationsReportRequest(req,env,user){
     openMinuteHolds:number(holds.held),oldestHeldAt:holds.oldestHeldAt},
    recentActivity:{auditEvents:number(audit?.total),
     simulatedCrmAutoSaves:number(audit?.simulatedSaved),optOutEvents:number(audit?.optOuts)},
-   providerReview:{needsManualReconciliation:allCalling.totals.unknown>0,unknownJobs:allCalling.totals.unknown,
+   providerReview:{needsManualReconciliation:allCalling.totals.unknown>0||(allCalling.staffHandoffs?.reviewDue??0)>0,unknownJobs:allCalling.totals.unknown,staffLegsReviewDue:allCalling.staffHandoffs?.reviewDue??null,
     inFlightJobs:allCalling.totals.inFlight,receiptPending:allCalling.totals.receiptPending,releasePending:allCalling.totals.releasePending,
     notice:allCalling.totals.unknown>0?
      'Unknown provider outcome: operator must reconcile before any new call. No automatic retry.':
-     'No unknown outcomes recorded in the covered engines. In-flight attempts and pending receipts still require verified completion.'},
+     (allCalling.staffHandoffs?.reviewDue??0)>0?'Staff leg evidence or opt-out recovery requires review. Do not retry a staff Dial or release an unverified hold.':'No unknown outcomes recorded in the covered engines. In-flight attempts and pending receipts still require verified completion.'},
    paidUsageVerified:false,customerCallsStartedByReport:0,crmWritesByReport:0,
    notice:'Read-only per-company CRM counts, not proof of delivered calls, provider minutes or charges.'
   });
@@ -112,11 +112,11 @@ const finish=v=>{
 };
 const legacyMap={queued:'queued',reserved:'inFlight',submitted:'inFlight',completed:'legacyCompleted',failed:'failed',blocked:'blocked',unknown:'unknown'};
 const modernMap={reviewed:'awaitingApproval',authorized:'queued',claiming:'inFlight',funded:'inFlight',claimed:'inFlight',posting:'inFlight',submitted:'inFlight',unknown:'unknown',no_post:'releasePending',not_submitted:'closedWithoutCall',blocked:'blocked',revoked:'closedWithoutCall',receipt:'receiptPending',settled:'settled'};
-export async function readAllCallingReport(db,tid,legacy,storageMode='shared'){
- if(!id.test(tid)||!['shared','dedicated'].includes(storageMode))throw Error('invalid report scope');
+export async function readAllCallingReport(db,tid,legacy,storageMode='shared',now=Date.now()){
+ if(!id.test(tid)||!['shared','dedicated'].includes(storageMode)||!Number.isSafeInteger(now)||now<0)throw Error('invalid report scope');
  const shared=storageMode==='shared',raw=Object.fromEntries((shared?engines:['property']).map(k=>[k,blank()]));
  for(const [state,bucket] of Object.entries(legacyMap))add(raw.property,bucket,legacy[state]);
- let openCustomFollowups=null;
+ let openCustomFollowups=null,staffHandoffs=null;
  if(shared){
   const {results}=await db.prepare(
    "SELECT 'custom' AS engine,state,COUNT(*) AS n FROM ai_behavior_call_jobs WHERE tenant_id=? GROUP BY state"+
@@ -125,6 +125,7 @@ export async function readAllCallingReport(db,tid,legacy,storageMode='shared'){
    " UNION ALL SELECT 'custom_followups' AS engine,'open' AS state,COUNT(*) AS n FROM ai_behavior_followups WHERE tenant_id=? AND state='open'"
   ).bind(tid,tid,tid,tid).all();
   openCustomFollowups=0;
+  staffHandoffs=await readStaffHandoffReport(db,tid,now);
   for(const row of results){
    const n=Number(row.n);
    if(row.engine==='custom_followups'&&row.state==='open'){
@@ -136,5 +137,15 @@ export async function readAllCallingReport(db,tid,legacy,storageMode='shared'){
   }
  }
  const sum=blank();for(const record of Object.values(raw))for(const k of buckets)add(sum,k,record[k]);
- return {coverage:shared?'shared_all_engines':'dedicated_legacy_only',byEngine:Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,finish(v)])),totals:finish(sum),openCustomFollowups};
+ return {coverage:shared?'shared_all_engines':'dedicated_legacy_only',byEngine:Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,finish(v)])),totals:finish(sum),openCustomFollowups,staffHandoffs};
+}
+
+// Staff legs are independently funded attempts, not additional customer
+// contacts or completed customer conversations. Count them separately.
+export async function readStaffHandoffReport(db,tid,now=Date.now()){
+ if(!id.test(tid)||!Number.isSafeInteger(now)||now<0)throw Error('invalid staff report scope');
+ const row=await db.prepare("SELECT COUNT(*) AS total,COALESCE(SUM(state='claiming'),0) AS claiming,COALESCE(SUM(state='offered'),0) AS offered,COALESCE(SUM(state='unused'),0) AS unused,COALESCE(SUM(state='receipt'),0) AS receipt,COALESCE(SUM(state='settled'),0) AS settled,COALESCE(SUM(state='released'),0) AS released,COALESCE(SUM(optout_at IS NOT NULL AND optout_saved_at IS NULL),0) AS optOutPending,COALESCE(SUM((state IN('claiming','offered') AND deadline<=?-60000) OR state IN('unused','receipt') OR (optout_at IS NOT NULL AND optout_saved_at IS NULL)),0) AS reviewDue FROM ai_handoff_attempts WHERE tenant_id=?").bind(now,tid).first();
+ const states=['claiming','offered','unused','receipt','settled','released'],keys=['total',...states,'optOutPending','reviewDue'];
+ if(!row||keys.some(k=>!Number.isSafeInteger(row[k])||row[k]<0||row[k]>row.total)||states.reduce((n,k)=>n+row[k],0)!==row.total)throw Error('invalid staff report count');
+ return Object.fromEntries(keys.map(k=>[k,row[k]]));
 }

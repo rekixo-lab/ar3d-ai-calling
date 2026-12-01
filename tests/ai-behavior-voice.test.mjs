@@ -1004,9 +1004,28 @@ test('signed customer transfer uses one funded reviewed staff leg and independen
   const {recoverHandoffAttempt}=await import('../src/ai-handoff-live.mjs');
   const latest=f.r.db.prepare('SELECT * FROM ai_handoff_attempts WHERE job_id=?').get(id);
   assert.equal(latest.staff_uuid,staff);
+  const {readAllCallingReport}=await import('../src/operations-report-routes.mjs');
+  const blank={queued:0,reserved:0,submitted:0,completed:0,failed:0,blocked:0,unknown:0};
+  const pending=await readAllCallingReport(f.env.CRM_DB,tid,blank,'shared',latest.deadline+61000);
+  assert.equal(pending.staffHandoffs.total,1);assert.equal(pending.staffHandoffs.reviewDue,1);
+  assert.equal(pending.totals.total,1,'staff legs must not double-count customer jobs');
   assert.equal(await recoverHandoffAttempt(f.env,latest,{now:now+110000,fetcher:async url=>url.endsWith('/'+staff+'/')?Response.json({call_uuid:staff,parent_call_uuid:callUuid,call_direction:'outbound',from_number:'918000000000',to_number:'919000000002',billed_duration:30,call_duration:10,total_amount:'0.01'}):syntheticCdr()}),'settled');
   assert.equal(f.c.db.prepare('SELECT charged_seconds FROM tenant_minute_holds WHERE job_id=?').get(a.id).charged_seconds,30);
   assert.equal((await recoverBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+111000,fetcher:syntheticCdr})).state,'settled');
   assert.equal(f.c.db.prepare('SELECT charged_seconds FROM tenant_minute_holds WHERE job_id=?').get(id).charged_seconds,60);
+  const report=await readAllCallingReport(f.env.CRM_DB,tid,blank,'shared',latest.deadline+61000);
+  assert.equal(report.staffHandoffs.settled,1);assert.equal(report.staffHandoffs.reviewDue,0);assert.equal(report.totals.total,1);
+  const adminGet=async(user=admin)=>expect(await handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs?tenantId='+tid),f.env,user,{now:now+112000}),200);
+  const before=(await adminGet()).jobs.find(j=>j.id===id);
+  const e=before.staffProviderEvidence;
+  assert.equal(e.reservationId,a.id);assert.equal(e.cdrVerified,true);assert.equal(e.cdrReportedAmount,'0.01');assert.equal(e.clientSettlementVerified,true);assert.equal(e.clientChargedSeconds,30);
+  assert.equal(e.cdrCurrencyVerified,false);assert.equal(e.plivo.actualMicros,null);assert.equal(e.speechGeneratedOnStaffLeg,false);
+  assert.equal(before.providerEvidence.clientChargedSeconds,60);
+  assert.equal(Object.hasOwn((await adminGet(clientActor)).jobs.find(j=>j.id===id),'staffProviderEvidence'),false);
+  f.c.db.prepare("INSERT INTO provider_financial_journal(id,provider,currency,kind,amount_micros,evidence_ref,reason,actor,created_at) VALUES('synthetic-staff-cost','plivo','USD','expense',5000,'synthetic-staff-cdr-line','Synthetic fixture only','admin',?)").run(at);
+  assert.equal((await reconcileProviderCost(f.env.CONTROL_DB,{tenantId:tid,jobId:a.id,provider:'plivo',evidenceRef:'synthetic-staff-cdr-line',zeroCost:false},admin.id,now+112000)).ok,true);
+  const after=(await adminGet()).jobs.find(j=>j.id===id);
+  assert.equal(after.staffProviderEvidence.plivo.actualMicros,5000);assert.equal(after.providerEvidence.plivo.actualMicros,null);
+  for(const hidden of [staff,callUuid,'synthetic-staff-cdr-line','+919000000002'])assert.ok(!JSON.stringify(after.staffProviderEvidence).includes(hidden));
  }finally{f.close()}
 });
