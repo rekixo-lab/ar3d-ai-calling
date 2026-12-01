@@ -90,9 +90,9 @@ test('Salesforce instance URL is allowlisted and unique External ID schema is re
   globalThis.fetch=async(url,init)=>{
    assert.equal(url,'https://example.my.salesforce.com/services/data/v60.0/sobjects/Contact/describe');
    return Response.json({fields:[
-    {name:'AR3D_Lead_Id__c',externalId:true,unique:true,createable:true},
-    {name:'AR3D_Erased__c',createable:true},
-    {name:'FirstName',createable:true},{name:'LastName',createable:true},{name:'MobilePhone',createable:true}
+    {name:'AR3D_Lead_Id__c',externalId:true,unique:true,createable:true,updateable:true},
+    {name:'AR3D_Erased__c',createable:true,updateable:true},
+    {name:'FirstName',createable:true,updateable:true,nillable:true},{name:'LastName',createable:true,updateable:true,nillable:false},{name:'MobilePhone',createable:true,updateable:true,nillable:true}
    ]});
   };
   const tested=await json(await send(f,client,'POST',{action:'test'}),200);
@@ -108,7 +108,8 @@ test('Salesforce instance URL is allowlisted and unique External ID schema is re
   }});
   assert.equal(result.erased,1);
   assert.equal(sent.url,'https://example.my.salesforce.com/services/data/v60.0/sobjects/Contact/AR3D_Lead_Id__c/'+lead.id);
-  assert.deepEqual(sent.body,{AR3D_Lead_Id__c:lead.id,AR3D_Erased__c:true,FirstName:'',LastName:'',MobilePhone:''});
+  assert.deepEqual(sent.body,{AR3D_Lead_Id__c:lead.id,AR3D_Erased__c:true,FirstName:null,LastName:'Erased contact',MobilePhone:null});
+  assert.equal((await send(f,client,'POST',{action:'configure',provider:'salesforce',accessToken:'synthetic-salesforce-access-token-rotated',fields:['name','mobile'],instanceUrl:'https://other.my.salesforce.com',confirmDataTransfer:true})).status,409);
  }finally{globalThis.fetch=originalFetch;f.close()}
 });
 
@@ -139,5 +140,32 @@ test('erasure outbox retains only a tombstone event and never re-exports erased 
   assert.equal(props.ar3d_interest_status,'');assert.equal(props.ar3d_consent_status,'');assert.equal(props.ar3d_dnd_status,'');
   assert.equal(JSON.stringify(props).includes(lead.mobile_e164),false);
   assert.equal(JSON.stringify(props).includes('Fictional buyer'),false);
+ }finally{globalThis.fetch=originalFetch;f.close()}
+});
+
+test('erasure during a paused connector is recovered when verified synchronization resumes',async()=>{
+ const f=fixture(),originalFetch=globalThis.fetch;
+ try{
+  f.env.MFA_ENCRYPTION_KEY='synthetic-mfa-encryption-key-with-sufficient-length';
+  const client=await newSession(f.env.CONTROL_DB,'client');
+  await json(await send(f,client,'POST',config),201);
+  globalThis.fetch=async()=>Response.json({results:hubspotProperties});
+  await json(await send(f,client,'POST',{action:'test'}),200);
+  globalThis.fetch=originalFetch;
+  await json(await send(f,client,'POST',{action:'enable',confirmDataTransfer:true}),200);
+  await json(await send(f,client,'POST',{action:'backfill',confirmDataTransfer:true,limit:50}),200);
+  assert.equal((await runExternalCrmSync(f.env,{now:Date.now()+2000,fetcher:async()=>Response.json({results:[{id:'synthetic-contact'}]})})).delivered,1);
+  await json(await send(f,client,'POST',{action:'disable'}),200);
+  const lead=f.r.db.prepare('SELECT id,mobile_e164 FROM leads WHERE tenant_id=?').get(tid);
+  f.r.db.prepare("DELETE FROM call_campaign_candidates WHERE tenant_id=? AND lead_id=?").run(tid,lead.id);
+  f.r.db.prepare("INSERT INTO customer_erasure_receipts(tenant_id,lead_id,mobile_e164,case_ref,actor,erased_at) VALUES(?,?,?,'case-paused-erasure','admin',?)")
+   .run(tid,lead.id,lead.mobile_e164,new Date().toISOString());
+  assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM external_crm_outbox WHERE tenant_id=? AND event_type='lead.erased'").get(tid).n,0);
+  const resumed=await json(await send(f,client,'POST',{action:'enable',confirmDataTransfer:true}),200);
+  assert.equal(resumed.erasureRecoveryQueued,1);
+  let props;
+  const synced=await runExternalCrmSync(f.env,{now:Date.now()+2000,fetcher:async(url,init)=>{props=JSON.parse(init.body).inputs[0].properties;return Response.json({results:[{id:'synthetic-contact'}]})}});
+  assert.equal(synced.erased,1);assert.equal(props.ar3d_erased,'true');assert.equal(props.firstname,'');assert.equal(props.lastname,'');
+  assert.equal((await json(await send(f,client,'POST',{action:'recover-erasure',confirmCleanup:true}),200)).queued,0);
  }finally{globalThis.fetch=originalFetch;f.close()}
 });

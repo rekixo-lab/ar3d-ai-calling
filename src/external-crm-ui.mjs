@@ -65,12 +65,19 @@ function externalCrmConnectorPanel(tenantId,content,role){
   catch(e){asError(e)}
   finally{backfill.disabled=false}
  },true);
+ const recoverErasure=btn('Recover pending CRM erasure cleanup',async()=>{
+  if(!confirm('Queue up to 50 previously exported erased-contact tombstones for cleanup in this connected CRM? No live contact details will be exported.'))return;
+  recoverErasure.disabled=true;
+  try{const result=await api('/v1/human/crm-connectors','POST',{tenantId,action:'recover-erasure',confirmCleanup:true});await refresh();status.textContent=result.queued+' erasure cleanup record(s) queued.'}
+  catch(e){asError(e)}
+  finally{recoverErasure.disabled=false}
+ },true);
  async function refresh(){
   const result=await api('/v1/human/crm-connectors?'+new URLSearchParams({tenantId}));
   const c=result.connector;
   summary.replaceChildren();
   if(!c){
-   test.hidden=true;enable.hidden=true;disable.hidden=true;backfill.hidden=true;
+   test.hidden=true;enable.hidden=true;disable.hidden=true;backfill.hidden=true;recoverErasure.hidden=true;
    status.textContent='No external CRM connector configured.';
    summary.append(node('p',{class:'muted',text:'Configure a provider below. Sync remains off until a successful schema test and explicit enable action.'}));
   }else{
@@ -79,9 +86,9 @@ function externalCrmConnectorPanel(tenantId,content,role){
     node('p',{class:'muted',text:'Selected fields: '+c.fields.join(', ')}),
     node('p',{class:'muted',text:'Outbox: '+Object.entries(result.outbox||{}).map(([k,v])=>k+' '+v).join(' · ')||'empty'}));
    test.hidden=!editable;enable.hidden=!editable||c.state==='enabled'||c.testState!=='verified';disable.hidden=!editable||c.state!=='enabled';
-   backfill.hidden=!editable||c.state!=='enabled';
+   backfill.hidden=!editable||c.state!=='enabled';recoverErasure.hidden=!editable||c.state!=='enabled';
   }
-  if(!editable){configure.hidden=true;test.hidden=true;enable.hidden=true;disable.hidden=true;backfill.hidden=true}
+  if(!editable){configure.hidden=true;test.hidden=true;enable.hidden=true;disable.hidden=true;backfill.hidden=true;recoverErasure.hidden=true}
  }
  provider.addEventListener('change',()=>{instanceLabel.hidden=provider.value!=='salesforce';providerHelp.textContent=provider.value==='hubspot'?'HubSpot: create a unique contact property ar3d_lead_id, ar3d_erased, and the selected custom properties before testing.':'Salesforce: create unique External ID Contact field AR3D_Lead_Id__c, AR3D_Erased__c and the selected custom fields before testing.'});
  instanceLabel.hidden=true;
@@ -89,7 +96,7 @@ function externalCrmConnectorPanel(tenantId,content,role){
  card.append(summary,status);
  if(editable)card.append(title('Connect an external CRM','h4'),lab('Provider',provider),lab('Access token (stored encrypted)',token),instanceLabel,
   title('Fields allowed for transfer','h4'),node('p',{class:'muted',text:'Lead ID is always sent as the stable external key. Select only the additional fields this client authorizes.'}),fieldBox,providerHelp,
-  div('formrow',configure,test,enable,disable,backfill));
+  div('formrow',configure,test,enable,disable,backfill,recoverErasure));
  content.append(card);
  refresh().catch(e=>{status.textContent='External CRM status unavailable.';asError(e)});
 }
