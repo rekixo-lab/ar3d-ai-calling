@@ -159,3 +159,21 @@ test('property knowledge revisions are immutable configuration pins and conflict
  for(const propertySource of [{...pin,revision:0},{...pin,propertyId:'other'}, {...pin,extra:1}])assert.throws(()=>validateBehaviorConfig({...raw,faq:[{...raw.faq[0],propertySource}]}),/invalid_behavior_faq_property_source/);
  assert.throws(()=>validateBehaviorConfig({...raw,faq:[raw.faq[0],{question:'What is the size of Alpha?',answer:'1000 square feet',propertySource:{...pin,revision:3}}]}),/invalid_behavior_faq_property_source_conflict/);
 });
+
+test('grounded natural replies require live audio, explicit company consent and separately funded semantic FAQ configuration',()=>{
+ const raw=config({mode:'conversational',questions:[],faq:[{question:'Where is the Metro City showroom?',answer:'The Metro City showroom is located at 10 Market Road.',retrievalVersion:3}],
+  voice:{delivery:'live',speaker:'default',style:'friendly',pace:.95,pauseMs:450,bargeIn:true,streamAudio:'mulaw8k',
+   consentCompany:'Example Client',streamConsentVersion:1,semanticVersion:1,groundedRepliesVersion:1}});
+ assert.deepEqual(validateBehaviorConfig(raw),raw);
+ for(const voice of [
+  {...raw.voice,semanticVersion:undefined},
+  {...raw.voice,streamConsentVersion:undefined},
+  {...raw.voice,consentCompany:undefined},
+  {...raw.voice,streamAudio:undefined},
+  {...raw.voice,delivery:'hybrid'},
+  {...raw.voice,groundedRepliesVersion:2}
+ ]){
+  const value={...raw,voice:Object.fromEntries(Object.entries(voice).filter(([,v])=>v!==undefined))};
+  assert.throws(()=>validateBehaviorConfig(value),/invalid_behavior_/);
+ }
+});

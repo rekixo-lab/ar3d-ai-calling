@@ -64,7 +64,7 @@ export async function fundBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Date.no
  let j=await behaviorJob(db,tid,id);
  if(!j||j.state!=='authorized'||j.release_expires_at<=now+behaviorDeadline(j))return state('release_unavailable');
  const approved=await currentBehaviorJob(env,j,now,{latest:true});
- if(!approved||realtimeBehaviorPack(approved.pack)&&!realtimeBudgetOkay(moneyBudgetConfig(env)))return state('release_unavailable');
+ if(!approved||realtimeBehaviorPack(approved.pack)&&!realtimeBudgetOkay(moneyBudgetConfig(env),approved.pack))return state('release_unavailable');
  const settings=await dispatchSettings(env),stamp=clock(),liveCap=realtimeBehaviorPack(approved.pack)?Math.min(realtimeConcurrencyLimit(env),settings.maxConcurrent):settings.maxConcurrent;
  if(!inCallingWindow(stamp)||j.release_expires_at<=stamp+behaviorDeadline(j))return state('release_unavailable');
  const claim=await db.prepare("UPDATE ai_behavior_call_jobs SET state='claiming',claimed_at=?,updated_at=? WHERE tenant_id=? AND id=? AND state='authorized' AND updated_at=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<? AND "+sharedCapacityCount+"<? AND NOT EXISTS(SELECT 1 FROM ("+commercialCapacityRows+") occupied WHERE occupied.tenant_id=ai_behavior_call_jobs.tenant_id AND occupied.lead_id=ai_behavior_call_jobs.lead_id)").bind(stamp,stamp,tid,id,j.updated_at,stamp+behaviorDeadline(j),tid,tid,Math.min(liveCap,settings.maxPerCompany),liveCap).run();

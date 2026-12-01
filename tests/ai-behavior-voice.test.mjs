@@ -10,7 +10,7 @@ import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
 import {behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit} from '../src/ai-behavior-jobs-common.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
 import {handleAiBehaviorVoiceRequest,readApprovedBehaviorPack,readPinnedBehaviorPrompt} from '../src/ai-behavior-voice-routes.mjs';
-import {behaviorVoicePlan,sarvamSpeechRequest} from '../src/ai-behavior-voice-plan.mjs';
+import {behaviorVoicePlan,sarvamSpeechRequest,speechEstimateMicros} from '../src/ai-behavior-voice-plan.mjs';
 import {telephonyAudioPreview,telephonyAudioFromWav} from '../src/ai-behavior-telephony-audio.mjs';
 import {syncManualBalance,readManualBalances} from '../src/manual-provider-balances.mjs';
 import {resolveFundingEnv,resolvedFunding} from '../src/provider-funding.mjs';
@@ -491,7 +491,7 @@ function streamRequest(f,url,{valid=true,signWss=false}={}){
 async function approvedLivePack(f,recognitionKeyterms=undefined,customConfig=liveConfig){
  const v=await create(f,recognitionKeyterms===undefined?customConfig:{...customConfig,voice:{...customConfig.voice,recognitionKeyterms}}),status=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
  const intro=status.prompts.find(p=>p.id==='system_consent');
- assert.match(intro.text,/लाइव सर्वम ए आई/);assert.match(intro.text,/जब ए आई बोल रही हो/);
+ assert.match(intro.text,/सर्वम ए आई/);assert.match(intro.text,/आवाज़/);
  const wav=telephonyAudioPreview(syntheticMulaw),headers={headers:{'x-behavior-digest':v.digest,'content-type':'audio/wav'}};
  for(const p of status.prompts){
   const st=await expect(await call(f,v,'/prompts/'+p.id+'/upload','POST',wav,admin,headers),201);
@@ -499,14 +499,14 @@ async function approvedLivePack(f,recognitionKeyterms=undefined,customConfig=liv
  }
  return {v,pack:await readApprovedBehaviorPack(f.env,{tenantId:tid,agentId:v.id,revision:v.revision})};
 }
-async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,customConfig=liveConfig}={}){
+async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,customConfig=liveConfig,fetcherOverride=null}={}){
  setupCallFixture(f);const {v,pack}=await approvedLivePack(f,recognitionKeyterms,customConfig);
  const selected=await expect(await jobReq(f,{action:'pack',agentId:v.id,revision:v.revision}),200);
  assert.equal(selected.deliveryMode,'realtime');assert.equal(selected.maxSeconds,behaviorRealtimePolicy(f.env).maxSeconds);assert.equal(selected.realtimeSharedSlots,realtimeConcurrencyLimit(f.env));
  if(selected.maxSeconds===90)assert.equal((await jobReq(f,reviewData(v,pack))).status,409);
  const r=await expect(await jobReq(f,reviewData(v,pack,{maxSeconds})),201),id=r.jobIds[0];
  assert.equal((await jobReq(f,{action:'start',jobIds:[id],confirmDialing:true},clientActor,now+1000)).status,409);
- f.env.AR3D_SARVAM_BUDGET_PULSE_MICROS='306800';
+ f.env.AR3D_SARVAM_BUDGET_PULSE_MICROS=customConfig.voice.groundedRepliesVersion===1?'3100000':'306800';
  await releaseJob(f,id);
  assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
  assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async(url,o)=>{
@@ -531,7 +531,9 @@ async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,custom
  const phone={authId:f.env.PLIVO_AUTH_ID,token:f.env.PLIVO_AUTH_TOKEN,caller:f.env.AR3D_PLIVO_CALLER_NUMBER,origin};
  const opts={now:clock,clock:()=>clock,finishOptOut:finishCampaignOptOut,makePair:()=>[{},plivo],upgrade:()=>({status:101}),
   schedule:fn=>{tick=fn;return 1},unschedule:()=>{tick=null},fetcher:async(u,o)=>{
-   requests++;assert.match(u,/^https:\/\/api\.sarvam\.ai\/speech-to-text-realtime\/ws\?/);
+   requests++;
+   if(fetcherOverride)return fetcherOverride(u,o,{sarvam,plivo});
+   assert.match(u,/^https:\/\/api\.sarvam\.ai\/speech-to-text-realtime\/ws\?/);
    assert.equal(o.headers.Upgrade,'websocket');assert.equal(o.headers['api-subscription-key'],f.env.SARVAM_API_KEY);
    const hints=new URL(u).searchParams.get('keyterms');assert.deepEqual(hints===null?undefined:JSON.parse(hints),recognitionKeyterms);
    return {status:101,webSocket:sarvam}
@@ -867,5 +869,86 @@ test('Super Admin sees configuration readiness reasons without exposing credenti
   f.env.AR3D_REALTIME_REVIEWED_STREAM_SLOTS='10';f.env.AR3D_REALTIME_EXTENDED_APPROVED='approved';f.env.AR3D_DISPATCH_QUERY_BUDGET='400';
   const configured=await get();assert.equal(configured.readiness.realtimeMaxSeconds,600);assert.equal(configured.readiness.configuredSharedSlots,10);assert.equal(configured.readiness.providerAccountLiveVerified,false);
   assert.equal(JSON.stringify(configured.readiness).includes(key),false);
+ }finally{f.close()}
+});
+
+test('grounded live reply consent is explicit and dynamic speech uses the same reviewed voice and 8 kHz telephony codec',async()=>{
+ const c={...config,mode:'conversational',questions:[],faq:[{question:'Where is the showroom located?',answer:'The showroom is located at 10 Market Road.',retrievalVersion:3}],
+  voice:{delivery:'live',speaker:'default',style:'friendly',pace:.95,pauseMs:450,bargeIn:true,streamAudio:'mulaw8k',
+   consentCompany:'Demo Company',streamConsentVersion:1,semanticVersion:1,groundedRepliesVersion:1}};
+ const p=await behaviorVoicePlan(c);
+ assert.equal(p.prompts[0].id,'system_consent');
+ assert.match(p.prompts[0].text,/approved public information/);
+ assert.match(p.prompts[0].text,/Press 1 to consent or 2 to opt out/);
+ const voice=p.voice,text='The showroom is at 10 Market Road.';
+ const request=sarvamSpeechRequest({text,estimatedMicros:speechEstimateMicros(text,voice.model)},voice);
+ assert.equal(request.model,'bulbul:v4-flash');
+ assert.equal(request.speaker,voice.speaker);
+ assert.equal(request.output_audio_codec,'mulaw');
+ assert.equal(request.speech_sample_rate,8000);
+ assert.equal(request.text,text);
+ const {groundedRepliesVersion,...legacyVoice}=c.voice;
+ const oldSemantic=await behaviorVoicePlan({...c,voice:legacyVoice});
+ assert.match(oldSemantic.prompts[0].text,/selected public questions to find reviewed answers/);
+});
+
+test('funded grounded conversation generates one approved-FAQ paraphrase, synthesizes the selected voice and meters live TTS',async()=>{
+ const f=fixture();try{
+  f.env.SARVAM_CONVERSATION_API_KEY='synthetic-dedicated-model-key';
+  f.env.AR3D_SEMANTIC_CONVERSATION_ENABLED='approved';
+  f.env.AR3D_SEMANTIC_DAILY_MAX='10';
+  f.env.AR3D_SEMANTIC_FUNDING_APPROVAL_REFERENCE='Synthetic grounded reply funding approval';
+  f.env.AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL=new Date(now+60000).toISOString();
+  const answer='The showroom is at 10 Market Road.';
+  const customConfig={...liveConfig,mode:'conversational',questions:[],
+   faq:[{question:'Where is the showroom located?',answer:'The showroom is at 10 Market Road.',retrievalVersion:3}],
+   voice:{...liveConfig.voice,semanticVersion:1,groundedRepliesVersion:1}};
+  const plan=await behaviorVoicePlan(customConfig);
+  const disclosure=plan.prompts.find(x=>x.id==='system_consent')?.text||'';
+  assert.match(disclosure,/स्वीकृत सार्वजनिक जानकारी/);
+  assert.match(disclosure,/इसी आवाज़ में सुनाएगा/);
+  assert.match(disclosure,/ए आई के बोलते समय भी/);
+  let modelRequests=0,ttsRequests=0;
+  const fetcherOverride=async(url,options,{sarvam})=>{
+   if(url.includes('/speech-to-text-realtime/ws?'))return {status:101,webSocket:sarvam};
+   if(url==='https://api.sarvam.ai/v1/chat/completions'){
+    modelRequests++;assert.equal(options.headers['api-subscription-key'],f.env.SARVAM_CONVERSATION_API_KEY);
+    const body=JSON.parse(options.body);
+    assert.ok(body.messages[1].content.includes('showroom'));
+    assert.ok(body.messages[1].content.includes('The showroom is at 10 Market Road.'));
+    assert.ok(!options.body.includes(tid));
+    return Response.json({model:'sarvam-105b-conversations',usage:{prompt_tokens:44,completion_tokens:13,total_tokens:57},
+     choices:[{finish_reason:'stop',message:{content:JSON.stringify({kind:'answer',index:0,answer})}}]});
+   }
+   if(url==='https://api.sarvam.ai/text-to-speech/stream'){
+    ttsRequests++;assert.equal(options.headers['api-subscription-key'],f.env.SARVAM_API_KEY);
+    const body=JSON.parse(options.body);assert.equal(body.model,'bulbul:v4-flash');
+    assert.equal(body.output_audio_codec,'mulaw');assert.equal(body.speech_sample_rate,8000);assert.equal(body.text,answer);
+    return new Response(syntheticMulaw,{headers:{'content-type':'audio/mulaw'}});
+   }
+   assert.fail('unexpected grounded voice provider request '+url);
+  };
+  const stream=await liveFixture(f,undefined,{maxSeconds:90,customConfig,fetcherOverride});
+  stream.sendSarvam('vad.speech_start');
+  await until(()=>stream.plivo.sent.at(-1)?.event==='clearAudio','customer interrupts the reviewed FAQ prompt');
+  stream.sendPlivo('clearedAudio');
+  const before=stream.checkpoint();
+  stream.sendSarvam('transcript.final',{utterance_idx:0,text:'What can you tell about the showroom?'});
+  await until(()=>stream.checkpoint()!==before,'grounded generated voice checkpoint');
+  assert.equal(modelRequests,1);assert.equal(ttsRequests,1);
+  const generated=stream.plivo.sent.filter(x=>x.event==='playAudio');
+  assert.ok(generated.length>0);
+  assert.equal(generated.at(-1).media.contentType,'audio/x-mulaw');
+  assert.equal(generated.at(-1).media.sampleRate,8000);
+  assert.equal(stream.doc().phoneMeta.costMeterVersion,2);
+  stream.plivo.close();
+  await until(()=>stream.sarvam.sent.some(x=>x.event==='end'),'graceful Sarvam end request');
+  stream.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0});
+  await until(()=>stream.doc().phoneMeta.streamState==='finished','grounded voice usage persisted');
+  const meter=stream.doc().phoneMeta;
+  assert.equal(meter.llmRequests,1);assert.equal(meter.llmInputTokens,44);assert.equal(meter.llmOutputTokens,13);
+  assert.equal(meter.llmUsageUnknown,0);assert.equal(meter.ttsRequests,1);
+  assert.equal(meter.ttsV4FlashCharacters,Array.from(answer).length);
+  assert.equal(meter.ttsV3Characters,0);assert.equal(meter.ttsUsageUnknown,0);
  }finally{f.close()}
 });

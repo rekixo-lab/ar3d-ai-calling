@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.mjs';
-import {buildPlivoReadinessSnapshot} from '../src/launch-readiness-routes.mjs';
+import {buildPlivoReadinessSnapshot,productionSetupActions} from '../src/launch-readiness-routes.mjs';
 import {inspectScriptedPromptPack,inspectInternalPilotLead} from '../src/scripted-phone-pilot.mjs';
 import {fixture} from './helpers/calling-fixture.mjs';
 import {newSession,COOKIE} from '../src/human-auth.mjs';
@@ -64,7 +64,8 @@ test('MFA Super Admin sees nonsecret configuration checks and honest launch bloc
   assert.equal(data.kycStatusVerified,false);
   assert.equal(data.customerCallsAuthorizedByThisReport,false);
   assert.equal(data.liveCallAttempted,false);
-  assert.equal(data.realTimeConversationImplemented,false);
+  assert.equal(data.realTimeConversationImplemented,false,'unrestricted world-knowledge LLM remains intentionally unsupported');
+  assert.equal(data.groundedRealTimeConversationImplemented,true);
   assert.equal(data.scriptedCallingImplemented,true);
   assert.deepEqual(data.internalLead,{state:'lead_unavailable',ready:false});
   assert.equal(data.setupActions.find(x=>x.id==='recipient_match').ready,false);
@@ -75,7 +76,11 @@ test('MFA Super Admin sees nonsecret configuration checks and honest launch bloc
     pack.optionalRepeat,pack.ready]),[['hi',11,11,'present',true],['en',11,11,'present',true]]);
   assert.ok(data.audioPacks.every(pack=>pack.scope==='internal_pilot'));
   assert.ok(audioHeads.every(key=>key.startsWith('scripted-phone-pilot/')));
+  assert.ok(data.engineering.some(x=>x.id==='grounded_voice_replies'&&x.ready===true));
   assert.ok(data.engineering.some(x=>x.id==='open_conversation'&&x.ready===false));
+  assert.equal(data.commercialControls.groundedVoiceRepliesImplemented,true);
+  assert.equal(data.commercialControls.groundedVoiceRepliesReady,false,'separate conversation key and written funding approval are absent');
+  assert.equal(data.setupActions.find(x=>x.id==='semantic_faq').ready,false);
   for(const id of ['carrier_dnd','industry_notice_issuers','semantic_faq','razorpay_live','gst_irp_live',
     'backup_restore','custom_ai_acceptance','live_staff_transfer','independent_security_review'])
    assert.ok(data.setupActions.some(x=>x.id===id),id+' readiness action missing');
@@ -126,6 +131,30 @@ test('Readiness pure function cannot be coerced into a live or KYC-approved stat
  assert.equal(report.credentialsValidatedWithProvider,false);
  assert.equal(report.kycStatusVerified,false);
  assert.equal(report.engineering.filter(x=>!x.ready).length,4);
+});
+
+test('grounded natural voice readiness requires a distinct model key, reviewed speech, funding and bounded limits',()=>{
+ const now=Date.now();
+ const env={
+  SARVAM_API_KEY:'synthetic-speech-key-distinct',
+  SARVAM_CONVERSATION_API_KEY:'synthetic-conversation-key-distinct',
+  AR3D_SEMANTIC_CONVERSATION_ENABLED:'approved',
+  AR3D_SEMANTIC_FUNDING_APPROVAL_REFERENCE:'synthetic-written-funding-approval',
+  AR3D_SEMANTIC_DAILY_MAX:'10',
+  AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL:new Date(now+3600000).toISOString(),
+  AR3D_CAMPAIGN_SARVAM_DISCLOSURE:'approved',
+  AR3D_FUNDED_CAMPAIGN_DISPATCH:'approved',
+  AR3D_FUNDED_CUMULATIVE_SECONDS:'900',AR3D_PLIVO_FUNDED_CUMULATIVE_SECONDS:'900',AR3D_SARVAM_FUNDED_CUMULATIVE_SECONDS:'900',
+  AR3D_PLIVO_BUDGET_CURRENCY:'INR',AR3D_PLIVO_BUDGET_CEILING_MICROS:'100000000',AR3D_PLIVO_BUDGET_PULSE_MICROS:'224200',
+  AR3D_SARVAM_BUDGET_CURRENCY:'INR',AR3D_SARVAM_BUDGET_CEILING_MICROS:'100000000',AR3D_SARVAM_BUDGET_PULSE_MICROS:'3100000'
+ };
+ const report=buildPlivoReadinessSnapshot(env);
+ assert.equal(report.commercialControls.groundedVoiceRepliesImplemented,true);
+ assert.equal(report.commercialControls.groundedVoiceRepliesReady,true);
+ assert.equal(productionSetupActions(report).find(x=>x.id==='semantic_faq').ready,true);
+ assert.equal(buildPlivoReadinessSnapshot({...env,SARVAM_CONVERSATION_API_KEY:env.SARVAM_API_KEY}).commercialControls.groundedVoiceRepliesReady,false);
+ assert.equal(buildPlivoReadinessSnapshot({...env,AR3D_SEMANTIC_CONVERSATION_ENABLED:'disabled'}).commercialControls.groundedVoiceRepliesReady,false);
+ assert.equal(report.canClaimProductionReady,false,'grounded replies never imply telecom, KYC or live acceptance');
 });
 
 test('Read-only pack check distinguishes complete, missing, invalid and R2-outage recordings',async()=>{

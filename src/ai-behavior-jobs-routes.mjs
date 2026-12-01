@@ -108,10 +108,16 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    for(const j of rows.results){
     if(await behaviorReviewDigest(j)!==j.review_sha256)return err('review_or_setup_changed',409);
     const key=j.agent_id+':'+j.revision+':'+j.config_sha256+':'+j.manifest_sha256;
-    if(!packages.has(key)){if(packages.size>=5)return err('release_at_most_five_distinct_agent_versions',409);const p=await currentBehaviorPack(env,j,{latest:true});await assertCurrentPropertyKnowledge(db,tid,p.config);packages.set(key,realtimeBehaviorPack(p))}
-    if(packages.get(key)){
+    if(!packages.has(key)){
+     if(packages.size>=5)return err('release_at_most_five_distinct_agent_versions',409);
+     const pack=await currentBehaviorPack(env,j,{latest:true});
+     await assertCurrentPropertyKnowledge(db,tid,pack.config);
+     packages.set(key,pack);
+    }
+    const pack=packages.get(key);
+    if(realtimeBehaviorPack(pack)){
      if(!realtimeDurationAllowed(env,j.max_seconds))return err('behavior_realtime_duration_exceeds_reviewed_capacity',409);
-     if(!realtimeBudgetOkay(moneyBudgetConfig(ready.env)))return err('behavior_realtime_funding_rate_required',409);
+     if(!realtimeBudgetOkay(moneyBudgetConfig(ready.env),pack))return err('behavior_realtime_funding_rate_required',409);
     }
    }
    if(!await currentIndustryDispatchAuthorizer(c,user,tid,clock()))return err('forbidden',403);

@@ -38,8 +38,12 @@ export function buildPlivoReadinessSnapshot(env){
     typeof env?.RECORDINGS?.head==='function','Private R2 recording/prompt binding exists'],
   ['customerDispatchSwitch',env?.AR3D_SCRIPTED_CAMPAIGNS_ENABLED==='enabled','Customer campaign switch is enabled']
  ].map(([id,present,label])=>({id,configured:Boolean(present),label}));
+ const groundedVoiceRepliesReady=!!semanticFundingConfig(env||{})&&typeof env?.SARVAM_API_KEY==='string'&&Boolean(env.SARVAM_API_KEY.trim())&&
+  env?.AR3D_CAMPAIGN_SARVAM_DISCLOSURE==='approved'&&
+  ((env?.AR3D_FUNDED_CAMPAIGN_DISPATCH==='approved'||resolvedFunding(env)?.source==='manual_balance')&&fundingCap(env)!==null&&moneyBudgetConfig(env)!==null);
  const engineering=[
-  {id:'open_conversation',ready:false,label:'Unrestricted open-ended LLM conversation is not implemented. Reviewed custom AI supports bounded streaming, separately funded semantic FAQ selection and deterministic customer controls.'},
+  {id:'grounded_voice_replies',ready:true,label:'Grounded natural-language voice replies from approved public FAQs are implemented; model and speech funding readiness is reported separately.'},
+  {id:'open_conversation',ready:false,label:'Unrestricted world-knowledge conversation is intentionally unsupported; answers remain limited to reviewed public FAQs.'},
   {id:'provider_dnd',ready:typeof env?.CALLING_DND_SERVICE?.fetch==='function',label:'Private carrier suppression connector configured; each commercial call requires a fresh matching decision'},
   {id:'privacy_disaster_recovery',ready:false,label:'Current paired-schema and cross-database restore verification is implemented; production PII deletion, backup scheduling and a real restore drill are not signed off'},
   {id:'billing',ready:false,label:'Razorpay hosted payments, monthly renewals, immutable credit allocation, processed-refund recovery and GST document register are implemented. Live merchant settlement, chargeback reconciliation, funding and accepted call costs still require verification.'}
@@ -59,11 +63,12 @@ export function buildPlivoReadinessSnapshot(env){
   engineering,
   external,
   scriptedCallingImplemented:true,
-  realTimeConversationImplemented:false, // unrestricted open-ended LLM (legacy field)
+  realTimeConversationImplemented:false, // unrestricted world-knowledge LLM (legacy field)
+  groundedRealTimeConversationImplemented:true,
   boundedCustomRealtimeImplemented:true,
   customRealtime:{maxConfiguredSeconds:behaviorRealtimePolicy(env).maxSeconds,callingSwitchConfigured:behaviorCallsEnabled(env),liveAudioVerified:false,liveStaffTransferImplemented:false},
   billing:{gateway:'Razorpay',credentialsSyntacticallyConfigured:razorpayRecoveryConfigured(env),newCheckoutEnabled:razorpayCheckoutAvailable(env),recurringCheckoutConfigured:razorpayCheckoutAvailable(env)&&env.AR3D_RAZORPAY_SUBSCRIPTIONS_ENABLED==='true',automaticRefundRecoveryConfigured:env.AR3D_RAZORPAY_REFUND_RECOVERY_ENABLED==='true',recoveryQueueConfigured:typeof env.BEHAVIOR_TICKS?.send==='function',gstNumberingSwitchConfigured:env.AR3D_GST_DOCUMENTS_ENABLED==='true',merchantSettlementVerified:false,liveRenewalVerified:false,statutoryIssuanceVerified:false,gstIrpRegistrationImplemented:true,gstIrpConfigured:!!gstIrpConfig(env||{})},
-  commercialControls:{semanticSelectionImplemented:true,semanticFundingConfigured:!!semanticFundingConfig(env||{}),privateRecordIssuerAdapterImplemented:true,privateIdentityIssuerAdapterImplemented:true,consentIssuerBindingConfigured:typeof env?.CALLING_CONSENT_SERVICE?.fetch==='function',privateIssuerBindingsConfigured:typeof env?.INDUSTRY_NOTICE_RECORD_SERVICE?.fetch==='function'&&typeof env?.INDUSTRY_NOTICE_IDENTITY_SERVICE?.fetch==='function',privateIssuerKeyRegistryPresent:typeof env?.AR3D_NOTICE_ISSUER_KEYS_JSON==='string'&&env.AR3D_NOTICE_ISSUER_KEYS_JSON.length>0,carrierDndBindingConfigured:typeof env?.CALLING_DND_SERVICE?.fetch==='function',strictPairedRestoreImplemented:true,productionBackupVerified:false,independentSecurityReviewVerified:false},
+  commercialControls:{semanticSelectionImplemented:true,semanticFundingConfigured:!!semanticFundingConfig(env||{}),groundedVoiceRepliesImplemented:true,groundedVoiceRepliesReady,privateRecordIssuerAdapterImplemented:true,privateIdentityIssuerAdapterImplemented:true,consentIssuerBindingConfigured:typeof env?.CALLING_CONSENT_SERVICE?.fetch==='function',privateIssuerBindingsConfigured:typeof env?.INDUSTRY_NOTICE_RECORD_SERVICE?.fetch==='function'&&typeof env?.INDUSTRY_NOTICE_IDENTITY_SERVICE?.fetch==='function',privateIssuerKeyRegistryPresent:typeof env?.AR3D_NOTICE_ISSUER_KEYS_JSON==='string'&&env.AR3D_NOTICE_ISSUER_KEYS_JSON.length>0,carrierDndBindingConfigured:typeof env?.CALLING_DND_SERVICE?.fetch==='function',strictPairedRestoreImplemented:true,productionBackupVerified:false,independentSecurityReviewVerified:false},
   approvedLocalCallerBinding:env?.AR3D_PLIVO_CALLER_NUMBER==='+918065491333',
   productionOriginMatched:env?.AR3D_SCRIPTED_PILOT_ORIGIN==='https://aicalling.ar3dstudio.in',
   credentialsValidatedWithProvider:false,
@@ -71,7 +76,7 @@ export function buildPlivoReadinessSnapshot(env){
   liveCallAttempted:false,
   customerCallsAuthorizedByThisReport:false,
   canClaimProductionReady:false,
-  notice:'The legacy fixed-question Smart Voice Q&A and bounded custom streaming AI are implemented; unrestricted open-ended LLM behavior and live staff transfer are not. Configuration, stored audio and payment code do not establish carrier approval, merchant settlement or live audio quality.'
+  notice:'Grounded natural-language answers from approved public FAQs are implemented in the selected live voice. Unrestricted world-knowledge answers and live staff transfer are not. Configuration, stored audio and payment code do not establish carrier approval, merchant settlement or live audio quality.'
  };
 }
 
@@ -114,8 +119,8 @@ export function productionSetupActions(snapshot,audioPacks,internalLead){
    'India Business KYC and 080 caller ownership do not authorize promotional builder lead calls or unrelated client traffic.'),
   step('internal_call','Operator','Complete one signed Production acceptance call',false,
    'With allowed purpose and verified owned recipient only, temporarily enable the internal pilot, then review Plivo Logs, seven Hindi turns, signed callbacks and CRM.'),
-  step('customer_campaigns','Provider/operator','Keep customer campaigns disabled until independent gates pass',false,
-   'Do not enable AR3D_SCRIPTED_CAMPAIGNS_ENABLED for new property marketing on this 080 number. Allocated minutes and a funding envelope do not grant dial permission.'),
+  step('customer_campaigns','Provider/operator','Obtain independent traffic authorization before customer campaigns',false,
+   'Do not bypass AR3D_SCRIPTED_CAMPAIGNS_ENABLED or suppression gates. Obtain written Plivo permission for the exact campaign purpose, verify the caller route, consent and DND rules, then enable the production switch. Allocated minutes and a funding envelope do not grant dial permission.'),
   step('consent_issuer','Operator/data provider','Bind independent purpose-specific consent verification service',
    snapshot?.commercialControls?.consentIssuerBindingConfigured,
    'Configure CALLING_CONSENT_SERVICE. Every commercial call must receive a fresh nonce-bound proof matching tenant, lead, number, purpose and consent record; a stored reference or client checkbox is not proof.'),
@@ -125,15 +130,15 @@ export function productionSetupActions(snapshot,audioPacks,internalLead){
   step('industry_notice_issuers','Operator/data provider','Bind independent industry record and recipient identity issuers',
    snapshot?.commercialControls?.privateIssuerBindingsConfigured&&snapshot?.commercialControls?.privateIssuerKeyRegistryPresent,
    'Configure separate INDUSTRY_NOTICE_RECORD_SERVICE and INDUSTRY_NOTICE_IDENTITY_SERVICE bindings plus tenant-specific AR3D_NOTICE_ISSUER_KEYS_JSON. Verify independent keys and signed live records; no customer data is sent to the identity issuer.'),
-  step('semantic_faq','Operator','Approve separately funded semantic FAQ selection',
-   snapshot?.commercialControls?.semanticFundingConfigured,
-   'Configure SARVAM_CONVERSATION_API_KEY, a written funding reference, daily request cap and expiry. Eligible live conversational agents use this automatically; no extra enable flag is needed. This only selects reviewed public FAQ answers; it does not enable unrestricted answer generation.'),
+  step('semantic_faq','Operator','Configure funded grounded natural AI voice replies',
+   snapshot?.commercialControls?.groundedVoiceRepliesReady,
+   'Configure SARVAM_CONVERSATION_API_KEY, the existing SARVAM_API_KEY speech credential, written funding reference, daily request cap and expiry. Eligible live conversational agents use the selected reviewed voice automatically. Answers are short paraphrases grounded in one approved public FAQ; unsupported or private questions fall back to the reviewed answer. No CRM lookup, private records, external facts or actions are exposed to the model.'),
   step('razorpay_live','Payment provider/operator','Verify Razorpay merchant settlement, webhook signatures and refund reconciliation',false,
    'Complete live merchant onboarding, verify successful INR settlement and signed webhook delivery, and reconcile a real refund/chargeback before accepting customer money or enabling automatic renewal.'),
   step('gst_irp_live','GST provider/operator','Verify GST IRP/GSP registration and accepted e-invoice issuance',false,
    'Confirm GSTIN, authorized GSP credentials, production IRP registration and a successfully accepted statutory invoice. Numbering code alone is not statutory issuance.'),
-  step('backup_restore','Operator','Schedule encrypted paired D1/R2 backups and pass an isolated restore drill',false,
-   'Run the authorized encrypted Control D1, CRM D1 and R2 snapshot workflow on private off-repository storage; verify restore evidence and recovery objectives before sign-off.'),
+  step('backup_restore','Operator','Configure scheduled encrypted paired D1/R2 backups and pass an isolated restore drill',false,
+   'Configure the dedicated private backup R2 bucket, 32-byte encryption key and scoped source/destination credentials described in docs/production-backup.md. Then run the scheduled workflow and verify the downloaded encrypted D1/R2 bundle; no production restore is performed.'),
   step('custom_ai_acceptance','Operator/customer','Complete real Custom AI call and reconcile audio, CRM, wallet, CDR and provider costs',false,
    'Use an explicitly consenting internal recipient only after carrier/DND gates pass. Verify signed session, interruption, playback acknowledgement, measured reply, CRM result, wallet settlement and both Plivo/Sarvam expenses.'),
   step('live_staff_transfer','Operator','Verify a staffed human handoff destination and signed completion',false,

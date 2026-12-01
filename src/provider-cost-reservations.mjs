@@ -35,14 +35,25 @@ export function manualCostRows(config){
  const doc="CASE WHEN json_valid(q.survey_json) THEN q.survey_json ELSE '{}' END";
  const value=k=>`json_extract(${doc},'$.phoneMeta.${k}')`;
  const known=k=>`json_type(${doc},'$.phoneMeta.${k}')='integer' AND ${value(k)} BETWEEN 0 AND 1000000000`;
+ const meterVersion=value('costMeterVersion');
+ const ttsFields=['ttsRequests','ttsV4FlashCharacters','ttsV3Characters','ttsUsageUnknown'];
+ const ttsVersionValid=`(${meterVersion}=1 OR (${meterVersion}=2 AND ${ttsFields.map(known).join(' AND ')} AND ${value('ttsRequests')}<=20 AND ${value('ttsUsageUnknown')}<=${value('ttsRequests')} AND ${value('ttsV4FlashCharacters')}+${value('ttsV3Characters')}<=${value('ttsRequests')}*260))`;
+ const ttsUsageSafe=`(${meterVersion}=1 OR (${meterVersion}=2 AND ${value('ttsUsageUnknown')}=0 AND
+  ((${value('ttsRequests')}=0 AND ${value('ttsV4FlashCharacters')}=0 AND ${value('ttsV3Characters')}=0) OR
+   (${value('ttsRequests')}>0 AND ${value('ttsV4FlashCharacters')}+${value('ttsV3Characters')}>0))))`;
  const metered=`q.hangup_at IS NOT NULL AND q.phase IN('completed','declined','ended','needs_review') AND
-  ${value('engine')}='sarvam' AND ${value('costMeterVersion')}=1 AND
-  ${['sttRoundedSeconds','sttFailedRequests','sttDurationUnknown','llmRequests','llmInputTokens','llmOutputTokens','llmUsageUnknown'].map(known).join(' AND ')}
-  AND ${value('sttFailedRequests')}=0 AND ${value('sttDurationUnknown')}=0 AND ${value('llmUsageUnknown')}=0
+  ${value('engine')}='sarvam' AND ${meterVersion} IN(1,2) AND
+  ${['sttRoundedSeconds','sttFailedRequests','sttDurationUnknown','llmRequests','llmInputTokens','llmOutputTokens','llmUsageUnknown'].map(known).join(' AND ')} AND
+  ${ttsVersionValid} AND ${ttsUsageSafe} AND
+  ${value('sttFailedRequests')}=0 AND ${value('sttDurationUnknown')}=0 AND ${value('llmUsageUnknown')}=0
   AND (${value('llmRequests')}=0 OR (${value('llmInputTokens')}>0 AND ${value('llmOutputTokens')}>0))
   AND COALESCE(${value('technicalFailure')},0)=0`;
+ const ttsCost=`CASE WHEN ${meterVersion}=2 THEN
+  ${value('ttsV4FlashCharacters')}*${rates.ttsV4FlashCharacterMicros}+
+  ${value('ttsV3Characters')}*${rates.ttsV3CharacterMicros} ELSE 0 END`;
  const aiCost=`((((${value('sttRoundedSeconds')}*${rates.sttMinuteMicros}+59)/60+
-  ${value('llmInputTokens')}*${rates.llmInputTokenMicros}+${value('llmOutputTokens')}*${rates.llmOutputTokenMicros})*${rates.taxNumerator}+${rates.taxDenominator-1})/${rates.taxDenominator})`;
+  ${value('llmInputTokens')}*${rates.llmInputTokenMicros}+${value('llmOutputTokens')}*${rates.llmOutputTokenMicros}+
+  ${ttsCost})*${rates.taxNumerator}+${rates.taxDenominator-1})/${rates.taxDenominator})`;
  return {sql:`SELECT h.state,
   CASE WHEN h.state='released' OR pc.snapshot_sequence IS NOT NULL THEN 0 ELSE
    COALESCE(p.actual_micros,CASE WHEN h.state='settled' AND r.plivo_currency='INR'

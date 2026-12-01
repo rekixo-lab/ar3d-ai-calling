@@ -4,21 +4,22 @@ import {sha256hex} from '../src/core.mjs';
 import {behaviorVoicePlan} from '../src/ai-behavior-voice-plan.mjs';
 import {validateBehaviorConfig} from '../src/ai-behavior-core.mjs';
 import {createBehaviorRealtimeBridge,behaviorRealtimeRecognitionURL} from '../src/ai-behavior-realtime-bridge.mjs';
+import {realtimeBudgetOkay} from '../src/ai-behavior-jobs-common.mjs';
 const tenantId='11111111-1111-4111-8111-111111111111',agentId='22222222-2222-4222-8222-222222222222';
 const callId='33333333-3333-4333-8333-333333333333',streamId='44444444-4444-4444-8444-444444444444',accountId='synthetic-account';
 const raw=Uint8Array.from({length:800},(_,i)=>i%2?206:78);
 const q={field:'interest',text:'Interested?',type:'yes_no',choices:[],when:null,rules:[],retries:1,optional:false};
-async function makePack(bargeIn=true,conversational=false,semantic=false){
- const config=validateBehaviorConfig({schemaVersion:1,category:'Automobile',purpose:'Enquiry',name:'AI',mode:conversational?'conversational':'interactive',language:'hi-en',greeting:'Hello.',information:'',questions:[q],faq:conversational?[{question:semantic?'Where is the Metro City showroom?':'What are your hours?',answer:semantic?'The showroom is at 10 Market Road.':'Ten to six.',...(semantic?{retrievalVersion:3}:{})}]:[],closing:'Thank you.',
- voice:{delivery:'live',speaker:'default',style:'friendly',pace:.95,pauseMs:450,bargeIn,streamAudio:'mulaw8k',...(semantic?{streamConsentVersion:1,semanticVersion:1,consentCompany:'Synthetic Company'}:{})}});
+async function makePack(bargeIn=true,conversational=false,semantic=false,grounded=false){
+ const config=validateBehaviorConfig({schemaVersion:1,category:'Automobile',purpose:'Enquiry',name:'AI',mode:conversational?'conversational':'interactive',language:'hi-en',greeting:'Hello.',information:'',questions:[q],faq:conversational?[{question:semantic?'Where is the showroom located?':'What are your hours?',answer:semantic?'The showroom is at 10 Market Road.':'Ten to six.',...(semantic?{retrievalVersion:3}:{})}]:[],closing:'Thank you.',
+ voice:{delivery:'live',speaker:'default',style:'friendly',pace:.95,pauseMs:450,bargeIn,streamAudio:'mulaw8k',...(semantic?{streamConsentVersion:1,semanticVersion:1,consentCompany:'Synthetic Company',...(grounded?{groundedRepliesVersion:1}:{})}:{})}});
  const plan=await behaviorVoicePlan(config),configDigest=await sha256hex('ar3d:behavior:v1:'+JSON.stringify([tenantId,agentId,1,JSON.stringify(config)]));
  const audioSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');
  const manifest={schemaVersion:1,tenantId,agentId,revision:1,configDigest,entries:plan.prompts.map(p=>({promptId:p.id,speechSha256:p.speechSha256,audioSha256,bytes:raw.length}))};
  return {config,manifest,manifestSha256:await sha256hex('ar3d:behavior-pack:v1:'+JSON.stringify(manifest))};
 }
-async function fixture({bargeIn=true,allow=true,corrupt=false,conversational=false,semantic=false,selectSemanticFaq=async()=>null}={}){
+async function fixture({bargeIn=true,allow=true,corrupt=false,conversational=false,semantic=false,grounded=false,selectSemanticFaq=async()=>null,generateGroundedReply=async()=>null}={}){
  let t=1000,sequenceNumber=0,permission=allow,stops=0;const p=[],s=[],commits=[],finished=[],clips=[];
- const bridge=await createBehaviorRealtimeBridge({pack:await makePack(bargeIn,conversational,semantic),callId,accountId,maxSeconds:90,now:()=>t,selectSemanticFaq,
+ const bridge=await createBehaviorRealtimeBridge({pack:await makePack(bargeIn,conversational,semantic,grounded),callId,accountId,maxSeconds:90,now:()=>t,selectSemanticFaq,generateGroundedReply,
   authorize:async()=>permission,readClip:async id=>{clips.push(id);return corrupt?new Uint8Array(800).fill(255):raw},
   commitTurn:async(prev,next)=>{commits.push({prev,next});return true},
   recordOptOut:async()=>{stops++},sendPlivo:x=>p.push(JSON.parse(x)),sendSarvam:x=>s.push(JSON.parse(x)),onFinish:async x=>finished.push(x)});
@@ -168,4 +169,47 @@ test('semantic model usage uncertainty is metered conservatively for reserved pr
  assert.equal(f.bridge.snapshot().metrics.llmInputTokens,0);
  assert.equal(f.bridge.snapshot().metrics.llmOutputTokens,0);
  assert.equal(f.bridge.snapshot().metrics.llmUsageUnknown,1);
+});
+
+test('grounded answer streams a one-use generated 8 kHz voice clip and records token plus TTS character usage',async()=>{
+ const answer='The showroom is at 10 Market Road.';
+ const f=await fixture({conversational:true,semantic:true,grounded:true,generateGroundedReply:async()=>({
+  kind:'answer',index:0,answer,audioBytes:raw,requestCount:1,inputTokens:44,outputTokens:13,usageUnknown:0,
+  ttsRequestCount:1,ttsCharacters:Array.from(answer).length,ttsModel:'bulbul:v4-flash',ttsUsageUnknown:0
+ })});
+ await f.start();await f.begin();await f.played();await f.played();
+ await f.final(0,'What can you tell about the showroom?');
+ assert.equal(f.commits.length,1);assert.equal(f.commits[0].next.events.at(-1).kind,'faq');
+ assert.deepEqual(f.clips,['greeting','question_1']);
+ assert.ok(f.p.some(x=>x.event==='playAudio'));
+ assert.equal(f.bridge.snapshot().metrics.version,2);
+ assert.equal(f.bridge.snapshot().metrics.llmRequests,1);
+ assert.equal(f.bridge.snapshot().metrics.llmInputTokens,44);
+ assert.equal(f.bridge.snapshot().metrics.llmOutputTokens,13);
+ assert.equal(f.bridge.snapshot().metrics.ttsRequests,1);
+ assert.equal(f.bridge.snapshot().metrics.ttsV4FlashCharacters,Array.from(answer).length);
+ assert.equal(f.bridge.snapshot().metrics.ttsV3Characters,0);
+ assert.equal(f.bridge.snapshot().metrics.ttsUsageUnknown,0);
+ await f.played();assert.equal(f.clips.at(-1),'system_more');
+});
+test('grounded answer falls back to the exact approved FAQ audio when dynamic TTS is unavailable',async()=>{
+ const f=await fixture({conversational:true,semantic:true,grounded:true,generateGroundedReply:async()=>({
+  kind:'faq',index:0,answer:null,requestCount:1,inputTokens:30,outputTokens:4,usageUnknown:0,
+  ttsRequestCount:1,ttsCharacters:32,ttsModel:'bulbul:v4-flash',ttsUsageUnknown:1
+ })});
+ await f.start();await f.begin();await f.played();await f.played();
+ await f.final(0,'What can you tell about the showroom?');
+ assert.equal(f.commits.length,1);assert.equal(f.clips.at(-1),'faq_1');
+ assert.equal(f.bridge.snapshot().metrics.ttsRequests,1);
+ assert.equal(f.bridge.snapshot().metrics.ttsUsageUnknown,1);
+ assert.equal(f.bridge.snapshot().metrics.version,2);
+});
+
+test('grounded live voice requires the TTS-safe Sarvam reserve without changing the legacy static-stream minimum',()=>{
+ const funding=pulseMicros=>({sarvam:{currency:'INR',pulseMicros}});
+ const grounded={config:{voice:{groundedRepliesVersion:1}}};
+ assert.equal(realtimeBudgetOkay(funding(289100)),true);
+ assert.equal(realtimeBudgetOkay(funding(289100),grounded),false);
+ assert.equal(realtimeBudgetOkay(funding(3099999),grounded),false);
+ assert.equal(realtimeBudgetOkay(funding(3100000),grounded),true);
 });

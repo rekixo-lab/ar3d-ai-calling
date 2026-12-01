@@ -9,6 +9,10 @@ import {industryActorPredicate} from './industry-dispatch-authority.mjs';
 import {dispatchPausePredicate} from './calling-dispatch-pause.mjs';
 import {recordProviderFault,recordSarvamSocketFault} from './provider-safety.mjs';
 import {semanticFundingConfig,selectSemanticQuestion,claimSemanticRequest} from './ai-behavior-semantic.mjs';
+import {selectGroundedReply} from './ai-behavior-grounded-reply.mjs';
+import {behaviorVoiceSettings,sarvamSpeechRequest,speechEstimateMicros} from './ai-behavior-voice-plan.mjs';
+import {readBoundedBytes} from './scripted-speech.mjs';
+import {validTelephonyAudio,TELEPHONY_MAX_BYTES} from './ai-behavior-telephony-audio.mjs';
 import {propertyKnowledgeSourceGuard} from './ai-behavior-property-knowledge.mjs';
 import {signalProviderThrottle} from './capacity-signals.mjs';
 const ROOT='/v1/provider/plivo/scripted-pilot/',enc=new TextEncoder();
@@ -84,7 +88,7 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
  // turn CAS. A successful turn refreshes both checks without two redundant
  // queries on the next timer tick. The periodic 8s ceiling stays unchanged.
  const scopeSql="SELECT 1 FROM scripted_phone_pilots s JOIN tenants t ON t.id=s.tenant_id JOIN human_users u ON u.id=s.actor_id JOIN human_users r ON r.id=? JOIN tenant_minute_holds h ON h.tenant_id=s.tenant_id AND h.job_id=s.job_id JOIN provider_cost_reservations p ON p.tenant_id=h.tenant_id AND p.job_id=h.job_id WHERE s.id=? AND s.tenant_id=? AND s.job_id=? AND s.lead_id=? AND s.lead_updated_at=? AND s.actor_id=? AND s.language=? AND s.destination=? AND s.caller=? AND s.provider_account_id=? AND s.provider_request_id=? AND s.rate_slot IS NULL AND s.turn=? AND s.created_at=? AND s.expires_at=? AND s.phase='question' AND s.hangup_at IS NULL AND s.expires_at>? AND s.provider_call_id=? AND s.survey_json=? AND t.status='active' AND t.storage_mode='shared' AND t.display_name=? AND "+industryActorPredicate+" AND r.status='active' AND r.global_role='super_admin' AND EXISTS(SELECT 1 FROM human_mfa_settings m WHERE m.user_id=r.id AND m.enabled_at IS NOT NULL) AND h.state='held' AND h.reserved_seconds=? AND p.reserved_seconds=h.reserved_seconds AND p.sarvam_currency='INR' AND p.sarvam_micros>=? AND "+dispatchPausePredicate+" AND NOT EXISTS(SELECT 1 FROM provider_safety_events e WHERE e.kind='blocked' AND e.sequence=(SELECT MAX(sequence) FROM provider_safety_events WHERE provider=e.provider))";
- const scopeArgs=at=>[j.reviewed_by,row.id,j.tenant_id,j.id,j.lead_id,j.lead_updated_at,j.actor_id,j.language,j.destination,j.caller,j.provider_account_id,row.provider_request_id,row.turn,row.created_at,row.expires_at,at,row.provider_call_id,row.survey_json,pack.config.voice.consentCompany,j.max_seconds,j.max_seconds/30*289100];
+ const scopeArgs=at=>[j.reviewed_by,row.id,j.tenant_id,j.id,j.lead_id,j.lead_updated_at,j.actor_id,j.language,j.destination,j.caller,j.provider_account_id,row.provider_request_id,row.turn,row.created_at,row.expires_at,at,row.provider_call_id,row.survey_json,pack.config.voice.consentCompany,j.max_seconds,j.max_seconds/30*(pack.config.voice.groundedRepliesVersion===1?3100000:289100)];
  const authorize=async(force=false)=>{
   const at=clock();if(closed||at>=deadline||!behaviorCallsEnabled(env)||!realtimeDurationAllowed(env,j.max_seconds))return false;
   if(!force&&at-lastCheck<8000)return true;
@@ -185,6 +189,40 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
    authorize,selectSemanticFaq:async({turn,transcript})=>{
     if(!semanticFundingConfig(env)||queries+5>activeLimit||clock()+4000>=deadline)return null;
     return selectSemanticQuestion({env,config:pack.config,transcript,scope:{tenantId:j.tenant_id,sessionId:row.id,turn},authorize:()=>authorize(true),now:clock(),fetcher,claim:async(...args)=>{take();return claimSemanticRequest(...args)}});
+   },generateGroundedReply:async({turn,transcript})=>{
+    if(pack.config.voice.groundedRepliesVersion!==1||!semanticFundingConfig(env)||typeof env.SARVAM_API_KEY!=='string'||
+     env.AR3D_CAMPAIGN_SARVAM_DISCLOSURE!=='approved'||queries+5>activeLimit||clock()+6000>=deadline)return null;
+    const scope={tenantId:j.tenant_id,sessionId:row.id,turn};
+    const result=await selectGroundedReply({env,config:pack.config,transcript,scope,authorize:()=>authorize(true),now:clock(),fetcher,
+     timeoutMs:Math.min(1200,Math.max(250,deadline-clock()-4500)),
+     claim:async(...args)=>{take();return claimSemanticRequest(...args)}});
+    if(!result||result.kind!=='answer'||typeof result.answer!=='string')return result;
+    const voice=behaviorVoiceSettings(pack.config);
+    if(!['bulbul:v3','bulbul:v4-flash'].includes(voice.model))return {...result,kind:'faq'};
+    const characters=Array.from(result.answer).length;
+    let request;
+    try{request=sarvamSpeechRequest({text:result.answer,estimatedMicros:speechEstimateMicros(result.answer,voice.model)},voice)}
+    catch{return {...result,kind:'faq'}}
+    if(!await authorize(true))return {...result,kind:'faq'};
+    const ttsMeta={ttsRequestCount:1,ttsCharacters:characters,ttsModel:voice.model,ttsUsageUnknown:0};
+    let response;
+    try{
+     response=await fetcher('https://api.sarvam.ai/text-to-speech/stream',{method:'POST',redirect:'manual',
+      headers:{'api-subscription-key':env.SARVAM_API_KEY,'Content-Type':'application/json','Accept':'audio/mulaw'},
+      body:JSON.stringify(request),signal:AbortSignal.timeout(5000)});
+    }catch{return {...result,kind:'faq',...ttsMeta,ttsUsageUnknown:1}}
+    const type=response.headers.get('content-type')?.split(';')[0].trim();
+    if(!response.ok||type!=='audio/mulaw'){
+     try{await response.body?.cancel()}catch{}
+     if([401,402,403].includes(response.status))await recordProviderFault(db,'sarvam',response.status,'behavior-grounded-tts:'+row.id,clock());
+     if(response.status===429||response.status===503)await signalProviderThrottle(env,'sarvam',clock());
+     return {...result,kind:'faq',...ttsMeta,ttsUsageUnknown:1};
+    }
+    let audioBytes;
+    try{audioBytes=await readBoundedBytes(response,TELEPHONY_MAX_BYTES)}
+    catch{return {...result,kind:'faq',...ttsMeta}}
+    if(!validTelephonyAudio(audioBytes)||audioBytes.length>80000)return {...result,kind:'faq',...ttsMeta};
+    return {...result,audioBytes,...ttsMeta};
    },readClip:p=>readBehaviorPackPrompt(env,pack,p),commitTurn,recordOptOut,sendPlivo:x=>local.send(x),sendSarvam:x=>{if(!sarvam)throw Error('provider_not_connected');sarvam.send(x)},onFinish,onProviderSignal});
   local.addEventListener('message',e=>{void bridge.onPlivo(e.data).then(s=>{if(s.carrierStarted&&!connecting&&!closed)void connect()}).catch(fail)});
   local.addEventListener('error',()=>{void fail()});

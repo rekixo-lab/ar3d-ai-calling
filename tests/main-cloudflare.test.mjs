@@ -860,6 +860,18 @@ test('semantic request allowance has immutable per-turn claim guard',async()=>{
  assert.throws(()=>checkSemanticClaimTriggers(mockTriggers.filter(x=>x.name!=='trg_ai_semantic_claim_insert')),/trg_ai_semantic_claim_insert/);
 });
 
+test('grounded semantic claim migration upgrades legacy caps and ready rejects the old trigger',()=>{
+ const legacy=[
+  {name:'trg_ai_semantic_claim_insert',sql:"CREATE TRIGGER trg_ai_semantic_claim_insert BEFORE INSERT ON ai_semantic_request_claims WHEN (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE day_utc=NEW.day_utc)>=1000 OR NEW.tenant_id IS NULL OR NEW.turn<0 OR (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE session_id=NEW.session_id)>=2 BEGIN SELECT RAISE(ABORT,'deny'); END"},
+  {name:'trg_ai_semantic_claim_update',sql:"CREATE TRIGGER trg_ai_semantic_claim_update BEFORE UPDATE ON ai_semantic_request_claims BEGIN SELECT RAISE(ABORT,'deny'); END"},
+  {name:'trg_ai_semantic_claim_delete',sql:"CREATE TRIGGER trg_ai_semantic_claim_delete BEFORE DELETE ON ai_semantic_request_claims BEGIN SELECT RAISE(ABORT,'deny'); END"}
+ ];
+ assert.equal(checkSemanticClaimTriggers(legacy),false,'preflight may inspect the legacy trigger before applying the additive upgrade');
+ assert.throws(()=>checkSemanticClaimTriggers(legacy,{requireGrounded:true}),/Grounded semantic claim guard/);
+ assert.equal(checkSemanticClaimTriggers(mockTriggers),true,'the grounded trigger enforces 20 per call, 40 per minute and claimed live sessions');
+ assert.throws(()=>checkSemanticClaimTriggers(mockTriggers.filter(x=>x.name!=='trg_ai_semantic_claim_insert'),{requireGrounded:true}),/Grounded semantic claim guard/);
+});
+
 test('combined semantic and IRP upgrade and partial migration recovery are exact',()=>{
  const old=REQUIRED_TABLES.CONTROL_DB.filter(x=>!['ai_semantic_request_claims','credit_gst_irp_registrations'].includes(x));
  assert.equal(checkTables(old,'CONTROL_DB','preflight'),'control_semantic_irp_upgrade');
@@ -899,4 +911,17 @@ test('production publish stops before remote writes when independent consent or 
  assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
  assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
  assert.ok(workflow.includes('if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]'));
+});
+
+test('grounded voice migration is applied before every post-migration ready check',()=>{
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
+ const migration=workflow.indexOf('Install grounded natural voice reply request and usage bounds');
+ const postInit=workflow.indexOf('Verify post-initialization schema before proceeding');
+ const recheck=workflow.indexOf('Recheck complete safety triggers, columns and identities before deploy');
+ assert.ok(migration>=0&&postInit>migration&&recheck>migration);
+ assert.ok(workflow.includes('--file migrations/control/0056_ai_grounded_voice_replies.sql'));
+ const deployPlan=workflow.indexOf('elif [ "$MANUAL_OPERATION" = deploy ]; then');
+ assert.ok(deployPlan>=0&&workflow.slice(deployPlan,deployPlan+500).includes('node scripts/main-cloudflare.mjs preflight'));
+ assert.ok(workflow.includes("inputs.operation == 'deploy'"));
+ assert.ok(workflow.includes('control_semantic_claim_upgrade')&&workflow.includes('control_semantic_irp_upgrade'));
 });
