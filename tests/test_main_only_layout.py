@@ -56,7 +56,6 @@ class MainOnlyDeploymentLayoutTests(unittest.TestCase):
 
     def test_fresh_production_workflow_builds_all_current_required_tables_in_order(self):
         source = (ROOT / ".github/workflows/deploy-production.yml").read_text()
-        verifier = (ROOT / "scripts/main-cloudflare.mjs").read_text()
         for kind, marker, end in (
             ("control", "Initialize NEW AR3D Calling Control D1 database", "Initialize NEW AR3D Calling Shared CRM D1 database"),
             ("crm", "Initialize NEW AR3D Calling Shared CRM D1 database", "Install Super Admin team tables in verified Calling Control"),
