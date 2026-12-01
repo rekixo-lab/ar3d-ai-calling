@@ -31,6 +31,7 @@ export function groundedReplyRequest(config,transcript){
  if(config?.voice?.groundedRepliesVersion!==1||config.voice.semanticVersion!==1||config.mode!=='conversational')return null;
  const matches=semanticQuestionCandidates(config.faq,transcript);
  if(!matches.length||matches.length>4)return null;
+ if(matches.some(({index})=>privateText.test(config.faq[index].question+' '+config.faq[index].answer)))return null;
  const candidates=matches.map(({index,question})=>({index,question,answer:config.faq[index].answer}));
  const allowed=new Set([...candidates.flatMap(c=>words(c.question+' '+c.answer)),...stopWords,
   ...('location address directions reach nearest map can you explain tell show get find where what when which who how please is are the metro city showroom located place site रास्ता पता लोकेशन जगह कहाँ कहां कौन कैसे कितना कितनी कितने क्या बताइए बताइये दिखाइए दिखाएं'.split(/\s+/u))]);
