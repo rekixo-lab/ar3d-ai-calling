@@ -221,7 +221,15 @@ test('default 45-query manual-mode cron dispatches one call and settles one ende
   f.r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,'Next fictional customer','+919000000007','excel',?,?)").run(tid,nextLead,at,at);
   f.r.db.prepare("INSERT INTO call_campaign_drafts(tenant_id,id,name,language_mode,purpose,status,created_by,created_at,updated_at) VALUES(?,?,'Next campaign','hi','property_information','draft','client',?,?)").run(tid,nextCampaign,at,at);
   f.r.db.prepare('INSERT INTO call_campaign_candidates VALUES(?,?,?,?)').run(tid,nextCampaign,nextLead,at);
-  const start=await route(f,'runs',{tenantId:tid,campaignId:nextCampaign,action:'start',consent:{confirmed:true,source:'website_enquiry'}});
+  // Owner activation defaults to client-declared intake. Switch this test
+  // tenant to reviewed mode and record an explicit per-recipient evidence
+  // reference; client declaration alone must not create a dialable clearance.
+  f.c.db.prepare("UPDATE calling_company_settings SET consent_mode='reviewed' WHERE tenant_id=?").run(tid);
+  const clearance=await route(f,'clearances',{tenantId:tid,leadIds:[nextLead],purpose:'property_information',
+   consentReference:'independent-consent-evidence-123',dndReference:'independent-dnd-evidence-123',
+   expiresAt:new Date(now+3600000).toISOString()},admin);
+  assert.equal(clearance.status,200,await clearance.clone().text());
+  const start=await route(f,'runs',{tenantId:tid,campaignId:nextCampaign,action:'start'});
   assert.equal(start.status,202,await start.clone().text());
   f.env.RECORDINGS={async head(){return null},async get(){return null}};
   // Count the actual statements across both databases, including each batch
