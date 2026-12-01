@@ -176,21 +176,37 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
    return json({campaigns:drafts.results,clearances:rows.results,leads:leads.results.slice(0,200),hasMore:leads.results.length>200});
   }
   if(action==='clearances'){
-   if(Object.keys(d).some(k=>!['tenantId','leadIds','purpose','consentReference','dndReference','expiresAt'].includes(k))||
+   if(Object.keys(d).some(k=>!['tenantId','leadIds','purpose','dndReference','expiresAt'].includes(k))||
     !Array.isArray(d.leadIds)||d.leadIds.length<1||d.leadIds.length>200||d.leadIds.some(x=>!UUID.test(x))||new Set(d.leadIds).size!==d.leadIds.length||
-    !['property_information','site_visit'].includes(d.purpose)||!reference(d.consentReference)||!reference(d.dndReference)||!expiry(d.expiresAt,now))return fail('invalid_clearance');
+    !['property_information','site_visit'].includes(d.purpose)||!reference(d.dndReference)||!expiry(d.expiresAt,now))return fail('invalid_clearance');
+   const consentRows=await db.prepare(`SELECT c.lead_id AS leadId,c.evidence_reference AS consentReference
+    FROM lead_consent_claims c JOIN leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id
+    WHERE c.tenant_id=? AND c.lead_id IN(SELECT value FROM json_each(?)) AND c.destination=l.mobile_e164
+     AND c.purpose_code=? AND c.declared_status='yes' AND c.review_status='approved'
+     AND (c.expires_at IS NULL OR c.expires_at>?)
+     AND l.consent_status!='denied' AND l.dnd_status!='blocked'
+     AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)
+     AND c.reviewed_at=(SELECT MAX(x.reviewed_at) FROM lead_consent_claims x
+       WHERE x.tenant_id=c.tenant_id AND x.lead_id=c.lead_id AND x.purpose_code=c.purpose_code
+        AND x.review_status='approved' AND x.declared_status='yes')`)
+    .bind(tid,JSON.stringify(d.leadIds),d.purpose,at).all();
+   const consentByLead=new Map(consentRows.results.map(row=>[row.leadId,row.consentReference]));
+   if(consentByLead.size!==d.leadIds.length)return fail('first_party_consent_claim_not_approved_for_every_recipient',409);
+   const clearanceRows=d.leadIds.map(leadId=>({leadId,consentReference:consentByLead.get(leadId)}));
    const reviewed=await db.batch([
     db.prepare(`INSERT INTO calling_clearances(tenant_id,lead_id,purpose,consent_reference,dnd_reference,expires_at,reviewed_by,reviewed_at)
-     SELECT tenant_id,id,?,?,?,?,?,? FROM leads WHERE tenant_id=? AND id IN (SELECT value FROM json_each(?))
-     AND consent_status!='denied' AND dnd_status!='blocked' AND NOT EXISTS(
-       SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=leads.tenant_id AND o.lead_id=leads.id)
+     SELECT l.tenant_id,l.id,?,json_extract(row.value,'$.consentReference'),?,?,?,?
+     FROM json_each(?) row JOIN leads l ON l.tenant_id=? AND l.id=json_extract(row.value,'$.leadId')
+     WHERE l.consent_status!='denied' AND l.dnd_status!='blocked' AND NOT EXISTS(
+       SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)
      ON CONFLICT(tenant_id,lead_id,purpose) DO UPDATE SET consent_reference=excluded.consent_reference,dnd_reference=excluded.dnd_reference,
       expires_at=excluded.expires_at,reviewed_by=excluded.reviewed_by,reviewed_at=excluded.reviewed_at`)
-     .bind(d.purpose,d.consentReference,d.dndReference,d.expiresAt,user.id,at,tid,JSON.stringify(d.leadIds)),
+     .bind(d.purpose,d.dndReference,d.expiresAt,user.id,at,JSON.stringify(clearanceRows),tid),
     db.prepare(`INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at)
      VALUES(?,?,'human:'||?,'calling.clearances_reviewed',?,?)`).bind(tid,crypto.randomUUID(),user.id,tid,at)
    ]);
-   return json({reviewed:Number(reviewed[0].meta?.changes||0)});
+   const count=Number(reviewed[0].meta?.changes||0);
+   return count===d.leadIds.length?json({reviewed:count}):fail('calling_clearance_scope_changed',409);
   }
   if(action==='reconcile'){
    const cutoff=new Date(now-30*60000).toISOString();
