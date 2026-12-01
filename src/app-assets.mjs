@@ -3057,7 +3057,7 @@ async function callingAdminPanel(main,client=null){
  const consentModeSel=node('select',{class:'field','aria-label':'Customer consent mode'},[
   node('option',{value:'reviewed',text:'Independently reviewed consent (Customer clearance below)'})]);
  const policyForm=node('form',{class:'stack'},[title('Company calling','h3'),lab('Calling activation reference',approval),div('formrow',lab('Activation days (1–365)',days),lab('Maximum call seconds (180–300)',seconds)),lab('Customer consent',consentModeSel),lab('Enable company calling',enabled),node('button',{class:'btn',type:'submit',text:'Save company calling settings'})]);
- const consent=input('consent','text','Purpose-specific opt-in evidence reference'),dnd=input('dnd','text','Provider DND check reference');
+ const dnd=input('dnd','text','Provider DND check reference');
  const choices=div('stack approval-list');
  const draft=node('select',{class:'field','aria-label':'Uploaded campaign'});
  let clearanceOffset=0,requestGeneration=0;
@@ -3065,11 +3065,11 @@ async function callingAdminPanel(main,client=null){
  const newer=btn('Previous customers',()=>{clearanceOffset=Math.max(0,clearanceOffset-200);refresh().catch(asError)},true);
  older.disabled=true;newer.disabled=true;
  const purpose=node('select',{class:'field'},['property_information','site_visit'].map(x=>node('option',{value:x,text:x})));
- const clearanceForm=node('form',{class:'stack'},[title('Customer clearance','h3'),node('p',{class:'note',text:'Select only customers covered by the consent evidence and current provider DND check. Excel upload alone does not supply these checks. Opted-out customers cannot be approved.'}),lab('Uploaded campaign',draft),lab('Purpose',purpose),lab('Consent evidence reference',consent),lab('DND verification reference',dnd),choices,div('formrow',newer,older),node('button',{class:'btn',type:'submit',text:'Approve selected customers'})]);
+ const clearanceForm=node('form',{class:'stack'},[title('Customer clearance','h3'),node('p',{class:'note',text:'Consent references are taken automatically from each customer’s individually approved first-party claim for this purpose. Enter only the current official provider DND verification reference. Opted-out customers cannot be approved.'}),lab('Uploaded campaign',draft),lab('Purpose',purpose),lab('Provider DND verification reference',dnd),choices,div('formrow',newer,older),node('button',{class:'btn',type:'submit',text:'Approve selected customers'})]);
  const status=div(''),clearanceHistory=div('stack'),recovery=div('stack');
  const expires=()=>{const n=Number(days.value);if(!Number.isInteger(n)||n<1||n>365)throw Error('Approval days must be 1–365');return new Date(Date.now()+n*86400000).toISOString()};
  policyForm.addEventListener('submit',async e=>{e.preventDefault();try{await api('/v1/human/calling/policy','POST',{tenantId:company.value,enabled:enabled.checked,approvalReference:approval.value,expiresAt:expires(),maxSeconds:Number(seconds.value),consentMode:'reviewed'});notice('Company calling settings saved.');await refresh()}catch(e){asError(e)}});
- clearanceForm.addEventListener('submit',async e=>{e.preventDefault();try{const leadIds=[...choices.querySelectorAll('input:checked')].map(x=>x.value);const r=await api('/v1/human/calling/clearances','POST',{tenantId:company.value,leadIds,purpose:purpose.value,consentReference:consent.value,dndReference:dnd.value,expiresAt:expires()});notice(r.reviewed+' customer approvals saved.');await refresh()}catch(e){asError(e)}});
+ clearanceForm.addEventListener('submit',async e=>{e.preventDefault();try{const leadIds=[...choices.querySelectorAll('input:checked')].map(x=>x.value);const r=await api('/v1/human/calling/clearances','POST',{tenantId:company.value,leadIds,purpose:purpose.value,dndReference:dnd.value,expiresAt:expires()});notice(r.reviewed+' customer approvals saved.');await refresh()}catch(e){asError(e)}});
  async function refresh(){
   const generation=++requestGeneration,tenantId=company.value;
   choices.replaceChildren();status.replaceChildren();recovery.replaceChildren();clearanceHistory.replaceChildren();
@@ -3208,7 +3208,7 @@ async function callingAdminPanel(main,client=null){
  company.addEventListener('change',()=>{
   queueOffset=0;
   if(queuePanel.open)loadQueue().catch(asError);
-  draft.value='';clearanceOffset=0;approval.value='';enabled.checked=false;consent.value='';dnd.value='';refresh().catch(asError);
+  draft.value='';clearanceOffset=0;approval.value='';enabled.checked=false;dnd.value='';refresh().catch(asError);
  });
  draft.addEventListener('change',()=>{clearanceOffset=0;refresh().catch(asError)});
  const find=btn('Find company',async()=>{try{await findCompany();await refresh()}catch(e){asError(e)}},true);
