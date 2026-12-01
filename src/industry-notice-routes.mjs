@@ -62,8 +62,10 @@ export async function handleIndustryNoticeJobs(req,env,user,{now=Date.now()}={})
      AND (c.expires_at IS NULL OR c.expires_at>?)
      AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)
      AND c.id=(SELECT x.id FROM lead_consent_claims x WHERE x.tenant_id=c.tenant_id AND x.lead_id=c.lead_id
-       AND x.purpose_code=c.purpose_code AND x.review_status='approved' AND x.declared_status='yes'
-       ORDER BY x.reviewed_at DESC,x.id DESC LIMIT 1)`)
+       AND x.purpose_code=c.purpose_code ORDER BY x.submitted_at DESC,x.id DESC LIMIT 1)
+     AND NOT EXISTS(SELECT 1 FROM lead_consent_claims n WHERE n.tenant_id=c.tenant_id
+       AND n.lead_id=c.lead_id AND n.declared_status='no'
+       AND (n.submitted_at>c.submitted_at OR (n.submitted_at=c.submitted_at AND n.id>c.id)))`)
     .bind(tid,JSON.stringify(d.leadIds),frozen.row.template_id,new Date(stamp).toISOString()).all();
    const consentByLead=new Map(consentRows.results.map(row=>[row.leadId,row.consentReference]));
    if(consentByLead.size!==d.leadIds.length)return err('first_party_consent_claim_not_approved_for_every_recipient',409);
