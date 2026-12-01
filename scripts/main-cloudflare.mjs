@@ -1070,6 +1070,8 @@ export function configuredPrivateServices(existing=[],env={}) {
     add('INDUSTRY_NOTICE_RECORD_SERVICE','ar3d-calling-notice-record');
     add('INDUSTRY_NOTICE_IDENTITY_SERVICE','ar3d-calling-notice-identity');
   }
+  if(env.AR3D_GST_IRP_BINDING_READY==='true')
+    add('GST_IRP_SERVICE','ar3d-calling-gst-irp');
   const bindings=new Set(),targets=new Set();
   for(const item of services){
     if(!item||typeof item.binding!=='string'||!item.binding||
