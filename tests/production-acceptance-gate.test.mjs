@@ -11,6 +11,16 @@ test('production requires reusable acceptance for the event commit without dupli
  assert.match(ci,/needs: foundation-tests/);assert.match(deploy,/Recheck complete safety triggers, columns and identities before deploy/);assert.match(deploy,/Read-only custom domain smoke/);
 });
 
+
+test('production release applies first-party consent and global suppression migrations before worker publish',()=>{
+ const deploy=readFileSync(new URL('../.github/workflows/deploy-production.yml',import.meta.url),'utf8');
+ assert.ok(deploy.includes('migrations/crm/0037_first_party_consent_claims.sql'));
+ assert.ok(deploy.includes('migrations/control/0059_global_call_suppressions.sql'));
+ assert.ok(deploy.includes('first_party_calling_upgrade'));
+ assert.doesNotMatch(deploy,/AR3D_CONSENT_BINDING_READY/);
+ assert.match(deploy,/AR3D_DND_BINDING_READY/);
+});
+
 test('guarded production deployment embeds and verifies the actual checkout',()=>{
  const deploy=readFileSync(new URL('../.github/workflows/deploy-production.yml',import.meta.url),'utf8');
  const readiness=readFileSync(new URL('../.github/workflows/production-readiness.yml',import.meta.url),'utf8');
