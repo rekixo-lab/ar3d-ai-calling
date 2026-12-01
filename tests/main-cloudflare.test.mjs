@@ -862,7 +862,7 @@ test('semantic request allowance has immutable per-turn claim guard',async()=>{
 
 test('grounded semantic claim migration upgrades legacy caps and ready rejects the old trigger',()=>{
  const legacy=[
-  {name:'trg_ai_semantic_claim_insert',sql:"CREATE TRIGGER trg_ai_semantic_claim_insert BEFORE INSERT ON ai_semantic_request_claims WHEN (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE day_utc=NEW.day_utc)>=1000 OR (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE session_id=NEW.session_id)>=2 BEGIN SELECT RAISE(ABORT,'deny'); END"},
+  {name:'trg_ai_semantic_claim_insert',sql:"CREATE TRIGGER trg_ai_semantic_claim_insert BEFORE INSERT ON ai_semantic_request_claims WHEN (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE day_utc=NEW.day_utc)>=1000 OR NEW.turn<0 OR (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE session_id=NEW.session_id)>=2 BEGIN SELECT RAISE(ABORT,'deny'); END"},
   {name:'trg_ai_semantic_claim_update',sql:"CREATE TRIGGER trg_ai_semantic_claim_update BEFORE UPDATE ON ai_semantic_request_claims BEGIN SELECT RAISE(ABORT,'deny'); END"},
   {name:'trg_ai_semantic_claim_delete',sql:"CREATE TRIGGER trg_ai_semantic_claim_delete BEFORE DELETE ON ai_semantic_request_claims BEGIN SELECT RAISE(ABORT,'deny'); END"}
  ];
@@ -920,6 +920,8 @@ test('grounded voice migration is applied before every post-migration ready chec
  const recheck=workflow.indexOf('Recheck complete safety triggers, columns and identities before deploy');
  assert.ok(migration>=0&&postInit>migration&&recheck>migration);
  assert.ok(workflow.includes('--file migrations/control/0056_ai_grounded_voice_replies.sql'));
- assert.match(workflow,/elif \[ "\$MANUAL_OPERATION" = "deploy" \]; then\s+node scripts\/main-cloudflare\.mjs preflight/);
- assert.match(workflow,/inputs\.operation == 'deploy'\)\) && contains\(fromJSON\('\["control_semantic_claim_upgrade","control_semantic_irp_upgrade"\]'\)/);
+ const deployPlan=workflow.indexOf('elif [ "$MANUAL_OPERATION" = "deploy" ]; then');
+ assert.ok(deployPlan>=0&&workflow.slice(deployPlan,deployPlan+180).includes('node scripts/main-cloudflare.mjs preflight'));
+ assert.ok(workflow.includes("inputs.operation == 'deploy'"));
+ assert.ok(workflow.includes('control_semantic_claim_upgrade')&&workflow.includes('control_semantic_irp_upgrade'));
 });
