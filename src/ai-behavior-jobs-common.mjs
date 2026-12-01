@@ -88,7 +88,7 @@ export function recordBehaviorStreamMetrics(doc,metrics){
   if(metrics.ttsRequests>20||metrics.ttsUsageUnknown>metrics.ttsRequests||
    metrics.ttsRequests===0&&(chars!==0||metrics.ttsUsageUnknown!==0)||
    metrics.ttsRequests>0&&(chars===0||chars>metrics.ttsRequests*260)){
-   m.ttsRequests=Math.max(1,metrics.ttsRequests);m.ttsV4FlashCharacters=metrics.ttsV4FlashCharacters;m.ttsV3Characters=metrics.ttsV3FlashCharacters;m.ttsUsageUnknown=Math.max(1,metrics.ttsUsageUnknown);
+   m.ttsRequests=Math.max(1,metrics.ttsRequests);m.ttsV4FlashCharacters=metrics.ttsV4FlashCharacters;m.ttsV3Characters=metrics.ttsV3Characters;m.ttsUsageUnknown=Math.max(1,metrics.ttsUsageUnknown);
    m.llmRequests=metrics.llmRequests;m.llmInputTokens=metrics.llmInputTokens;m.llmOutputTokens=metrics.llmOutputTokens;m.llmUsageUnknown=metrics.llmUsageUnknown;
    return false;
   }
