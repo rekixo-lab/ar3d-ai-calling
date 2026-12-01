@@ -98,3 +98,14 @@ After the actual source integrations have been independently verified, deploy on
     npx --yes wrangler@4.169.0 deploy --config deploy/private-dnd.jsonc --secrets-file /private/path/dnd-secrets.json
 
 The JSON files must contain the three secret keys described above and must remain outside the repository. No public or version URLs are enabled. Do not deploy an unverified source simply to pass the existence preflight. Check both Workers and provider acceptance before leaving the readiness flags enabled. Provider-specific credential/response mapping remains dependent on the actual authorized authority API contract.
+
+## Guarded production deployment workflow
+
+After independently verifying the real authority endpoints and access permissions, add the following JSON objects as GitHub **production environment secrets**:
+
+- `AR3D_PRIVATE_CONSENT_SECRETS_JSON`: AUTHORITY_URL, AUTHORITY_TOKEN, AUTHORITY_APPROVAL_REF.
+- `AR3D_PRIVATE_DND_SECRETS_JSON`: the separate DND authority's AUTHORITY_URL, AUTHORITY_TOKEN, AUTHORITY_APPROVAL_REF.
+
+Use Actions → Deploy private production authorities → Run workflow, select **calling-authorities**, and confirm actual authority review. The job validates the private configuration and all selected credentials before uploading only the named private Workers. It neither contacts customers nor changes readiness flags. Do not use synthetic credentials to pass this step.
+
+The same workflow can deploy the notice record/identity pair and GST IRP relay after their respective real upstream contracts are implemented. See `docs/private-industry-authorities.md` and `docs/gst-irp-production-setup.md`.

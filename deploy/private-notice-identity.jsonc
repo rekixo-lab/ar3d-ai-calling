@@ -1,0 +1,11 @@
+{
+  "name": "ar3d-calling-notice-identity",
+  "main": "../src/private-notice-identity-worker.mjs",
+  "compatibility_date": "2026-11-17",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "observability": {
+    "enabled": false
+  }
+}
