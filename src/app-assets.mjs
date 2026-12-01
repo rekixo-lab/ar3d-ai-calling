@@ -3330,9 +3330,9 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
   const workflow=div('card',title('Customer list'));workflow.id='customer-workflow';
   if(editable){
     const upload=div('card import-card',title('Upload customer file'),
-      node('p',{class:'muted',text:'CSV or Excel (.xlsx) · up to 1,000 customers per file · Name and Mobile columns'}));
+      node('p',{class:'muted',text:'CSV or Excel (.xlsx) · up to 1,000 customers per file · Name and Mobile required. Add lead source, consent evidence and Do Not Call fields when available.'}));
     content.prepend(upload);
-    const template=btn('Download customer Excel template (CSV)',()=>{const href=URL.createObjectURL(new Blob(['Name,Mobile\r\n'],{type:'text/csv;charset=utf-8'}));const a=node('a',{href,download:'ar3d-customer-template.csv'});document.body.append(a);a.click();a.remove();URL.revokeObjectURL(href)},true);upload.append(template);
+    const template=btn('Download CSV / Excel-compatible template',()=>{const header='Name,Mobile,Location,Budget Min,Budget Max,Requirements,Customer Segment,Plot Size,Visit Date,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call';const href=URL.createObjectURL(new Blob([header+'\\r\\n'],{type:'text/csv;charset=utf-8'}));const a=node('a',{href,download:'ar3d-customer-template.csv'});document.body.append(a);a.click();a.remove();URL.revokeObjectURL(href)},true);upload.append(template);
     const picker=node('input',{class:'field',type:'file',accept:'.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),previewBox=div(''),csvBox=div('formrow',lab('Excel .xlsx or CSV file',picker));
     let importData=null,requestId=null,columnSelects=null;
     const mapBox=div('stack');
@@ -3360,12 +3360,12 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         const file=picker.files?.[0];if(!file)throw Error('Choose an Excel or CSV file');
         const result=await api('/v1/human/import/columns','POST',await makeImportPayload(file));
         columnSelects=new Map();
-        const labels={name:'Customer name (required)',mobile:'Mobile number (required)',location:'Location',budgetMin:'Minimum budget',budgetMax:'Maximum budget',requirement:'Requirements',customerSegment:'Customer type',plotSize:'Plot size',visitDate:'Visit preference'};
+        const labels={name:'Customer name (required)',mobile:'Mobile number (required)',location:'Location',budgetMin:'Minimum budget',budgetMax:'Maximum budget',requirement:'Requirements',customerSegment:'Customer type',plotSize:'Plot size',visitDate:'Visit preference',leadSource:'Lead source',sourceReference:'Source reference',enquiryDate:'Enquiry date',consentDeclared:'Consent declared (Yes / No / Unknown)',consentType:'Consent type',consentPurpose:'Consent purpose code',consentChannel:'Consent channel',consentEvidenceReference:'Consent evidence reference',consentCapturedAt:'Consent captured date/time',consentExpiresAt:'Consent expiry',doNotCall:'Customer Do Not Call (Yes / No)'};
         for(const field of result.fields){
           const select=node('select',{class:'field','aria-label':labels[field]||field},[node('option',{value:'',text:'Not mapped'}),...result.columns.map(c=>node('option',{value:String(c.index),text:(c.index+1)+'. '+c.label}))]);
           columnSelects.set(field,select);select.addEventListener('change',invalidateImport);mapBox.append(lab(labels[field]||field,select));
         }
-        mapBox.prepend(node('p',{class:'note',text:'Choose Name and Mobile, plus optional fields. Unmapped columns are ignored; do not import private bank, account or identity details as contact requirements.'}));
+        mapBox.prepend(node('p',{class:'note',text:'Choose Name and Mobile. Map source and consent fields when available. Consent=Yes is only the client declaration and remains pending AR3D evidence review; Do Not Call=Yes blocks the number. Unmapped columns are ignored. Never import private bank, account or identity details.'}));
       }catch(e){columnSelects=null;mapBox.replaceChildren();asError(e)}
       finally{inspectBtn.disabled=false;previewBtn.disabled=false;picker.disabled=false}
     },true);
@@ -3377,9 +3377,10 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         importData=await makeImportPayload(file);
         if(columnSelects){const mapping=Object.fromEntries([...columnSelects].filter(([,select])=>select.value!=='').map(([field,select])=>[field,Number(select.value)]));importData.columnMap=mapping;}
         const result=await api('/v1/human/import/preview','POST',importData);
-        previewBox.replaceChildren(node('p',{class:'success',text:result.rows+' valid rows; '+result.existingCount+' existing in CRM; '+(result.suppressedCount||0)+' suppressed; '+result.wouldInsert+' potentially new.'}),
-          table(['Name','Mobile','Customer type','Plot size','Visit preference'],result.preview.map(r=>
-            [r.name,r.mobile,r.customerSegment,r.plotSizePreference||'—',r.visitDatePreference||'—'])));
+        previewBox.replaceChildren(node('p',{class:'success',text:result.rows+' valid rows; '+result.existingCount+' existing; '+(result.suppressedCount||0)+' erased/suppressed; '+result.wouldInsert+' potentially new.'}),
+          node('p',{class:'note',text:'Consent declarations: '+(result.consentYes||0)+' Yes (pending review), '+(result.consentNo||0)+' No, '+(result.consentUnknown||0)+' Unknown. Do Not Call: '+(result.doNotCall||0)+' will be blocked.'}),
+          table(['Name','Mobile','Source','Consent','Purpose','Do Not Call'],result.preview.map(r=>
+            [r.name,r.mobile,r.leadSource||'—',r.consentDeclared,r.consentPurpose||'—',r.doNotCall?'Yes':'No'])));
         requestId=crypto.randomUUID();importActions.hidden=false;commitBtn.disabled=false;campaignBtn.disabled=false;
       }catch(e){importData=null;importActions.hidden=true;commitBtn.disabled=true;campaignBtn.disabled=true;previewBox.replaceChildren();asError(e)}
       finally{previewBtn.disabled=false;inspectBtn.disabled=false;picker.disabled=false}
@@ -3395,7 +3396,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         if(result.campaignId){
           state.importCampaign={tenantId,id:result.campaignId};state.clientTab='calling';
           notice('Campaign prepared with '+result.campaignCustomers+' customers from this file. Review calling approvals before Start.');
-        }else notice('Import finished: '+result.inserted+' new, '+result.skipped+' duplicates. No calls placed.');
+        }else notice('Import finished: '+result.inserted+' new, '+result.skipped+' duplicates, '+(result.claimsAdded||0)+' consent claims pending review, '+(result.optOutsRecorded||0)+' Do Not Call entries blocked. No calls placed.');
         await renderClient(tenantId,refreshContent);
       }catch(e){asError(e);commitBtn.disabled=false;campaignBtn.disabled=false}
       finally{previewBtn.disabled=false;inspectBtn.disabled=false;picker.disabled=false}
@@ -3410,7 +3411,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
       importData=null;requestId=null;columnSelects=null;mapBox.replaceChildren();prepare.open=false;importActions.hidden=true;commitBtn.disabled=true;campaignBtn.disabled=true;previewBox.replaceChildren();
     });
     csvBox.append(inspectBtn,previewBtn);upload.append(csvBox,mapBox,previewBox,importActions);
-    upload.append(node('p',{class:'muted',text:'A prepared campaign needs calling clearance before any customer is dialed.'}));
+    upload.append(node('p',{class:'muted',text:'A CSV/Excel upload never grants call permission by itself. Consent evidence must be reviewed, customer opt-outs are blocked, and the official telecom DND check remains a separate final gate.'}));
   }
   content.append(workflow);
   const search=input('search','search','Name, number or location');search.required=false;
