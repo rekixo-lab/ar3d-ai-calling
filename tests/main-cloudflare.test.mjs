@@ -140,6 +140,19 @@ test('fresh initialization refuses partially initialized tables', () => {
   assert.equal(checkTables([], 'CRM_DB','fresh'), 'fresh');
   assert.throws(() => checkTables(['leads'],'CRM_DB','fresh'), /not empty/);
 });
+
+test('first-party consent and global DND upgrades are explicit additive production states',()=>{
+ const control=REQUIRED_TABLES.CONTROL_DB.filter(x=>x!=='global_call_suppressions');
+ const crm=REQUIRED_TABLES.CRM_DB.filter(x=>x!=='lead_consent_claims');
+ assert.equal(checkTables(control,'CONTROL_DB','preflight'),'control_global_suppressions_upgrade');
+ assert.equal(checkTables(crm,'CRM_DB','preflight'),'crm_first_party_consent_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'crm_first_party_consent_upgrade'}),'first_party_calling_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'ready',CRM_DB:'crm_first_party_consent_upgrade'}),'crm_first_party_consent_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'ready'}),'control_global_suppressions_upgrade');
+ checkGlobalSuppressionTriggers(mockTriggers.filter(row=>row.name.startsWith('trg_global_call_suppressions_')));
+ assert.throws(()=>checkGlobalSuppressionTriggers([]),/trigger missing or invalid/);
+});
+
 test('preflight only allows fully fresh or ready schema', () => {
   assert.equal(checkTables([], 'CONTROL_DB','preflight'), 'fresh');
   assert.equal(checkTables(REQUIRED_TABLES.CONTROL_DB,'CONTROL_DB','preflight'), 'ready');
