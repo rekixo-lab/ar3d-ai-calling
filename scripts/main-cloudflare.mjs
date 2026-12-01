@@ -782,7 +782,7 @@ export function checkColumns(columns, binding, tableName) {
   const expected = REQUIRED_COLUMNS[binding]?.[tableName];
   if (!expected || !Array.isArray(columns)) throw Error('Invalid column inspection input.');
   const missing = expected.filter(column => !columns.includes(column));
-  if (missing.length) throw Error(D1_NAME[binding] + '.' + tableName + ' missing columns: ' + missing.join(', '));
+  if (missing.length) throw Error(D1_NAME[binding] + '.' + tableName + ' missing columns: ' + missing.join(', ') + '; existing columns: ' + columns.join(', '));
 }
 
 export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, template }) {
