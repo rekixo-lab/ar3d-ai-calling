@@ -6,7 +6,7 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
  const versions=node('select',{class:'field','aria-label':'Custom calling agent version'});
  const field=(label,max,placeholder='')=>node('input',{class:'field',type:'text','aria-label':label,maxlength:String(max),placeholder});
  const search=field('Find custom calling contacts',80,'Name or mobile'),purpose=field('Approved provider purpose code',64,'Exact carrier/DND purpose code');
- const consent=field('Custom call consent reference',160),dnd=field('Custom call DND reference',160),provider=field('Custom call carrier approval reference',160);
+ const dnd=field('Custom call DND reference',160),provider=field('Custom call carrier approval reference',160);
  const seconds=node('select',{class:'field','aria-label':'Custom call duration limit'},[90,120,180,240,300,420,600].map(v=>node('option',{value:String(v),text:v+' seconds'})));
  seconds.value='180';
  const expiry=node('input',{class:'field',type:'datetime-local','aria-label':'Custom calling review expiry'});
