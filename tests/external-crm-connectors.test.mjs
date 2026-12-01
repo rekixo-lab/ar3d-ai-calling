@@ -50,7 +50,7 @@ test('HubSpot connector encrypts credentials, requires schema test and explicit 
   const event=f.r.db.prepare("SELECT * FROM external_crm_outbox WHERE tenant_id=? AND event_type='lead.upsert'").get(tid);
   assert.ok(event);
   let outbound;
-  const sent=await runExternalCrmSync(f.env,{now:Date.parse(at)+1000,fetcher:async(url,init)=>{
+  const sent=await runExternalCrmSync(f.env,{now:Date.now()+1000,fetcher:async(url,init)=>{
    outbound={url,init,body:JSON.parse(init.body)};
    return Response.json({results:[{id:'90001'}]});
   }});
@@ -113,7 +113,7 @@ test('erasure outbox retains only a tombstone event and never re-exports erased 
   const event=f.r.db.prepare("SELECT * FROM external_crm_outbox WHERE tenant_id=? AND event_type='lead.erased'").get(tid);
   assert.ok(event);assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE tenant_id=? AND id=?').get(tid,lead.id).n,0);
   let sentBody;
-  const result=await runExternalCrmSync(f.env,{now:Date.parse(at)+2000,fetcher:async(url,init)=>{
+  const result=await runExternalCrmSync(f.env,{now:Date.now()+2000,fetcher:async(url,init)=>{
    sentBody=JSON.parse(init.body);return Response.json({results:[{id:'90002'}]});
   }});
   assert.equal(result.erased,1);
