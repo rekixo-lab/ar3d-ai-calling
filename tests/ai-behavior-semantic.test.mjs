@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {semanticRequest,selectSemanticQuestion,claimSemanticRequest} from '../src/ai-behavior-semantic.mjs';
+import {semanticRequest,selectSemanticQuestion,claimSemanticRequest,semanticFundingConfig} from '../src/ai-behavior-semantic.mjs';
 import {groundedReplyRequest,selectGroundedReply} from '../src/ai-behavior-grounded-reply.mjs';
 const config={mode:'conversational',voice:{semanticVersion:1},faq:[{question:'Where is the showroom located?',answer:'Approved answer only',retrievalVersion:3}]};
 const transcript='Can you explain the showroom directions?';
@@ -97,8 +97,8 @@ test('grounded reply rejects new facts, private values, unsupported indices and 
 });
 test('grounded paraphrases cannot drop negation or restrictive qualifiers from the approved answer',async()=>{
  const cases=[
-  {question:'When is the showroom open?',answer:'The showroom is open only on weekdays.',transcript:'When is the showroom open?',paraphrase:'The showroom is open on weekdays.'},
-  {question:'Is the showroom open on Sunday?',answer:'The showroom is not open on Sunday.',transcript:'Is the showroom open on Sunday?',paraphrase:'The showroom is open on Sunday.'}
+  {question:groundedConfig.faq[0].question,answer:'The showroom is open only on weekdays.',transcript:groundedTranscript,paraphrase:'The showroom is open on weekdays.'},
+  {question:groundedConfig.faq[0].question,answer:'The showroom is not open on Sunday.',transcript:groundedTranscript,paraphrase:'The showroom is open on Sunday.'}
  ];
  for(const item of cases){
   const c={...groundedConfig,faq:[{question:item.question,answer:item.answer,retrievalVersion:3}]};
