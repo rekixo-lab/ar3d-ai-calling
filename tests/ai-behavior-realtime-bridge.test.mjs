@@ -4,6 +4,7 @@ import {sha256hex} from '../src/core.mjs';
 import {behaviorVoicePlan} from '../src/ai-behavior-voice-plan.mjs';
 import {validateBehaviorConfig} from '../src/ai-behavior-core.mjs';
 import {createBehaviorRealtimeBridge,behaviorRealtimeRecognitionURL} from '../src/ai-behavior-realtime-bridge.mjs';
+import {realtimeBudgetOkay} from '../src/ai-behavior-jobs-common.mjs';
 const tenantId='11111111-1111-4111-8111-111111111111',agentId='22222222-2222-4222-8222-222222222222';
 const callId='33333333-3333-4333-8333-333333333333',streamId='44444444-4444-4444-8444-444444444444',accountId='synthetic-account';
 const raw=Uint8Array.from({length:800},(_,i)=>i%2?206:78);
@@ -177,7 +178,7 @@ test('grounded answer streams a one-use generated 8 kHz voice clip and records t
   ttsRequestCount:1,ttsCharacters:Array.from(answer).length,ttsModel:'bulbul:v4-flash',ttsUsageUnknown:0
  })});
  await f.start();await f.begin();await f.played();await f.played();
- await f.final(0,'Where is the Metro City showroom located?');
+ await f.final(0,'Can you explain the showroom directions?');
  assert.equal(f.commits.length,1);assert.equal(f.commits[0].next.events.at(-1).kind,'faq');
  assert.deepEqual(f.clips,['greeting','question_1']);
  assert.ok(f.p.some(x=>x.event==='playAudio'));
