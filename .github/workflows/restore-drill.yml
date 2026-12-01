@@ -38,11 +38,15 @@ jobs:
       - name: Require read-only backup vault and offline recovery key
         env:
           AR3D_CALLING_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_CALLING_R2_ACCESS_KEY_ID }}
+          AR3D_CALLING_R2_SECRET_ACCESS_KEY: ${{ secrets.AR3D_CALLING_R2_SECRET_ACCESS_KEY }}
           AR3D_BACKUP_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_BACKUP_R2_ACCESS_KEY_ID }}
+          AR3D_BACKUP_R2_SECRET_ACCESS_KEY: ${{ secrets.AR3D_BACKUP_R2_SECRET_ACCESS_KEY }}
         shell: bash
         run: |
           set -euo pipefail
           for name in CLOUDFLARE_ACCOUNT_ID AR3D_BACKUP_ENCRYPTION_KEY_B64 \
+            AR3D_CALLING_R2_ACCESS_KEY_ID AR3D_CALLING_R2_SECRET_ACCESS_KEY \
+            AR3D_BACKUP_R2_ACCESS_KEY_ID AR3D_BACKUP_R2_SECRET_ACCESS_KEY \
             AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY AR3D_BACKUP_R2_BUCKET; do
             if [ -z "${!name:-}" ]; then
               echo "::error::Restore drill cannot run; required private recovery configuration is missing: $name"
