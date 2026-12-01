@@ -105,6 +105,8 @@ def paired(control, crm):
         UNION ALL SELECT call_uuid,billed_seconds FROM industry_notice_jobs
         WHERE tenant_id=? AND id=? AND state IN ('receipt','settled')
         UNION ALL SELECT call_uuid,billed_seconds FROM ai_behavior_call_jobs
+        WHERE tenant_id=? AND id=? AND state IN ('receipt','settled')
+        UNION ALL SELECT staff_uuid,billed_seconds FROM ai_handoff_attempts
         WHERE tenant_id=? AND id=? AND state IN ('receipt','settled')"""
     mismatched = checked = 0
     for tid, job, seconds, evidence in control.execute(
@@ -112,7 +114,7 @@ def paired(control, crm):
         if tenants.get(tid) != "shared":
             continue
         checked += 1
-        rows = crm.execute(receipt_sql, (tid, job) * 4).fetchall()
+        rows = crm.execute(receipt_sql, (tid, job) * 5).fetchall()
         if len(rows) != 1 or rows[0][1] != seconds or evidence != "plivo-cdr:" + str(rows[0][0]):
             mismatched += 1
     # An immutable ledger's previous balance must match the preceding entry.

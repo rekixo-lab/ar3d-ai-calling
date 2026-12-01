@@ -7,6 +7,7 @@ import {isSchoolVoiceSession,serveSchoolVoiceAudio,handleSchoolVoiceCallback} fr
 import {isBehaviorCallSession} from './ai-behavior-jobs-common.mjs';
 import {serveBehaviorVoiceAudio,handleBehaviorVoiceCallback} from './ai-behavior-phone-callback.mjs';
 import {handleBehaviorStreamUpgrade} from './ai-behavior-stream-host.mjs';
+import {observeLiveHandoff} from './ai-handoff-live.mjs';
 import {isNoticeSession} from './industry-notice-common.mjs';
 import {handleNoticeVoiceCallback} from './industry-notice-voice.mjs';
 import {resolveCrmDb,parseJsonBody,sha256hex} from './core.mjs';
@@ -905,6 +906,11 @@ export async function handleScriptedPhoneCallback(req,env,{now=Date.now(),fetche
   }
   if(!await verifiedPlivoGet(req,config,url))return error('invalid_provider_signature',403);
   const params=url.searchParams,call=params.get('CallUUID'),requestId=params.get('ALegRequestUUID')||params.get('RequestUUID');
+  if(['behavior-handoff-event','behavior-handoff-done'].includes(step)&&!arg){
+   const r=await control.prepare('SELECT * FROM scripted_phone_pilots WHERE id=?').bind(id).first();
+   if(!r||r.provider_account_id!==config.authId||!isBehaviorCallSession(r))return end();
+   return observeLiveHandoff(env,config,r,step,params,{now,fetcher});
+  }
   if(params.has('ALegRequestUUID')&&params.has('RequestUUID')&&params.get('ALegRequestUUID')!==params.get('RequestUUID'))return error('call_identity_mismatch',403);
   if(!ID.test(call||''))return error('invalid_call_reference',400);
   const row=await control.prepare('SELECT * FROM scripted_phone_pilots WHERE id=?').bind(id).first();

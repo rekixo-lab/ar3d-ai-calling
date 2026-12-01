@@ -36,7 +36,7 @@ export const REQUIRED_TABLES = Object.freeze({
   CRM_DB: Object.freeze([
     ...PROPERTY_TABLES,...WHATSAPP_TABLES,...INDUSTRY_CAMPAIGN_TABLES,'industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','ai_behavior_call_jobs','ai_behavior_followups',
     'leads','agents','calls','site_visits','crm_audit_events',
-    'lead_notes','conversation_simulations','lead_opt_out_events','lead_consent_evidence','call_campaign_drafts','call_campaign_candidates','call_intent_proposals','calling_policies','calling_clearances','calling_runs','calling_jobs','scripted_call_results','lead_staff_assignments','verified_provider_call_costs','external_crm_sync_settings','external_crm_outbox',
+    'lead_notes','conversation_simulations','lead_opt_out_events','lead_consent_evidence','call_campaign_drafts','call_campaign_candidates','call_intent_proposals','calling_policies','calling_clearances','calling_runs','calling_jobs','scripted_call_results','lead_staff_assignments','verified_provider_call_costs','external_crm_sync_settings','external_crm_outbox','ai_handoff_attempts',
   ]),
 });
 export const REQUIRED_COLUMNS = Object.freeze({
@@ -145,6 +145,7 @@ export const REQUIRED_COLUMNS = Object.freeze({
     call_intent_proposals: Object.freeze(['tenant_id','id','campaign_id','lead_id','purpose','state','created_by','created_at']),
     lead_staff_assignments: Object.freeze(['tenant_id','lead_id','user_id','assigned_by','assigned_at']),
     verified_provider_call_costs: Object.freeze(['tenant_id','job_id','provider_call_uuid','reported_amount','billed_seconds','call_seconds','currency_status','verified_by','verified_at']),
+    ai_handoff_attempts:Object.freeze(['tenant_id','job_id','id','session_id','route_revision','primary_uuid','staff_uuid','state','created_at','deadline','updated_at','reserved_seconds','offered_at','dial_status','optout_at','optout_saved_at','billed_seconds','connected_seconds','reported_amount','verified_at']),
     external_crm_sync_settings: Object.freeze(['tenant_id','enabled','config_version','updated_at']),
     external_crm_outbox: Object.freeze(['tenant_id','id','lead_id','event_type','source_updated_at','state','attempts','due_ms','lease_id','lease_until','last_http_status','last_error_code','created_at','delivered_at']),
   }),
@@ -239,6 +240,15 @@ export const REQUIRED_SAFETY_TRIGGERS = Object.freeze({
   trg_call_intent_proposal_no_provider: ['before insert on call_intent_proposals','raise(abort'],
 });
 
+export const REQUIRED_HANDOFF_ATTEMPT_TRIGGERS=Object.freeze({
+ trg_handoff_attempt_insert:['before insert on ai_handoff_attempts','ai_behavior_call_jobs','raise(abort'],
+ trg_handoff_attempt_update:['before update on ai_handoff_attempts','old.state','old.staff_uuid','raise(abort'],
+ trg_handoff_attempt_delete:['before delete on ai_handoff_attempts','raise(abort']
+});
+export function checkHandoffAttemptTriggers(records){
+ const rows=new Map(records.map(r=>[r.name,String(r.sql||'').toLowerCase().replace(/\s+/g,' ')]));
+ for(const [name,parts] of Object.entries(REQUIRED_HANDOFF_ATTEMPT_TRIGGERS))if(parts.some(p=>!rows.get(name)?.includes(p)))throw Error('Handoff attempt safety trigger missing or invalid: '+name);
+}
 export const REQUIRED_HANDOFF_ROUTE_TRIGGERS=Object.freeze({
  trg_handoff_route_insert:['before insert on ai_handoff_routes','max(revision)','tenant_memberships','human_mfa_settings','raise(abort'],
  trg_handoff_route_no_update:['before update on ai_handoff_routes','raise(abort'],
@@ -712,7 +722,7 @@ export function recentReleasePlan(missing,binding){
  if(!Array.isArray(missing)||new Set(missing).size!==missing.length)return null;
  if(!missing.length)return [];
  const set=new Set(missing);
- const groups=binding==='CONTROL_DB'?recentControlGroups:binding==='CRM_DB'?{external_crm_outbox:['external_crm_sync_settings','external_crm_outbox']}:null;
+ const groups=binding==='CONTROL_DB'?recentControlGroups:binding==='CRM_DB'?{external_crm_outbox:['external_crm_sync_settings','external_crm_outbox'],handoff_attempts:['ai_handoff_attempts']}:null;
  if(!groups)return null;
  const selected=[];
  for(const [key,tables] of Object.entries(groups)){
@@ -737,6 +747,7 @@ export function checkTables(tables, binding, mode) {
     const exact=names=>missing.length===names.length&&names.every(name=>missing.includes(name));
     if(binding==='CONTROL_DB'&&exact(['external_crm_connectors']))return 'control_external_crm_connector_upgrade';
     if(binding==='CRM_DB'&&exact(['external_crm_sync_settings','external_crm_outbox']))return 'crm_external_crm_outbox_upgrade';
+    if(binding==='CRM_DB'&&recentReleasePlan(missing,binding)?.includes('handoff_attempts'))return 'crm_recent_release_upgrade';
     if(binding==='CONTROL_DB'&&exact(['ai_semantic_request_claims','credit_gst_irp_registrations']))return 'control_semantic_irp_upgrade';
     if(binding==='CONTROL_DB'&&exact(['credit_gst_irp_registrations']))return 'control_gst_irp_upgrade';
     if(binding==='CONTROL_DB'&&exact(['ai_semantic_request_claims']))return 'control_semantic_claim_upgrade';
@@ -862,7 +873,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
       const plan=recentReleasePlan(REQUIRED_TABLES[binding].filter(x=>!names.includes(x)),binding);
       if(plan)pendingRelease.push(...plan);
     }
-    if (['control_recent_release_upgrade',...messagingUpgradeStates,'control_semantic_irp_upgrade','control_gst_irp_upgrade','control_semantic_claim_upgrade','control_chargeback_adjustment_upgrade','control_billing_reconcile_upgrade','control_gst_document_upgrade','control_razorpay_subscriptions_upgrade','control_razorpay_monthly_upgrade','control_razorpay_adjustment_upgrade','control_credit_packages_upgrade','control_razorpay_upgrade','control_credit_topup_upgrade','control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
+    if (['control_recent_release_upgrade','crm_recent_release_upgrade',...messagingUpgradeStates,'control_semantic_irp_upgrade','control_gst_irp_upgrade','control_semantic_claim_upgrade','control_chargeback_adjustment_upgrade','control_billing_reconcile_upgrade','control_gst_document_upgrade','control_razorpay_subscriptions_upgrade','control_razorpay_monthly_upgrade','control_razorpay_adjustment_upgrade','control_credit_packages_upgrade','control_razorpay_upgrade','control_credit_topup_upgrade','control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
          'control_script_upgrade','crm_dispatch_upgrade','ready','crm_call_intent_upgrade',
          'crm_scripted_results_upgrade','crm_industry_campaign_upgrade','crm_industry_jobs_upgrade','crm_industry_admission_upgrade','crm_industry_cdr_upgrade','crm_industry_terminal_upgrade','crm_industry_dispatch_upgrade','crm_notice_jobs_upgrade','crm_behavior_call_upgrade','crm_behavior_followup_upgrade','control_company_change_upgrade','control_external_crm_connector_upgrade','crm_external_crm_outbox_upgrade','external_crm_connectors_upgrade',
          'control_scripted_pilot_upgrade','control_dispatch_settings_upgrade','control_funding_settings_upgrade','control_manual_balances_upgrade','control_credit_upgrade','control_minute_ledger_upgrade','control_minute_holds_upgrade','control_provider_journal_upgrade','control_credit_purchase_upgrade','control_provider_safety_upgrade','control_provider_reserve_upgrade','control_provider_reconcile_upgrade','crm_staff_upgrade','crm_cdr_upgrade','crm_staff_cdr_upgrade'].includes(state)) {
@@ -878,6 +889,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         if(names.includes('industry_notice_jobs'))checkNoticeJobTriggers(triggers);
         if(names.includes('ai_behavior_call_jobs'))checkBehaviorCallJobTriggers(triggers);
         if(names.includes('ai_behavior_followups'))checkBehaviorFollowupTriggers(triggers);
+        if(names.includes('ai_handoff_attempts'))checkHandoffAttemptTriggers(triggers);
         if(names.includes('external_crm_outbox'))checkExternalCrmTriggers(await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_external_crm_outbox_%'"));
       }
       if(binding==='CONTROL_DB'&&names.includes('ai_handoff_routes')){
@@ -985,6 +997,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
       for (const table of Object.keys(REQUIRED_COLUMNS[binding])) {
         if(messagingMissingTables(state).includes(table))continue;
         if(state==='control_recent_release_upgrade'&&!names.includes(table)&&Object.values(recentControlGroups).flat().includes(table))continue;
+        if(state==='crm_recent_release_upgrade'&&!names.includes(table)&&['external_crm_sync_settings','external_crm_outbox','ai_handoff_attempts'].includes(table))continue;
         if(state==='control_external_crm_connector_upgrade'&&table==='external_crm_connectors')continue;
         if(state==='crm_external_crm_outbox_upgrade'&&['external_crm_sync_settings','external_crm_outbox'].includes(table))continue;
         if(state==='control_semantic_irp_upgrade'&&['ai_semantic_request_claims','credit_gst_irp_registrations'].includes(table))continue;
@@ -1064,6 +1077,7 @@ export function verifiedSchemaState(modes) {
   if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='ready')return 'control_external_crm_connector_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'crm_external_crm_outbox_upgrade';
   if(recentControlStates.has(modes?.CONTROL_DB)&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'recent_release_upgrade';
+  if((modes?.CONTROL_DB==='ready'||recentControlStates.has(modes?.CONTROL_DB))&&modes?.CRM_DB==='crm_recent_release_upgrade')return 'recent_release_upgrade';
   if(modes?.CONTROL_DB==='control_recent_release_upgrade'&&modes?.CRM_DB==='ready')return 'recent_release_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_followup_upgrade')return 'crm_behavior_followup_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_call_upgrade')return 'crm_behavior_call_upgrade';
@@ -1177,7 +1191,7 @@ async function run() {
   // account ID, database UUID, token or credential-derived worker URL.
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT,'schema_state='+state+'\n');
-    for(const key of [...Object.keys(recentControlGroups),'external_crm_outbox'])
+    for(const key of [...Object.keys(recentControlGroups),'external_crm_outbox','handoff_attempts'])
       appendFileSync(process.env.GITHUB_OUTPUT,'needs_'+key+'='+String(pendingRelease.includes(key))+'\n');
   }
   console.log('AR3D main Cloudflare identity verified. CONTROL_DB=' + modes.CONTROL_DB + ', CRM_DB=' + modes.CRM_DB + '.');

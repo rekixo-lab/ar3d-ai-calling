@@ -15,6 +15,7 @@ import {readBoundedBytes} from './scripted-speech.mjs';
 import {validTelephonyAudio,TELEPHONY_MAX_BYTES} from './ai-behavior-telephony-audio.mjs';
 import {propertyKnowledgeSourceGuard} from './ai-behavior-property-knowledge.mjs';
 import {signalProviderThrottle} from './capacity-signals.mjs';
+import {liveHandoffConfigured} from './ai-handoff-live.mjs';
 const ROOT='/v1/provider/plivo/scripted-pilot/',enc=new TextEncoder();
 const deny=(status=403)=>new Response('Streaming session unavailable',{status,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
 const phases=new Set(['posting','submitted','unknown']);
@@ -131,7 +132,8 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
   if(closed)return;closed=true;
   if(timer!==null)unschedule(timer);
   // Close first to stop audio and end the Plivo stream even if D1 is unavailable.
-  close(sarvam);close(local);
+  const deferClose=outcome.reason==='transfer_requested'&&liveHandoffConfigured(env);
+  close(sarvam);if(!deferClose)close(local);
   try{
    let s=await rawRow(db,row.id);
    if(!s||!exactBehaviorSession(j,s)||s.provider_call_id!==row.provider_call_id)return;
@@ -153,6 +155,7 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
     .bind(phase,raw,s.id,s.provider_call_id,s.survey_json).run();
    if(changed.meta.changes===1&&phase==='suppressing')await finishOptOut(env,{...s,phase,survey_json:raw},clock());
   }catch{/* Unknown reservation was durable before opening the socket. */}
+  finally{if(deferClose)close(local)}
  };
  // Each session writes at most one signal of each kind. Never retain the
  // provider's error message, close reason or customer speech.

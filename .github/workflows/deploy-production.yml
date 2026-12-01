@@ -212,6 +212,9 @@ jobs:
         run: |
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0032_customer_erasure.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0035_external_crm_outbox.sql
+      - name: Install independent funded staff handoff attempts
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_handoff_attempts == 'true'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0036_ai_handoff_attempts.sql
       - name: Install recurring subscription and atomic renewal settlement schema (no payment activation)
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_razorpay_subscriptions_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0050_razorpay_subscriptions.sql
@@ -463,6 +466,7 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0033_ai_behavior_call_jobs.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0034_ai_behavior_followups.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0035_external_crm_outbox.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0036_ai_handoff_attempts.sql
       - name: Install Super Admin team tables in verified Calling Control
         if: github.event_name == 'push' || inputs.operation == 'initialize' || inputs.operation == 'deploy'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0029_super_admin_team.sql

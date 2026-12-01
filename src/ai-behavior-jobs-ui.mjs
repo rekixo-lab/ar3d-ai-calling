@@ -100,8 +100,9 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
     if(entries.length)row.append(title('Recognized business answers','h4'),...entries.map(([k,v])=>node('p',{class:'muted',text:k+': '+v})));
     for(const effect of j.resultDetails.effects||[])row.append(node('p',{class:'note',text:'Follow-up outcome: '+effect.replaceAll('_',' ')+'. Staff action may still be required.'}));
    }
+   if(j.handoff)row.append(node('p',{class:'note',text:'Staff leg: '+j.handoff.state+(j.handoff.billedSeconds===null?' · charge not yet verified':' · '+j.handoff.billedSeconds+' billed seconds · '+j.handoff.connectedSeconds+' connected seconds')+'. A connected CDR alone does not prove a staff member answered.'}));
    if(j.followup){
-    const task=j.followup,labels={callback:'Customer callback requested',staff_handoff:'Staff handoff requested (not a live transfer)',human_review:'Human review required',review_not_interested:'Review not-interested outcome'};
+    const task=j.followup,labels={callback:'Customer callback requested',staff_handoff:'Staff handoff requested — check staff leg evidence',human_review:'Human review required',review_not_interested:'Review not-interested outcome'};
     row.append(title('CRM follow-up task','h4'),node('p',{class:'note',text:(labels[task.kind]||task.kind)+' · '+task.state+(task.resolution?' · '+task.resolution:'')}));
     if(task.state==='open'){
      row.append(node('p',{class:'muted',text:task.contactBlocked?'Customer contact is suppressed or the number changed. Do not contact; dismiss or review privately.':'Recheck permission and DND before any outreach. A task is not a new call or contact authorization.'}));
@@ -133,7 +134,7 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
    const start=btn('Start selected custom calls',()=>work(async()=>{
     const rows=picks.filter(j=>selectedJobs.has(j.id));if(!state.carrierReady||!rows.length)throw Error('Select reviewed jobs with ready provider setup.');
     const minutes=rows.reduce((n,j)=>n+j.maxSeconds,0)/60;
-    if(!confirm('Authorize '+rows.length+' real outbound calls? Up to '+minutes+' client wallet minutes may be reserved. Consent and provider DND are checked again before dialing.'))return;
+    if(!confirm('Authorize '+rows.length+' real outbound calls? Up to '+minutes+' client wallet minutes may be reserved, plus up to one additional minute for each separately approved and funded live staff leg. Consent and provider DND are checked again before dialing.'))return;
     const r=await api(base,'POST',{tenantId,action:'start',jobIds:rows.map(j=>j.id),confirmDialing:true});
     await load();if(connected())status.textContent=r.authorized+' custom calls authorized for funded dispatch.';
    }));
@@ -153,7 +154,7 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
  }
  if(admin||editable)body.append(behaviorHandoffRoutePanel(tenantId,{admin}));
  body.append(status,readinessInfo,jobs,refresh);body.hidden=true;
- card.append(title('Custom AI calling campaigns','h3'),node('p',{class:'note',text:'Use an independently reviewed custom AI with its complete approved audio package. Calls use consent and shared credits. Approved MP3 packages use recorded answers; reviewed G.711 packages use a bounded real-time connection. Extended duration is available only after operator review of actual Worker capacity and an adequate configured query ceiling. Actual provider telephone acceptance still needs verification. Private dynamic records and automatic human transfer remain separate.'}),open,body);
+ card.append(title('Custom AI calling campaigns','h3'),node('p',{class:'note',text:'Use an independently reviewed custom AI with its complete approved audio package. Calls use consent and shared credits. Approved MP3 packages use recorded answers; reviewed G.711 packages use a bounded real-time connection. Extended duration is available only after operator review of actual Worker capacity and an adequate configured query ceiling. Actual provider telephone acceptance still needs verification. Private dynamic records remain separate. Live staff transfer requires an independently approved route, provider acceptance, fresh suppression checks and separate funding.'}),open,body);
  content.append(card);
 }
 // Independent setup form: no automatic dial, no provider secrets in the UI.
@@ -176,7 +177,7 @@ function behaviorHandoffRoutePanel(tenantId,{admin}){
   const r=await api(base+'?tenantId='+encodeURIComponent(tenantId));if(!panel.isConnected)return;
   state=r;select.replaceChildren(node('option',{value:'',text:'Choose an active company member'}),...r.members.map(m=>node('option',{value:m.id,text:m.email})));
   select.value='';number.value='';consent.value='';provider.value='';confirmReview.checked=false;
-  status.textContent='Routing only; live transfer is not active.';
+  status.textContent='Route settings saved independently of live carrier and funding readiness.';
  }
  function render(){
   if(!state||!panel.isConnected)return;
@@ -199,7 +200,7 @@ function behaviorHandoffRoutePanel(tenantId,{admin}){
   }),true));
  }
  body.append(status,details,lab('Staff member',select),lab('Business mobile (+91)',number),lab('Staff permission evidence',consent),actions);body.hidden=true;
- panel.append(title('Human handoff routing','h4'),node('p',{class:'muted',text:'Prepare an exact tenant staff destination and have it reviewed. This setup does not start a call or activate live transfer.'}),btn('Open staff routing setup',()=>{body.hidden=false;return work(load)},true),body);
+ panel.append(title('Human handoff routing','h4'),node('p',{class:'muted',text:'Prepare an exact tenant staff destination and have it reviewed. This setup does not start calls. A live transfer separately requires carrier approval, live consent/DND and wallet funding. Staff must honor spoken STOP requests; the customer may press 2 to opt out during an active handoff.'}),btn('Open staff routing setup',()=>{body.hidden=false;return work(load)},true),body);
  return panel;
 }
 

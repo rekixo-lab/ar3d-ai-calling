@@ -8,6 +8,7 @@ import {behaviorConsentText} from './ai-behavior-voice-plan.mjs';
 import {telephonyAudioPreview} from './ai-behavior-telephony-audio.mjs';
 import {realtimeBehaviorPack} from './ai-behavior-jobs-common.mjs';
 import {behaviorStreamOffer} from './ai-behavior-stream-host.mjs';
+import {liveHandoffConfigured,handoffRedirect,offerLiveHandoff} from './ai-handoff-live.mjs';
 import {ANSWER_MAX_BYTES,answerContentType,readBoundedBytes,supportsAnswerAudio,speechFailureCode,transcribeSarvamRecordedAnswer} from './scripted-speech.mjs';
 import {recordProviderFault,providerFaultBlocked} from './provider-safety.mjs';
 import {signalProviderThrottle} from './capacity-signals.mjs';
@@ -51,14 +52,14 @@ async function mediaURL(config,row,c,id,now){
  const sig=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',await mediaKey(config,['sign']),enc.encode(mediaPayload(row,c.doc.behavior.progress.pin,id,expires)))),b=>b.toString(16).padStart(2,'0')).join('');
  return href(config,row,'behavior-audio/'+id+(realtimeBehaviorPack(c.pack)?'.wav':'.mp3'))+'?'+new URLSearchParams({expires:String(expires),sig});
 }
-async function speech(config,row,c,now){
+async function speech(config,row,c,now,env){
  if(row.hangup_at!==null||now>=c.deadline||!c.view||!['question','completed','declined','needs_review'].includes(row.phase))return end();
  const waiting=c.view.status==='awaiting_reply';
  if(waiting!==(row.phase==='question')||!c.view.play.length)return end();
  let out='';
  for(const id of c.view.play)out+='<Play>'+esc(await mediaURL(config,row,c,id,now))+'</Play>';
  if(waiting)out+='<Record action="'+esc(href(config,row,'behavior-turn/'+row.turn))+'" method="GET" fileFormat="mp3" maxLength="12" timeout="3" finishOnKey="#" playBeep="false"/>';
- return xml(out+'<Hangup/>');
+ return xml(out+(c.view.status==='transfer_requested'&&liveHandoffConfigured(env)?handoffRedirect(config,row):'<Hangup/>'));
 }
 export async function serveBehaviorVoiceAudio(req,env,config,id,arg,now){
  const clock=clockFrom(now);
@@ -117,6 +118,7 @@ async function change(db,row,phase,doc,turn=row.turn){
  return r.meta.changes===1?{...row,phase,survey_json:raw,turn}:null;
 }
 export async function handleBehaviorVoiceCallback(env,config,original,step,arg,p,{now,fetcher,finishOptOut}){
+ if(step==='behavior-handoff'&&!arg)return offerLiveHandoff(env,config,original,p,{now});
  const db=env.CONTROL_DB,clock=clockFrom(now),call=p.get('CallUUID'),request=p.get('ALegRequestUUID')||p.get('RequestUUID');
  if(!uuid(call)||!original.job_id||!['answer','hangup','behavior-consent','behavior-turn'].includes(step)||step!=='behavior-turn'&&arg)return end();
  try{
@@ -158,10 +160,10 @@ export async function handleBehaviorVoiceCallback(env,config,original,step,arg,p
    if(realtimeBehaviorPack(c.pack)){
     const offer=await behaviorStreamOffer(config,row,c,clock(),env);
     const next=await change(db,row,'question',offer.doc);
-    return next?xml('<Stream bidirectional="true" audioTrack="inbound" keepCallAlive="true" streamTimeout="'+offer.seconds+'" contentType="audio/x-mulaw;rate=8000">'+esc(offer.url)+'</Stream><Hangup/>'):end();
+    return next?xml('<Stream bidirectional="true" audioTrack="inbound" keepCallAlive="true" streamTimeout="'+offer.seconds+'" contentType="audio/x-mulaw;rate=8000">'+esc(offer.url)+'</Stream>'+(liveHandoffConfigured(env)?handoffRedirect(config,row):'<Hangup/>')):end();
    }
    const phase=phaseFor(c.view.status),next=await change(db,row,phase,c.doc);
-   return next?speech(config,next,c,clock()):end();
+   return next?speech(config,next,c,clock(),env):end();
   }
   if(step!=='behavior-turn'||!/^\d{1,2}$/.test(arg||'')||Number(arg)!==row.turn)return end();
   if(row.phase==='transcribing')return err('behavior_answer_processing',503);
@@ -194,6 +196,6 @@ export async function handleBehaviorVoiceCallback(env,config,original,step,arg,p
   if(!active)return end();
   const latest=await freshRow(db,row.id);
   if(!activeRow(after,latest))return end();
-  return speech(config,latest,{...c,doc,view:next},clock());
+  return speech(config,latest,{...c,doc,view:next},clock(),env);
  }catch{return end()}
 }
