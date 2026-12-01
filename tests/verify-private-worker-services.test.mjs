@@ -11,15 +11,17 @@ test('verifies every explicitly enabled private Worker binding before deployment
   AR3D_NOTICE_BINDINGS_READY:'true',AR3D_GST_IRP_BINDING_READY:'true'
  },fetcher:async(url,init)=>{
   requested.push({url,init});
+  if(url.endsWith('/subdomain'))return Response.json({success:true,result:{enabled:false,previews_enabled:false}});
+  if(url.includes('/workers/domains?'))return Response.json({success:true,result:[]});
   return new Response('synthetic worker script',{status:200});
  }});
  assert.deepEqual(result.verified,[
   'ar3d-calling-consent','ar3d-calling-dnd','ar3d-calling-notice-record',
   'ar3d-calling-notice-identity','ar3d-calling-gst-irp'
  ]);
- assert.equal(requested.length,5);
+ assert.equal(requested.length,15);
  assert.ok(requested.every(x=>x.init.method==='GET'&&x.init.redirect==='manual'));
- assert.ok(requested.every(x=>x.url.startsWith('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/workers/scripts/')));
+ assert.ok(requested.every(x=>x.url.startsWith('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/workers/')));
  assert.ok(requested.every(x=>x.init.headers.Authorization==='Bearer '+token));
 });
 
@@ -59,4 +61,35 @@ test('reports all missing private Workers in one read-only preflight',async()=>{
   return new Response('not found',{status:404});
  }}),/required_private_workers_missing:ar3d-calling-consent,ar3d-calling-dnd/);
  assert.deepEqual(missing,['ar3d-calling-consent','ar3d-calling-dnd']);
+});
+
+test('private Worker script existence is not enough when public, preview or custom-domain exposure is enabled',async()=>{
+ for(const [sub,domains,expected] of [
+  [{enabled:true,previews_enabled:false},[],/public_or_preview_url/],
+  [{enabled:false,previews_enabled:true},[],/public_or_preview_url/],
+  [{enabled:false},[],/public_or_preview_url/],
+  [{enabled:false,previews_enabled:false},[{service:'ar3d-calling-consent',hostname:'private-host.invalid'}],/custom_domain_present/]
+ ]){
+  await assert.rejects(verifyPrivateWorkerServices({accountId,token,env:{},kind:'consent',fetcher:async url=>{
+   if(url.endsWith('/subdomain'))return Response.json({success:true,result:sub});
+   if(url.includes('/workers/domains?'))return Response.json({success:true,result:domains});
+   return new Response('synthetic script');
+  }}),e=>expected.test(e.message)&&!e.message.includes('private-host.invalid'));
+ }
+});
+test('metadata failure, truncated domain inventory and invalid explicit kind never pass private exposure verification',async()=>{
+ for(const [result,pattern] of [
+  [()=>new Response('provider private body',{status:403}),/exposure_inspection_unavailable/],
+  [()=>Response.json({success:false,result:[]}),/exposure_inspection_unavailable/],
+  [()=>Response.json({success:true,result:[],result_info:{count:1,total_pages:2}}),/domain_inventory_incomplete/]
+ ]){
+  await assert.rejects(verifyPrivateWorkerServices({accountId,token,kind:'dnd',fetcher:async url=>{
+   if(url.endsWith('/subdomain'))return Response.json({success:true,result:{enabled:false,previews_enabled:false}});
+   if(url.includes('/workers/domains?'))return result();
+   return new Response('synthetic script');
+  }}),e=>pattern.test(e.message)&&!e.message.includes('provider private body'));
+ }
+ let calls=0;
+ await assert.rejects(verifyPrivateWorkerServices({accountId,token,kind:'unrelated-production',fetcher:async()=>{calls++;throw Error('unexpected')}}),/invalid_private_worker_kind/);
+ assert.equal(calls,0);
 });

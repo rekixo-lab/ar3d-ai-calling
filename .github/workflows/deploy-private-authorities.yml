@@ -78,7 +78,8 @@ jobs:
               echo "::error::Private deployment status not confirmed for ar3d-calling-$kind."
               exit 1
             fi
-            echo "Deployed private Worker: ar3d-calling-$kind" >> "$GITHUB_STEP_SUMMARY"
+            node scripts/verify-private-worker-services.mjs --kind "$kind"
+            echo "Deployed private Worker: ar3d-calling-$kind (script, private subdomain and custom-domain metadata verified)" >> "$GITHUB_STEP_SUMMARY"
             rm -f "$PRIVATE_DIR/$kind.json" "$PRIVATE_DIR/deploy.log" "$PRIVATE_DIR/status.json" "$PRIVATE_DIR/status.log"
           done < "$PRIVATE_DIR/plan.txt"
           echo "Provider acceptance and main binding readiness are independent operator checks. No readiness flag was changed." >> "$GITHUB_STEP_SUMMARY"
