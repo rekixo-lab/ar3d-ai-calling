@@ -60,7 +60,7 @@ test('grounded reply request sends only the one approved public FAQ candidate, n
   assert.equal(groundedReplyRequest(privateConfig,groundedTranscript),null,'private-looking FAQ text must never be sent to the model');
  }
 });
-test('grounded natural reply accepts only paraphrases whose factual words occur in the selected approved FAQ',async()=>{
+test('grounded natural reply accepts only narrowly equivalent changes to approved FAQ text',async()=>{
  let claims=0,requests=0;
  const fetcher=async(url,options)=>{
   requests++;assert.equal(url,'https://api.sarvam.ai/v1/chat/completions');
@@ -134,4 +134,21 @@ test('semantic claim enforces 20 per call, 40 per minute, the 4 KB request ceili
  assert.equal(values.length,17);assert.equal(values[6],4096);
  assert.equal(values[10],scope.sessionId);assert.equal(values[11],now-30000);assert.equal(values[12],now-60000);
  assert.equal(await claimSemanticRequest(db,scope,policy,4097,now),false);
+});
+
+test('grounded voice rejects reordered clauses, numbers, punctuation and changed meaning even with identical vocabulary',async()=>{
+ for(const [answer,paraphrase] of [
+  ['The showroom is open on Monday and closed on Tuesday.','The showroom is closed on Monday and open on Tuesday.'],
+  ['The showroom is open from 10 to 6.','The showroom is open from 6 to 10.'],
+  ['The showroom is at 10.5 Market Road.','The showroom is at 105 Market Road.'],
+  ['The showroom is open on Monday or Tuesday.','The showroom is open on Monday and Tuesday.'],
+  ['The showroom is open only after 10.','The showroom is open only before 10.']
+ ]){
+  const config={...groundedConfig,faq:[{...groundedConfig.faq[0],answer}]};
+  const result=await selectGroundedReply({env,config,transcript:groundedTranscript,scope,now,
+   authorize:async()=>true,claim:async()=>true,
+   fetcher:async()=>Response.json({model:'sarvam-105b-conversations',usage:{prompt_tokens:20,completion_tokens:8,total_tokens:28},
+    choices:[{finish_reason:'stop',message:{content:JSON.stringify({kind:'answer',index:0,answer:paraphrase})}}]})});
+  assert.equal(result.kind,'unknown',paraphrase);
+ }
 });
