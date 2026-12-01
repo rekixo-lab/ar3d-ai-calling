@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {providerAllowsCall} from '../src/provider-dnd.mjs';
+import {providerAllowsCall,providerDndExpiry} from '../src/provider-dnd.mjs';
 const scope={tenantId:'11111111-1111-4111-8111-111111111111',destination:'+919000000000',purpose:'property_information'};
 const service=change=>({async fetch(req){
  const input=await req.json();
@@ -43,4 +43,10 @@ test('redirected successful response is not carrier clearance',async()=>{
   return response;
  }};
  assert.equal(await providerAllowsCall(binding,scope),false);
+});
+
+test('verified DND exposes only its bounded expiry for the final dial check',async()=>{
+ const expiry=Date.now()+30000;
+ assert.equal(await providerDndExpiry(service({expiresAt:expiry}),scope),expiry);
+ assert.equal(await providerDndExpiry(service({decision:'blocked'}),scope),null);
 });

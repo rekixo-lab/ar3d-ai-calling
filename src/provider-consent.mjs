@@ -11,12 +11,12 @@ const reference=x=>typeof x==='string'&&!/^client-declared:/i.test(x)&&x.trim()=
 const exact=(x,keys)=>!!x&&typeof x==='object'&&!Array.isArray(x)&&
  Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 
-export async function providerAllowsConsent(binding,scope,{now=Date.now()}={}){
+export async function providerConsentExpiry(binding,scope,{now=Date.now()}={}){
  if(typeof binding?.fetch!=='function'||
     !exact(scope,['tenantId','leadId','destination','purpose','consentReference'])||
     !uuid(scope.tenantId)||!uuid(scope.leadId)||!mobile(scope.destination)||
     !purpose(scope.purpose)||!reference(scope.consentReference)||
-    !Number.isSafeInteger(now)||now<0)return false;
+    !Number.isSafeInteger(now)||now<0)return null;
  const nonce=crypto.randomUUID(),started=Date.now();
  try{
   const response=await binding.fetch(new Request('https://calling-consent.internal/v1/check',{
@@ -27,11 +27,11 @@ export async function providerAllowsConsent(binding,scope,{now=Date.now()}={}){
   if(!(response instanceof Response)||response.status!==200||response.redirected||
      response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json'){
    try{await response?.body?.cancel()}catch{}
-   return false;
+   return null;
   }
   const proof=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(response,4096)));
   const observed=now+Math.max(0,Date.now()-started);
-  return Number.isSafeInteger(observed)&&exact(proof,['version','audience','tenantId','leadId','destination','purpose','consentReference',
+  return (Number.isSafeInteger(observed)&&exact(proof,['version','audience','tenantId','leadId','destination','purpose','consentReference',
    'nonce','decision','evidenceSha256','consentRecordedAt','expiresAt'])&&
    proof.version===1&&proof.audience==='ar3d_calling_consent'&&proof.decision==='allowed'&&
    proof.tenantId===scope.tenantId&&proof.leadId===scope.leadId&&
@@ -39,6 +39,8 @@ export async function providerAllowsConsent(binding,scope,{now=Date.now()}={}){
    proof.consentReference===scope.consentReference&&proof.nonce===nonce&&
    typeof proof.evidenceSha256==='string'&&/^[a-f0-9]{64}$/.test(proof.evidenceSha256)&&
    Number.isSafeInteger(proof.consentRecordedAt)&&proof.consentRecordedAt>0&&proof.consentRecordedAt<=observed&&
-   Number.isSafeInteger(proof.expiresAt)&&proof.expiresAt>observed&&proof.expiresAt<=observed+60000;
- }catch{return false}
+   Number.isSafeInteger(proof.expiresAt)&&proof.expiresAt>observed&&proof.expiresAt<=observed+60000)?proof.expiresAt:null;
+ }catch{return null}
 }
+
+export async function providerAllowsConsent(binding,scope,options){return (await providerConsentExpiry(binding,scope,options))!==null}

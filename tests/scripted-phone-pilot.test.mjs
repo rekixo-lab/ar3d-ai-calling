@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {fixture,tid,lead,admin,client,now,until,route,configureScriptedCampaign,setup,accepted} from './helpers/calling-fixture.mjs';
-import {approvedCampaignPhone,handleScriptedPhoneAdmin,handleScriptedPhoneCallback as realPhoneCallback,scriptedPromptsReady} from '../src/scripted-phone-pilot.mjs';
+import {approvedCampaignPhone,handleScriptedPhoneAdmin,handleScriptedPhoneCallback as realPhoneCallback,scriptedPromptsReady,submitScriptedPhone} from '../src/scripted-phone-pilot.mjs';
 import {tickScriptedTenant} from '../src/scripted-campaign-dispatch.mjs';
 import worker from '../src/index.mjs';
 import {handleCrmRequest} from '../src/crm-routes.mjs';
@@ -941,4 +941,49 @@ test('legacy pending suppression preserves signed hangup before completing STOP'
   assert.equal(row.phase,'declined');assert.equal(row.hangup_at,now);assert.equal(row.duration_seconds,10);
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM lead_opt_out_events').get().n,1);
  }finally{f.close()}
+});
+
+test('commercial POST rechecks scope-bound expiry after final authorization and preserves no-submission evidence',async()=>{
+ for(const expiring of ['consent','dnd',null]){
+  const f=fixture();
+  const config={authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+918000000000'};
+  try{
+   let rejected=false,posted=0,checked=0;
+   const control={prepare(sql){
+    if(sql.includes('AS paused'))return {first:async()=>({paused:0,providerBlocked:0})};
+    assert.match(sql,/phase='(?:rejected|unknown)'/);
+    return {bind:()=>({run:async()=>{if(sql.includes("SET phase='rejected'"))rejected=true;return {meta:{changes:1}}}})};
+   }};
+   let expires;
+   const consentBinding={async fetch(req){
+    const body=await req.json();
+    const expiry=Date.now()+(expiring==='consent'?1000:30000);
+    if(expiring==='consent')expires=expiry;
+    return Response.json({version:1,audience:'ar3d_calling_consent',...body,decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt:expiry});
+   }};
+   const binding={async fetch(req){
+    const body=await req.json();
+    const expiry=Date.now()+(expiring==='dnd'?1000:30000);
+    if(expiring==='dnd')expires=expiry;
+    return Response.json({...body,decision:'allowed',expiresAt:expiry});
+   }};
+   // No real clock sleep: only the final authorization advances the
+   // synthetic wall clock. Restore it even if an assertion fails.
+   const originalNow=Date.now;
+   let result;
+   try{
+    result=await submitScriptedPhone(control,config,callId,internalNumber,60,async()=>{
+     posted++;throw Error('synthetic unknown carrier outcome');
+    },{commercial:true,dnd:{binding,consentBinding,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},beforeSubmit:async()=>{
+     checked++;
+     if(expiring)Date.now=()=>expires;
+     return true;
+    }});
+   }finally{Date.now=originalNow}
+   assert.equal(checked,1);
+   assert.equal(posted,expiring?0:1);
+   assert.equal(rejected,!!expiring);
+   assert.equal(result,expiring?'cancelled':'unknown');
+  }finally{f.close()}
+ }
 });
