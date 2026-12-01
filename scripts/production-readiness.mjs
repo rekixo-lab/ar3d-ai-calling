@@ -5,13 +5,13 @@ import {fileURLToPath} from 'node:url';
 import {getCredentials,inspectCloudflare,verifiedSchemaState} from './main-cloudflare.mjs';
 import {privateDeploymentSecrets,privateDeploymentPlan} from './prepare-private-worker-deploy.mjs';
 import {verifyPrivateWorkerServices} from './verify-private-worker-services.mjs';
+import {backupCredentialReuse,backupKeyValid} from './backup-configuration.mjs';
 const kinds=['consent','dnd','notice-record','notice-identity','gst-irp'];
 const privateName=k=>'AR3D_PRIVATE_'+k.toUpperCase().replaceAll('-','_')+'_SECRETS_JSON';
 const core=["CLOUDFLARE_API_TOKEN","CLOUDFLARE_ACCOUNT_ID","AR3D_MAIN_CONTROL_DB_ID","AR3D_MAIN_CRM_DB_ID"];
 const backup=["AR3D_BACKUP_ENCRYPTION_KEY_B64","AR3D_CALLING_R2_ACCESS_KEY_ID","AR3D_CALLING_R2_SECRET_ACCESS_KEY","AR3D_BACKUP_R2_ACCESS_KEY_ID","AR3D_BACKUP_R2_SECRET_ACCESS_KEY","AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID","AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY"];
 const bindingFlags=["AR3D_CONSENT_BINDING_READY","AR3D_DND_BINDING_READY","AR3D_NOTICE_BINDINGS_READY","AR3D_GST_IRP_BINDING_READY"];
 const present=v=>typeof v==='string'&&v.trim().length>0;
-const validKey=v=>typeof v==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(v)&&Buffer.from(v,'base64').length===32&&Buffer.from(v,'base64').toString('base64')===v;
 export function configurationInventory(env,now=Date.now()){
  const rows=[];
  const add=(name,status)=>rows.push({name,status});
@@ -33,8 +33,9 @@ export function configurationInventory(env,now=Date.now()){
  add('AR3D_GST_IRP_ENABLED',env.AR3D_GST_IRP_ENABLED==='approved'?'operator marked approved':'not marked approved');
  for(const k of backup){
   if(!present(env[k]))add(k,'missing');
-  else add(k,k==='AR3D_BACKUP_ENCRYPTION_KEY_B64'?(validKey(env[k])?'valid format':'invalid format'):'present');
+  else add(k,k==='AR3D_BACKUP_ENCRYPTION_KEY_B64'?(backupKeyValid(env[k])?'valid format':'invalid format'):'present');
  }
+ add('Independent R2 backup credentials',backupCredentialReuse(env)?'invalid or reused':backup.slice(1).every(k=>present(env[k]))?'valid':'not verified');
  const bucket=env.AR3D_BACKUP_R2_BUCKET;
  add('AR3D_BACKUP_R2_BUCKET',!present(bucket)?'missing':/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)&&bucket!=='ar3d-calling-recordings'?'valid format':'invalid format');
  return rows;

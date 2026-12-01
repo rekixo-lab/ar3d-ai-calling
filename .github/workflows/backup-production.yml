@@ -16,7 +16,7 @@ concurrency:
 jobs:
   backup:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 60
     env:
@@ -32,6 +32,8 @@ jobs:
       AR3D_BACKUP_R2_BUCKET: ${{ vars.AR3D_BACKUP_R2_BUCKET }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -40,6 +42,8 @@ jobs:
           python-version: '3.13'
       - name: Check backup vault configuration without exposing secrets
         id: config
+        env:
+          AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID }}
         shell: bash
         run: |
           set -euo pipefail
@@ -60,6 +64,7 @@ jobs:
             echo "::error::AR3D_BACKUP_R2_BUCKET must identify a separate private R2 vault."
             exit 1
           fi
+          node scripts/backup-configuration.mjs
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Install pinned rclone
         if: steps.config.outputs.ready == 'true'
@@ -150,7 +155,7 @@ jobs:
           VERIFY_DIR="$RUNNER_TEMP/ar3d-calling-backup-remote-verify"
           mkdir -m 0700 "$VERIFY_DIR"
           rclone copy "$REMOTE" "$VERIFY_DIR" --checkers 4 --transfers 4 --log-level ERROR
-          node scripts/backup-production.mjs verify "$VERIFY_DIR" "$KEY_FILE"
+          node scripts/backup-production.mjs verify-downloaded "$VERIFY_DIR" "$KEY_FILE"
           R2_DIR="$(node -e "const m=JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8'));process.stdout.write(m.r2.directory)" "$VERIFY_DIR/backup-manifest.json")"
           python3 scripts/backup-r2-local.py "$VERIFY_DIR" "$KEY_FILE" --restore-from "$VERIFY_DIR/$R2_DIR" >/dev/null
           test -n "$(find "$VERIFY_DIR" -maxdepth 1 -type d -name 'restored-*' -print -quit)"

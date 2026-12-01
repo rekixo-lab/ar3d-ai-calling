@@ -129,7 +129,7 @@ export async function createBackupBundle({workDirectory,bundleDirectory,key,now=
  writePrivate(join(bundle,SIGNATURE),Buffer.from(signature+'\n'));
  return {createdAt,d1ArchiveBytes:archive.length,r2Objects:manifest.r2.objectCount,restoreEvidence:restore};
 }
-export async function verifyBackupBundle({bundleDirectory,key,verifyPair=verifyCurrentRestore}){
+export async function verifyBackupBundle({bundleDirectory,key,verifyPair=verifyCurrentRestore,materializeEmptyObjects=false}){
  keyBytes(key);if(typeof verifyPair!=='function')throw Error('backup_verifier_required');
  const bundle=privateDirectory(bundleDirectory),entries=readdirSync(bundle,{withFileTypes:true});
  if(entries.some(e=>e.isSymbolicLink()||!(e.isFile()||e.isDirectory())))throw Error('backup_bundle_entry_invalid');
@@ -154,8 +154,22 @@ export async function verifyBackupBundle({bundleDirectory,key,verifyPair=verifyC
  const opened=openBackup(archive,key),restore=evidenceSummary(verifyPair(opened.parts));
  const snapshotPath=join(bundle,snapshotName),snapshotInfo=lstatSync(snapshotPath);
  if(snapshotInfo.isSymbolicLink()||!snapshotInfo.isDirectory()||(snapshotInfo.mode&0o077)!==0)throw Error('backup_r2_snapshot_directory_invalid');
- validateR2SnapshotLayout(snapshotPath);
  const objects=join(snapshotPath,'objects');
+ // Object stores do not preserve empty directories. Only recreate the empty
+ // local directory after verifying the signed manifest AND empty archive tag.
+ if(materializeEmptyObjects===true&&manifest.r2.objectCount===0){
+  let absent=false;
+  try{lstatSync(objects)}catch(e){if(e?.code!=='ENOENT')throw e;absent=true}
+  if(absent){
+   const children=readdirSync(snapshotPath,{withFileTypes:true});
+   if(children.length!==1||children[0].name!=='archive.hmac'||!children[0].isFile())throw Error('r2_snapshot_layout_invalid');
+   const emptyTag=createHmac('sha256',key).update('AR3D R2 archive manifest v1').digest('hex');
+   const stored=readFileSync(privateFile(join(snapshotPath,'archive.hmac'),256),'utf8').trim();
+   if(stored!==emptyTag||manifest.r2.archiveHmac!==emptyTag)throw Error('backup_r2_authentication_failed');
+   mkdirSync(objects,{mode:0o700});
+  }
+ }
+ validateR2SnapshotLayout(snapshotPath);
  const hmac=readFileSync(privateFile(join(bundle,snapshotName,'archive.hmac'),256),'utf8').trim();
  if(hmac!==manifest.r2.archiveHmac||hmac!==await r2ArchiveTag(objects,key)||filesUnder(objects).length!==manifest.r2.objectCount)throw Error('backup_r2_authentication_failed');
  if(JSON.stringify(restore)!==JSON.stringify(manifest.restoreEvidence))throw Error('backup_restore_evidence_mismatch');
@@ -170,13 +184,13 @@ export function requireFreshBackup(result,now=Date.now()){
 }
 function cli(){
  const [action,...args]=process.argv.slice(2);
- if(!['create','verify','verify-fresh'].includes(action)||action==='create'&&args.length!==3||action!=='create'&&args.length!==2)throw Error('usage');
+ if(!['create','verify','verify-fresh','verify-downloaded','verify-fresh-downloaded'].includes(action)||action==='create'&&args.length!==3||action!=='create'&&args.length!==2)throw Error('usage');
  const [work,bundleOrKey,keyPath]=args;
  const resolvedKeyPath=action==='create'?keyPath:bundleOrKey;
  const key=readFileSync(privateFile(resolvedKeyPath,32));
  if(key.length!==32)throw Error('backup_key_invalid');
- const task=action==='create'?createBackupBundle({workDirectory:work,bundleDirectory:bundleOrKey,key}):verifyBackupBundle({bundleDirectory:work,key});
- return task.then(result=>console.log(JSON.stringify(action==='verify-fresh'?requireFreshBackup(result):result))).finally(()=>key.fill(0));
+ const task=action==='create'?createBackupBundle({workDirectory:work,bundleDirectory:bundleOrKey,key}):verifyBackupBundle({bundleDirectory:work,key,materializeEmptyObjects:action.endsWith('-downloaded')});
+ return task.then(result=>console.log(JSON.stringify(action.startsWith('verify-fresh')?requireFreshBackup(result):result))).finally(()=>key.fill(0));
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  cli().catch(()=>{console.error('Production backup bundle failed. Check private paths, key, paired restore, R2 snapshot and remote identity.');process.exitCode=1});

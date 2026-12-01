@@ -16,7 +16,7 @@ concurrency:
 jobs:
   restore-drill:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 60
     env:
@@ -27,6 +27,8 @@ jobs:
       AR3D_BACKUP_R2_BUCKET: ${{ vars.AR3D_BACKUP_R2_BUCKET }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -34,6 +36,9 @@ jobs:
         with:
           python-version: '3.13'
       - name: Require read-only backup vault and offline recovery key
+        env:
+          AR3D_CALLING_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_CALLING_R2_ACCESS_KEY_ID }}
+          AR3D_BACKUP_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_BACKUP_R2_ACCESS_KEY_ID }}
         shell: bash
         run: |
           set -euo pipefail
@@ -48,6 +53,7 @@ jobs:
             echo "::error::Invalid private backup bucket name."
             exit 1
           fi
+          node scripts/backup-configuration.mjs
       - name: Install pinned rclone
         shell: bash
         run: |
@@ -97,7 +103,7 @@ jobs:
             exit 1
           fi
           rclone copy "$REMOTE/$LATEST" "$WORK_DIR/latest" --checkers 4 --transfers 4 --log-level ERROR
-          node scripts/backup-production.mjs verify-fresh "$WORK_DIR/latest" "$KEY_FILE" >/dev/null
+          node scripts/backup-production.mjs verify-fresh-downloaded "$WORK_DIR/latest" "$KEY_FILE" >/dev/null
           R2_DIR="$(node -e "const m=JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8'));process.stdout.write(m.r2.directory)" "$WORK_DIR/latest/backup-manifest.json")"
           if ! [[ "$R2_DIR" =~ ^r2-[a-f0-9]{32}$ ]]; then
             echo "::error::Backup manifest contains an invalid R2 snapshot directory."
