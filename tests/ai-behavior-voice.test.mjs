@@ -1029,3 +1029,46 @@ test('signed customer transfer uses one funded reviewed staff leg and independen
   for(const hidden of [staff,callUuid,'synthetic-staff-cdr-line','+919000000002'])assert.ok(!JSON.stringify(after.staffProviderEvidence).includes(hidden));
  }finally{f.close()}
 });
+
+test('signed live STOP while a paid FAQ model response is pending prevents a second paid TTS request and retains usage evidence',async()=>{
+ const f=fixture();try{
+  f.env.SARVAM_CONVERSATION_API_KEY='synthetic-dedicated-model-key';
+  f.env.AR3D_SEMANTIC_CONVERSATION_ENABLED='approved';
+  f.env.AR3D_SEMANTIC_DAILY_MAX='10';
+  f.env.AR3D_SEMANTIC_FUNDING_APPROVAL_REFERENCE='Synthetic grounded reply funding approval';
+  f.env.AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL=new Date(now+60000).toISOString();
+  const answer='The showroom is at 10 Market Road.';
+  const customConfig={...liveConfig,mode:'conversational',questions:[],
+   faq:[{question:'Where is the showroom located?',answer,retrievalVersion:3}],
+   voice:{...liveConfig.voice,semanticVersion:1,groundedRepliesVersion:1}};
+  let modelRequests=0,ttsRequests=0,release;
+  const pending=new Promise(resolve=>{release=resolve});
+  const fetcherOverride=async(url,options,{sarvam})=>{
+   if(url.includes('/speech-to-text-realtime/ws?'))return {status:101,webSocket:sarvam};
+   if(url==='https://api.sarvam.ai/v1/chat/completions'){
+    modelRequests++;await pending;
+    return Response.json({model:'sarvam-105b-conversations',usage:{prompt_tokens:44,completion_tokens:13,total_tokens:57},
+     choices:[{finish_reason:'stop',message:{content:JSON.stringify({kind:'answer',index:0,answer})}}]});
+   }
+   if(url==='https://api.sarvam.ai/text-to-speech/stream'){ttsRequests++;return new Response(syntheticMulaw,{headers:{'content-type':'audio/mulaw'}})}
+   assert.fail('unexpected provider request');
+  };
+  const stream=await liveFixture(f,undefined,{maxSeconds:90,customConfig,fetcherOverride});
+  stream.sendSarvam('vad.speech_start');
+  await until(()=>stream.plivo.sent.at(-1)?.event==='clearAudio','customer interrupts the reviewed FAQ prompt');
+  stream.sendPlivo('clearedAudio');
+  stream.sendSarvam('transcript.final',{utterance_idx:0,text:'What can you tell about the showroom?'});
+  try{
+   await until(()=>modelRequests===1,'paid model request pending');
+   stream.sendSarvam('transcript.final',{utterance_idx:1,text:'Please do not call me again.'});
+  }finally{release()}
+  await until(()=>stream.row().phase==='declined','durable opt-out');
+  await until(()=>stream.sarvam.sent.some(x=>x.event==='end'),'stop provider');
+  stream.sendSarvam('session.end',{request_id:'synthetic-realtime-stt',audio_duration_s:0});
+  await until(()=>stream.doc().phoneMeta.streamState==='finished','usage persisted');
+  assert.equal(ttsRequests,0);assert.equal(stream.doc().phoneMeta.llmRequests,1);
+  assert.equal(stream.doc().phoneMeta.llmInputTokens,44);assert.equal(stream.doc().phoneMeta.llmOutputTokens,13);
+  assert.equal(stream.doc().phoneMeta.ttsRequests,0);assert.equal(stream.row().turn,0);
+  assert.equal(f.r.db.prepare('SELECT consent_status FROM leads WHERE id=?').get(lead).consent_status,'denied');
+ }finally{f.close()}
+});

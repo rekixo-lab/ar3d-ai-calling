@@ -39,7 +39,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
  let view=await beginBehaviorCall(pack);
  const started=now(),deadline=Math.min(started+maxSeconds*1000,deadlineAt??Infinity);
  if(!int(started)||deadlineAt!==null&&(!int(deadlineAt)||deadlineAt<=started))invalid();
- let stream=null,ingressStream=null,ingressRejected=false,stopPending=false,request=null,seq=0,lastChunk=-1,lastFinal=-1,activeCheckpoint=null,playQueue=[],generation=0,
+ let stream=null,ingressStream=null,ingressRejected=false,stopPending=false,carrierEnded=null,request=null,seq=0,lastChunk=-1,lastFinal=-1,activeCheckpoint=null,playQueue=[],generation=0,
   clearing=false,clearAt=0,pendingPlay=null,pendingAudio=null,playing=false,questionStarted=false,blockedSpeech=false,spoken=false,speechAt=0,
   ending=false,endAt=0,finished=false,finishReason=null,inputBytes=0,interruptions=0,billed=null,queueDepth=0,
   lastActivity=started,checkpointDeadline=0,waitingSince=0,optedOut=false;
@@ -49,7 +49,10 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
  const elapsed=t=>Math.min(600000,Math.max(0,Math.round(now()-t)));
  let chain=Promise.resolve();
  const plivo=x=>sendPlivo(JSON.stringify(x)),sarvam=x=>sendSarvam(JSON.stringify(x));
- const authorized=async()=>{if(finished||ending||stopPending||ingressRejected||now()>=deadline||!await authorize()||stopPending||ingressRejected)throw Error('behavior_stream_scope_changed')};
+ // A queued STOP or carrier close must forbid new paid work immediately,
+ // including work waiting for an external model or database response.
+ const isCurrent=()=>!finished&&!ending&&!stopPending&&!ingressRejected&&!carrierEnded&&now()<deadline;
+ const authorized=async()=>{if(!isCurrent()||!await authorize()||!isCurrent())throw Error('behavior_stream_scope_changed')};
  const costMeterVersion=pack.config.voice.groundedRepliesVersion===1?2:1;
  const snapshot=()=>({status:optedOut?'opted_out':view.status,turn:view.turn,carrierStarted:!!stream,connected:!!stream&&!!request,playing,interruptions,inputAudioMs:inputBytes/8,
   providerBillingVerified:billed!==null,billedAudioSeconds:billed,finished,reason:finishReason,
@@ -148,7 +151,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
    }
    if(!ingressStream||m.streamId!==ingressStream)invalid();
    if(m.event==='media'){
-    if(!ending&&!stopPending&&!ingressRejected){
+    if(!ending&&!stopPending&&!ingressRejected&&!carrierEnded){
      if(m.media?.track!=='inbound'||!int(m.media.chunk)||m.media.chunk<=lastChunk)invalid();
      lastChunk=m.media.chunk;const n=mediaBytes(m.media.payload);
      if(stream&&request){
@@ -261,8 +264,8 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
    let selection=null;
    try{
     selection=pack.config.voice.groundedRepliesVersion===1?
-     await generateGroundedReply({turn:view.turn,transcript:m.text}):
-     await selectSemanticFaq({turn:view.turn,transcript:m.text});
+     await generateGroundedReply({turn:view.turn,transcript:m.text,isCurrent}):
+     await selectSemanticFaq({turn:view.turn,transcript:m.text,isCurrent});
    }catch{}
    // Persist provider usage before any post-request authorization check.
    if(selection&&typeof selection==='object'&&!Array.isArray(selection)&&selection.requestCount===1){
@@ -296,9 +299,10 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
    await playNext();return;
   }
   if(stopPending)return optOut();
-  if(ingressRejected||ending||finished)throw Error('behavior_stream_scope_changed');
-  if(!await commitTurn(view.state,next.state))throw Error('behavior_stream_progress_conflict');
+  if(!isCurrent())throw Error('behavior_stream_scope_changed');
+  if(!await commitTurn(view.state,next.state,isCurrent))throw Error('behavior_stream_progress_conflict');
   view=next;questionStarted=false;
+  if(!isCurrent())throw Error('behavior_stream_scope_changed');
   if(groundedAudio){
    if(clearing){pendingPlay='grounded';pendingAudio=groundedAudio;return}
    await playDynamic(groundedAudio);return;
@@ -337,7 +341,7 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
     if(!finished)await work();
    }catch{
     if(stopPending&&!optedOut)try{await optOut()}catch{}
-    await endingRequest('needs_review');
+    await endingRequest(carrierEnded||'needs_review');
    }
    return snapshot();
   }).finally(()=>queueDepth--);
@@ -346,6 +350,6 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
  }
  return Object.freeze({
   onPlivo:receivePlivo,onSarvam:receiveSarvam,
-  tick:()=>enqueue(tickEvent),stop:()=>enqueue(()=>endingRequest('ended')),abort:()=>enqueue(()=>finish('needs_review')),snapshot
+  tick:()=>enqueue(tickEvent),stop:()=>{carrierEnded='ended';return enqueue(()=>endingRequest('ended'))},abort:()=>{carrierEnded='needs_review';return enqueue(()=>finish('needs_review'))},snapshot
  });
 }

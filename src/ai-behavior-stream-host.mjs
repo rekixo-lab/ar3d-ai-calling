@@ -97,16 +97,16 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
   take();const checkedAt=clock();
   if(closed||checkedAt>=deadline||!behaviorCallsEnabled(env))return false;
   const s=await db.prepare(scopeSql).bind(...scopeArgs(checkedAt)).first();
-  if(!s)return false;
+  if(!s||closed||clock()>=deadline||!behaviorCallsEnabled(env)||!realtimeDurationAllowed(env,j.max_seconds))return false;
   lastCheck=at;return true;
  };
- const commitTurn=async(prev,next)=>{
+ const commitTurn=async(prev,next,isCurrent)=>{
   const started=clock();
-  if(closed||started>=deadline||!behaviorCallsEnabled(env)||!realtimeDurationAllowed(env,j.max_seconds)||!await crmCheck())return false;
+  if(!isCurrent()||closed||started>=deadline||!behaviorCallsEnabled(env)||!realtimeDurationAllowed(env,j.max_seconds)||!await crmCheck()||!isCurrent())return false;
   const d=currentDoc();
   if(d.phoneMeta.streamState!=='claimed'||JSON.stringify(d.behavior.progress)!==JSON.stringify(prev)||next.events.length!==row.turn+1)return false;
   d.behavior.progress=next;const raw=JSON.stringify(d),at=clock();
-  if(closed||at>=deadline||!behaviorCallsEnabled(env))return false;
+  if(!isCurrent()||closed||at>=deadline||!behaviorCallsEnabled(env)||!realtimeDurationAllowed(env,j.max_seconds))return false;
   take();
   // Atomically reject paused, revoked, expired, unfunded or mismatched
   // control sessions even during the cached authorization interval.
@@ -189,16 +189,16 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
  try{
   const [client,server]=makePair();local=server;
   bridge=await createBehaviorRealtimeBridge({pack,callId:row.provider_call_id,accountId:config.authId,maxSeconds:j.max_seconds,deadlineAt:deadline,now:clock,
-   authorize,selectSemanticFaq:async({turn,transcript})=>{
-    if(!semanticFundingConfig(env)||queries+5>activeLimit||clock()+4000>=deadline)return null;
-    return selectSemanticQuestion({env,config:pack.config,transcript,scope:{tenantId:j.tenant_id,sessionId:row.id,turn},authorize:()=>authorize(true),now:clock(),fetcher,claim:async(...args)=>{take();return claimSemanticRequest(...args)}});
-   },generateGroundedReply:async({turn,transcript})=>{
-    if(pack.config.voice.groundedRepliesVersion!==1||!semanticFundingConfig(env)||typeof env.SARVAM_API_KEY!=='string'||
+   authorize,selectSemanticFaq:async({turn,transcript,isCurrent})=>{
+    if(!isCurrent()||!semanticFundingConfig(env)||queries+5>activeLimit||clock()+4000>=deadline)return null;
+    return selectSemanticQuestion({env,config:pack.config,transcript,scope:{tenantId:j.tenant_id,sessionId:row.id,turn},authorize:async()=>isCurrent()&&await authorize(true)&&isCurrent(),now:clock(),fetcher,claim:async(...args)=>{if(!isCurrent())return false;take();return claimSemanticRequest(...args)}});
+   },generateGroundedReply:async({turn,transcript,isCurrent})=>{
+    if(!isCurrent()||pack.config.voice.groundedRepliesVersion!==1||!semanticFundingConfig(env)||typeof env.SARVAM_API_KEY!=='string'||
      env.AR3D_CAMPAIGN_SARVAM_DISCLOSURE!=='approved'||queries+5>activeLimit||clock()+6000>=deadline)return null;
     const scope={tenantId:j.tenant_id,sessionId:row.id,turn};
-    const result=await selectGroundedReply({env,config:pack.config,transcript,scope,authorize:()=>authorize(true),now:clock(),fetcher,
+    const result=await selectGroundedReply({env,config:pack.config,transcript,scope,authorize:async()=>isCurrent()&&await authorize(true)&&isCurrent(),now:clock(),fetcher,
      timeoutMs:Math.min(1200,Math.max(250,deadline-clock()-4500)),
-     claim:async(...args)=>{take();return claimSemanticRequest(...args)}});
+     claim:async(...args)=>{if(!isCurrent())return false;take();return claimSemanticRequest(...args)}});
     if(!result||result.kind!=='answer'||typeof result.answer!=='string')return result;
     const voice=behaviorVoiceSettings(pack.config);
     if(!['bulbul:v3','bulbul:v4-flash'].includes(voice.model))return {...result,kind:'faq'};
@@ -206,7 +206,10 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
     let request;
     try{request=sarvamSpeechRequest({text:result.answer,estimatedMicros:speechEstimateMicros(result.answer,voice.model)},voice)}
     catch{return {...result,kind:'faq'}}
-    if(!await authorize(true))return {...result,kind:'faq'};
+    // Optional TTS requires two more queries. Keep the incurred model usage
+    // if a STOP, close, scope failure, deadline or budget prevents speech.
+    try{if(!isCurrent()||queries+2>activeLimit||clock()+5000>=deadline||!await authorize(true)||!isCurrent()||clock()+5000>=deadline)return {...result,kind:'faq'}}
+    catch{return {...result,kind:'faq'}}
     const ttsMeta={ttsRequestCount:1,ttsCharacters:characters,ttsModel:voice.model,ttsUsageUnknown:0};
     let response;
     try{
@@ -215,7 +218,7 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
       body:JSON.stringify(request),signal:AbortSignal.timeout(5000)});
     }catch{return {...result,kind:'faq',...ttsMeta,ttsUsageUnknown:1}}
     const type=response.headers.get('content-type')?.split(';')[0].trim();
-    if(!response.ok||type!=='audio/mulaw'){
+    if(!response.ok||response.redirected||type!=='audio/mulaw'){
      try{await response.body?.cancel()}catch{}
      if([401,402,403].includes(response.status))await recordProviderFault(db,'sarvam',response.status,'behavior-grounded-tts:'+row.id,clock());
      if(response.status===429||response.status===503)await signalProviderThrottle(env,'sarvam',clock());
@@ -224,7 +227,7 @@ export async function handleBehaviorStreamUpgrade(req,env,config,id,{
     let audioBytes;
     try{audioBytes=await readBoundedBytes(response,TELEPHONY_MAX_BYTES)}
     catch{return {...result,kind:'faq',...ttsMeta}}
-    if(!validTelephonyAudio(audioBytes)||audioBytes.length>80000)return {...result,kind:'faq',...ttsMeta};
+    if(!isCurrent()||!validTelephonyAudio(audioBytes)||audioBytes.length>80000)return {...result,kind:'faq',...ttsMeta};
     return {...result,audioBytes,...ttsMeta};
    },readClip:p=>readBehaviorPackPrompt(env,pack,p),commitTurn,recordOptOut,sendPlivo:x=>local.send(x),sendSarvam:x=>{if(!sarvam)throw Error('provider_not_connected');sarvam.send(x)},onFinish,onProviderSignal});
   local.addEventListener('message',e=>{void bridge.onPlivo(e.data).then(s=>{if(s.carrierStarted&&!connecting&&!closed)void connect()}).catch(fail)});

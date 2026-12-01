@@ -282,3 +282,23 @@ test('an invalid model selection cannot play generated audio or override the app
  assert.ok(f.p.filter(x=>x.event==='playAudio').length>=count);
  await f.played();assert.equal(f.clips.at(-1),'question_1');
 });
+
+test('paid work sees the immediate STOP or carrier-close latch before queued events run',async()=>{
+ for(const action of ['stop','close','abort','deadline']){
+  let entered,release,current;
+  const began=new Promise(resolve=>{entered=resolve}),pending=new Promise(resolve=>{release=resolve});
+  const f=await fixture({conversational:true,semantic:true,grounded:true,generateGroundedReply:async({isCurrent})=>{
+   current=isCurrent;entered();await pending;
+   return {kind:'faq',index:0,requestCount:1,inputTokens:12,outputTokens:5,usageUnknown:0};
+  }});
+  await f.start();await f.begin();await f.played();await f.played();
+  const running=f.final(0,'What can you tell about the showroom?');await began;
+  assert.equal(current(),true);
+  const ending=action==='stop'?f.final(1,'Please do not call me again'):action==='close'?f.bridge.stop():action==='abort'?f.bridge.abort():(f.advance(90000),Promise.resolve());
+  assert.equal(current(),false,action);
+  release();await running;await ending;
+  assert.equal(f.commits.length,0,action);
+  assert.equal(f.bridge.snapshot().metrics.llmRequests,1,action);
+  if(action==='stop')assert.equal(f.stops(),1);
+ }
+});
