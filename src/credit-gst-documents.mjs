@@ -28,6 +28,7 @@ function approvedProfile(env,now){
  if(env.AR3D_GST_DOCUMENTS_ENABLED!=='true'||!gstinValid(gstin)||!states[gstin.slice(0,2)]||!clean(name,2,120)||!clean(address,5,300)||typeof series!=='string'||!/^[A-Z0-9]{2,4}$/.test(series)||!clean(approval,8,160)||!Number.isFinite(expires)||expires<=now)return null;
  return {gstin,name,address,series,approval};
 }
+const sameProfile=(a,b)=>!!a&&!!b&&a.gstin===b.gstin&&a.name===b.name&&a.address===b.address&&a.series===b.series&&a.approval===b.approval;
 export function gstFiscalDate(now){
  const date=new Date(now+19800000).toISOString().slice(0,10),year=Number(date.slice(0,4)),month=Number(date.slice(5,7));
  return {date,year:month>=4?year:year-1};
@@ -60,10 +61,11 @@ function pdfBytes(s){
  if(bytes.length>MAX_PDF||!raw.startsWith('%PDF-')||!raw.slice(-1024).trimEnd().endsWith('%%EOF')||btoa(raw)!==s)throw Error('invalid PDF');
  return bytes;
 }
-export async function handleCreditGstDocuments(req,env,user,{now=Date.now()}={}){
+export async function handleCreditGstDocuments(req,env,user,{now=Date.now(),clock:readClock}={}){
  const u=new URL(req.url);if(![BASE,BASE+'/working-copy',BASE+'/pdf'].includes(u.pathname))return null;
  const db=env.CONTROL_DB;if(!db)return fail('GST register unavailable',503);
- const admin=user?.globalRole==='super_admin',profile=approvedProfile(env,now),stamp=new Date(now).toISOString(),started=Date.now(),clock=()=>now+Math.max(0,Date.now()-started);
+ const admin=user?.globalRole==='super_admin',profile=approvedProfile(env,now),stamp=new Date(now).toISOString(),started=Date.now(),clock=readClock||(()=>now+Math.max(0,Date.now()-started));
+ const documentApproved=()=>sameProfile(profile,approvedProfile(env,clock()));
  try{
   if(req.method==='GET'){
    const tid=u.searchParams.get('tenantId'),keys=[...u.searchParams.keys()];
@@ -87,7 +89,7 @@ export async function handleCreditGstDocuments(req,env,user,{now=Date.now()}={})
    if(!admin||r.state!=='numbered')return fail('working copy unavailable',404);
    if(await hash(enc.encode(r.snapshot_json))!==r.snapshot_sha256)throw Error('GST snapshot mismatch');
    const v=r.linked_voucher_id?await row(db,tid,r.linked_voucher_id):null;
-   const d=JSON.parse(r.snapshot_json),irp=d.irpRequired===true?await registeredGstIrp({db,env,r,now}):null;
+   const d=JSON.parse(r.snapshot_json),irp=d.irpRequired===true?await registeredGstIrp({db,env,r,now,clock}):null;
    return new Response(workingCopy(r,d,v?.document_no,irp),{headers:{...h,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}});
   }
   if(req.method!=='POST'||u.pathname!==BASE)return fail('method not allowed',405);
@@ -98,7 +100,7 @@ export async function handleCreditGstDocuments(req,env,user,{now=Date.now()}={})
    d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,710000)));
   }catch{return fail('invalid document request')}
   if(!uid(d?.id)||!uid(d?.tenantId)||!['number','issue','void','register-irp'].includes(d.action))return fail('invalid document request');
-  const read=()=>row(db,d.tenantId,d.id),old=await read(),auth=[user.id,user.token_hash,now];
+  const read=()=>row(db,d.tenantId,d.id),old=await read(),auth=at=>[user.id,user.token_hash,at];
   if(d.action==='number'){
    if(!profile)return fail('approved GST numbering profile not configured',503);
    const useIrp=Object.hasOwn(d,'irpAddress');
@@ -120,7 +122,9 @@ export async function handleCreditGstDocuments(req,env,user,{now=Date.now()}={})
    if(old)return old.snapshot_sha256===digest&&old.linked_voucher_id===d.linkedVoucherId?json({document:summary(old)}):fail('numbering request changed',409);
    // The statement and trigger allocate the next number atomically. A void
    // remains in the series forever; no reuse after a failure or cancellation.
-   const saved=await db.prepare("INSERT INTO credit_gst_documents(id,purchase_id,tenant_id,kind,supplier_gstin,fiscal_year,series,serial_no,document_no,issue_date,gross_paise,snapshot_json,snapshot_sha256,linked_voucher_id,approval_ref,reviewed_by,numbered_at) SELECT ?,?,?,?,?,?,?,n,?||'/'||printf('%02d%02d',?%100,(?+1)%100)||'/'||printf('%06d',n),?,?,?,?,?,?,?,? FROM (SELECT 1+COALESCE(MAX(serial_no),0) AS n FROM credit_gst_documents WHERE supplier_gstin=? AND fiscal_year=? AND series=?) WHERE n<=999999 AND "+mfaSql+" ON CONFLICT DO NOTHING RETURNING id").bind(d.id,x.purchase.id,d.tenantId,x.documentKind,profile.gstin,year,profile.series,profile.series,year,year,date,x.calculation.grossPaise,snapshot,digest,d.linkedVoucherId,profile.approval,user.id,stamp,profile.gstin,year,profile.series,...auth).first();
+   const committedAt=clock();
+   if(!sameProfile(profile,approvedProfile(env,committedAt))||gstFiscalDate(committedAt).date!==date||useIrp&&!gstIrpConfig(env,committedAt))return fail('GST approval or document date changed during review',409);
+   const saved=await db.prepare("INSERT INTO credit_gst_documents(id,purchase_id,tenant_id,kind,supplier_gstin,fiscal_year,series,serial_no,document_no,issue_date,gross_paise,snapshot_json,snapshot_sha256,linked_voucher_id,approval_ref,reviewed_by,numbered_at) SELECT ?,?,?,?,?,?,?,n,?||'/'||printf('%02d%02d',?%100,(?+1)%100)||'/'||printf('%06d',n),?,?,?,?,?,?,?,? FROM (SELECT 1+COALESCE(MAX(serial_no),0) AS n FROM credit_gst_documents WHERE supplier_gstin=? AND fiscal_year=? AND series=?) WHERE n<=999999 AND "+mfaSql+" ON CONFLICT DO NOTHING RETURNING id").bind(d.id,x.purchase.id,d.tenantId,x.documentKind,profile.gstin,year,profile.series,profile.series,year,year,date,x.calculation.grossPaise,snapshot,digest,d.linkedVoucherId,profile.approval,user.id,stamp,profile.gstin,year,profile.series,...auth(committedAt)).first();
    const r=await read();if(!r||r.snapshot_sha256!==digest||r.linked_voucher_id!==d.linkedVoucherId)return fail('purchase already numbered or review changed',409);
    return json({document:summary(r)},saved?201:200);
   }
@@ -128,7 +132,7 @@ export async function handleCreditGstDocuments(req,env,user,{now=Date.now()}={})
   const requiresIrp=JSON.parse(old.snapshot_json).irpRequired===true;
   if(d.action==='register-irp'){
    if(!exact(d,['id','tenantId','action','confirmed'])||d.confirmed!==true||!requiresIrp||!profile||old.state!=='numbered'||profile.gstin!==old.supplier_gstin||profile.approval!==old.approval_ref)return fail('reviewed current IRP invoice required',409);
-   const r=await registerGstIrp({db,env,r:old,user,clock});
+   const r=await registerGstIrp({db,env,r:old,user,clock,documentApproved});
    return json({document:summary(old),irp:{state:r.state,irn:r.irn,ackNo:r.ack_no,ackDate:r.ack_date}});
   }
   if(d.action==='void'){
@@ -136,16 +140,21 @@ export async function handleCreditGstDocuments(req,env,user,{now=Date.now()}={})
    if(!exact(d,['id','tenantId','action','reference','confirmed'])||d.confirmed!==true||!clean(d.reference,8,160))return fail('void reason required');
    if(old.state==='void')return old.finalization_ref===d.reference?json({document:summary(old)}):fail('void record differs',409);
    if(old.state!=='numbered')return fail('issued documents require accountant credit/debit note or statutory cancellation; cannot void here',409);
-   await db.prepare("UPDATE credit_gst_documents SET state='void',finalized_at=?,finalized_by=?,finalization_ref=? WHERE id=? AND tenant_id=? AND state='numbered' AND "+mfaSql).bind(stamp,user.id,d.reference,d.id,d.tenantId,...auth).run();
+   await db.prepare("UPDATE credit_gst_documents SET state='void',finalized_at=?,finalized_by=?,finalization_ref=? WHERE id=? AND tenant_id=? AND state='numbered' AND "+mfaSql).bind(stamp,user.id,d.reference,d.id,d.tenantId,...auth(clock())).run();
   }else{
    if(!exact(d,['id','tenantId','action','reference','signedPdfBase64','confirmed'])||d.confirmed!==true||!clean(d.reference,8,160))return fail('signed original and reviewed issuance confirmation required');
    let bytes;try{bytes=pdfBytes(d.signedPdfBase64)}catch{return fail('valid PDF of at most 512 KiB required')}
    const digest=await hash(bytes);
    if(old.state==='issued')return old.pdf_sha256===digest&&old.finalization_ref===d.reference?json({document:summary(old)}):fail('issued document cannot be replaced',409);
    if(!profile||old.state!=='numbered'||profile.gstin!==old.supplier_gstin||profile.approval!==old.approval_ref||gstFiscalDate(now).date!==old.issue_date)return fail('numbered copy requires current approved profile and same document date; use accountant review',409);
-   if(requiresIrp&&!await registeredGstIrp({db,env,r:old,now:clock(),live:true}))return fail('Verified active IRP registration and signed QR required before issuance',409);
+   if(requiresIrp&&!await registeredGstIrp({db,env,r:old,now:clock(),live:true,clock}))return fail('Verified active IRP registration and signed QR required before issuance',409);
    if(!await currentSuperAdminMfa(db,user,clock()))return fail('current Super Admin MFA required',403);
-   await db.prepare("UPDATE credit_gst_documents SET state='issued',finalized_at=?,finalized_by=?,finalization_ref=?,pdf_base64=?,pdf_sha256=? WHERE id=? AND tenant_id=? AND state='numbered' AND "+mfaSql).bind(stamp,user.id,d.reference,d.signedPdfBase64,digest,d.id,d.tenantId,...auth).run();
+   // The live IRP lookup and cryptographic verification can cross an
+   // approval deadline or the Indian invoice day boundary. Recheck at
+   // the final write, including the session expiry in the atomic MFA SQL.
+   const committedAt=clock();
+   if(!sameProfile(profile,approvedProfile(env,committedAt))||gstFiscalDate(committedAt).date!==old.issue_date||requiresIrp&&!gstIrpConfig(env,committedAt))return fail('GST approval or document date changed during issuance',409);
+   await db.prepare("UPDATE credit_gst_documents SET state='issued',finalized_at=?,finalized_by=?,finalization_ref=?,pdf_base64=?,pdf_sha256=? WHERE id=? AND tenant_id=? AND state='numbered' AND "+mfaSql).bind(stamp,user.id,d.reference,d.signedPdfBase64,digest,d.id,d.tenantId,...auth(committedAt)).run();
   }
   const result=await read();
   return result?.state===(d.action==='issue'?'issued':'void')?json({document:summary(result)}):fail('document changed; refresh',409);

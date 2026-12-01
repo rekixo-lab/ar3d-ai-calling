@@ -15,6 +15,10 @@ export function gstIrpConfig(env,now=Date.now()){
  if(env.AR3D_GST_IRP_ENABLED!=='approved'||typeof env.GST_IRP_SERVICE?.fetch!=='function'||typeof key!=='string'||key.length<300||key.length>4096||!/^[A-Za-z0-9+/]+={0,2}$/.test(key)||!clean(issuer,2,64)||!clean(approval,10,160)||!Number.isFinite(until)||until<=now)return null;
  return {key,issuer,approval,until,service:env.GST_IRP_SERVICE};
 }
+function currentIrpApproval(env,cfg,at){
+ const current=gstIrpConfig(env,at);
+ return !!cfg&&!!current&&at<cfg.until&&current.key===cfg.key&&current.issuer===cfg.issuer&&current.approval===cfg.approval&&current.service===cfg.service;
+}
 export function validIrpAddress(x){
  return exact(x,['sellerCity','sellerPin','buyerCity','buyerPin'])&&clean(x.sellerCity,2,50)&&clean(x.buyerCity,2,50)&&typeof x.sellerPin==='string'&&/^[1-9]\d{5}$/.test(x.sellerPin)&&typeof x.buyerPin==='string'&&/^[1-9]\d{5}$/.test(x.buyerPin);
 }
@@ -77,7 +81,7 @@ export const readIrpRegistration=(db,r)=>db.prepare('SELECT * FROM credit_gst_ir
 async function adapter(cfg,kind,payload){
  const body=kind==='lookup'?{version:1,supplierGstin:payload.SellerDtls.Gstin,document:payload.DocDtls}:{version:1,invoice:payload};
  const response=await cfg.service.fetch(new Request('https://gst-irp.internal/v1/'+kind,{method:'POST',redirect:'manual',headers:{'Content-Type':'application/json','Accept':'application/json','Cache-Control':'no-store'},body:JSON.stringify(body),signal:AbortSignal.timeout(8000)}));
- if(!response.ok||response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()!=='application/json'){try{await response.body?.cancel()}catch{}throw Error('IRP adapter unavailable')}
+ if(!response.ok||response.redirected||response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()!=='application/json'){try{await response.body?.cancel()}catch{}throw Error('IRP adapter unavailable')}
  const data=JSON.parse(dec.decode(await readBoundedBytes(response,48000)));
  if(kind==='lookup'&&exact(data,['status'])&&data.status==='not_found')return null;
  return verifyIrpEvidence(data,cfg,payload);
@@ -92,21 +96,28 @@ async function checkedPayload(r){
 }
 // Idempotent registration: lookup first. The only provider create is after
 // a durable posting CAS. After timeout/crash, lookup only; never blind POST.
-export async function registerGstIrp({db,env,r,user,clock=Date.now}){
- const cfg=gstIrpConfig(env,clock());if(!cfg||!await currentSuperAdminMfa(db,user,clock()))throw Error('Approved IRP connection required');
+export async function registerGstIrp({db,env,r,user,documentApproved,clock=Date.now}){
+ const cfg=gstIrpConfig(env,clock());
+ const approved=()=>currentIrpApproval(env,cfg,clock())&&typeof documentApproved==='function'&&documentApproved()===true;
+ const authorized=async()=>approved()&&await currentSuperAdminMfa(db,user,clock())&&approved();
+ if(!await authorized())throw Error('Approved IRP connection required');
  const payload=await checkedPayload(r),raw=JSON.stringify(payload),pin=await hash(raw),auth=()=>[user.id,user.token_hash,clock()];
+ if(!approved())throw Error('IRP approval expired');
  await db.prepare("INSERT INTO credit_gst_irp_registrations(document_id,tenant_id,snapshot_sha256,payload_json,payload_sha256,approval_ref,created_by,created_at) SELECT ?,?,?,?,?,?,?,? WHERE "+mfaSql+" ON CONFLICT DO NOTHING").bind(r.id,r.tenant_id,r.snapshot_sha256,raw,pin,cfg.approval,user.id,stamp(clock()),...auth()).run();
  let reg=await readIrpRegistration(db,r);
  if(!reg||reg.snapshot_sha256!==r.snapshot_sha256||reg.payload_sha256!==pin||reg.payload_json!==raw||reg.approval_ref!==cfg.approval)throw Error('IRP registration scope changed');
- if(clock()>=cfg.until||!await currentSuperAdminMfa(db,user,clock()))throw Error('IRP approval expired');
+ if(!await authorized())throw Error('IRP approval expired');
  let result=await adapter(cfg,'lookup',payload);
  if(!result){
   if(reg.state!=='reserved')throw Error('Previous IRP submission uncertain; no duplicate submission attempted');
+  // A lookup may have outlasted either the document or IRP approval.
+  // Do not reserve or submit a new statutory request on stale authority.
+  if(!await authorized())throw Error('IRP approval expired');
   const claim=await db.prepare("UPDATE credit_gst_irp_registrations SET state='posting',posted_at=? WHERE document_id=? AND tenant_id=? AND state='reserved' AND "+mfaSql+" RETURNING document_id").bind(stamp(clock()),r.id,r.tenant_id,...auth()).first();
-  if(!claim||clock()>=cfg.until||!await currentSuperAdminMfa(db,user,clock()))throw Error('IRP submission claim unavailable');
+  if(!claim||!await authorized())throw Error('IRP submission claim unavailable');
   result=await adapter(cfg,'generate',payload);
  }
- if(!result||clock()>=cfg.until)throw Error('IRP registration not confirmed');
+ if(!result||!await authorized())throw Error('IRP registration not confirmed');
  if(reg.state==='registered'){
   if(reg.irn!==result.irn||reg.ack_no!==result.ackNo||reg.ack_date!==result.ackDate||reg.signed_invoice!==result.signedInvoice||reg.signed_qr!==result.signedQrCode)throw Error('IRP evidence changed');
   return reg;
@@ -117,16 +128,19 @@ export async function registerGstIrp({db,env,r,user,clock=Date.now}){
  if(reg?.state!=='registered'||reg.irn!==result.irn||reg.signed_invoice!==result.signedInvoice||reg.signed_qr!==result.signedQrCode)throw Error('IRP registration not persisted; refresh lookup');
  return reg;
 }
-export async function registeredGstIrp({db,env,r,now=Date.now(),live=false}){
+export async function registeredGstIrp({db,env,r,now=Date.now(),live=false,clock:readClock}){
+ const started=Date.now(),clock=readClock||(()=>now+Math.max(0,Date.now()-started));
  const reg=await readIrpRegistration(db,r);if(reg?.state!=='registered')return null;
- const cfg=gstIrpConfig(env,now);if(!cfg)throw Error('Approved IRP verification key required');
+ const cfg=gstIrpConfig(env,clock());if(!cfg)throw Error('Approved IRP verification key required');
  const payload=await checkedPayload(r),raw=JSON.stringify(payload);
  if(reg.snapshot_sha256!==r.snapshot_sha256||reg.payload_json!==raw||reg.payload_sha256!==await hash(raw)||reg.approval_ref!==cfg.approval)throw Error('IRP stored scope mismatch');
  const evidence={status:'active',irn:reg.irn,ackNo:reg.ack_no,ackDate:reg.ack_date,signedInvoice:reg.signed_invoice,signedQrCode:reg.signed_qr};
  await verifyIrpEvidence(evidence,cfg,payload);
+ if(!currentIrpApproval(env,cfg,clock()))throw Error('IRP approval expired');
  if(live){
   const actual=await adapter(cfg,'lookup',payload);
   if(!actual||Object.keys(evidence).some(k=>evidence[k]!==actual[k]))throw Error('Active IRP registration not confirmed');
+  if(!currentIrpApproval(env,cfg,clock()))throw Error('IRP approval expired');
  }
  return reg;
 }
