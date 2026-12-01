@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHmac} from 'node:crypto';
+import {createHmac,randomUUID} from 'node:crypto';
 import {fixture,configureScriptedCampaign,setup,route,tid,cid,lead,admin,client,now,at,accepted} from './helpers/calling-fixture.mjs';
 import {handleScriptedCallingRequest} from '../src/scripted-campaign-routes.mjs';
 import {SCRIPTED_CALLING_POLICY,campaignPromptMode,scriptedPromptsReady,approvedCampaignPhone,handleScriptedPhoneCallback} from '../src/scripted-phone-pilot.mjs';
@@ -225,9 +225,15 @@ test('default 45-query manual-mode cron dispatches one call and settles one ende
   // tenant to reviewed mode and record an explicit per-recipient evidence
   // reference; client declaration alone must not create a dialable clearance.
   f.c.db.prepare("UPDATE calling_company_settings SET consent_mode='reviewed' WHERE tenant_id=?").run(tid);
+  f.r.db.prepare(`INSERT INTO lead_consent_claims
+   (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+    expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+   .run(tid,randomUUID(),nextLead,'+919000000007','yes','explicit','property_information','signed_form',
+    'independent-consent-evidence-123',new Date(now-3600000).toISOString(),new Date(now+86400000).toISOString(),
+    'Signed enquiry form','independent-form-123','client',at,'approved',admin.id,at);
   const clearance=await route(f,'clearances',{tenantId:tid,leadIds:[nextLead],purpose:'property_information',
-   consentReference:'independent-consent-evidence-123',dndReference:'independent-dnd-evidence-123',
-   expiresAt:new Date(now+3600000).toISOString()},admin);
+   dndReference:'independent-dnd-evidence-123',expiresAt:new Date(now+3600000).toISOString()},admin);
   assert.equal(clearance.status,200,await clearance.clone().text());
   const start=await route(f,'runs',{tenantId:tid,campaignId:nextCampaign,action:'start'});
   assert.equal(start.status,202,await start.clone().text());
