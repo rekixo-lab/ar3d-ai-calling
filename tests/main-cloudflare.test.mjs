@@ -860,6 +860,18 @@ test('semantic request allowance has immutable per-turn claim guard',async()=>{
  assert.throws(()=>checkSemanticClaimTriggers(mockTriggers.filter(x=>x.name!=='trg_ai_semantic_claim_insert')),/trg_ai_semantic_claim_insert/);
 });
 
+test('grounded semantic claim migration upgrades legacy caps and ready rejects the old trigger',()=>{
+ const legacy=[
+  {name:'trg_ai_semantic_claim_insert',sql:"CREATE TRIGGER trg_ai_semantic_claim_insert BEFORE INSERT ON ai_semantic_request_claims WHEN (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE day_utc=NEW.day_utc)>=1000 OR (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE session_id=NEW.session_id)>=2 BEGIN SELECT RAISE(ABORT,'deny'); END"},
+  {name:'trg_ai_semantic_claim_update',sql:"CREATE TRIGGER trg_ai_semantic_claim_update BEFORE UPDATE ON ai_semantic_request_claims BEGIN SELECT RAISE(ABORT,'deny'); END"},
+  {name:'trg_ai_semantic_claim_delete',sql:"CREATE TRIGGER trg_ai_semantic_claim_delete BEFORE DELETE ON ai_semantic_request_claims BEGIN SELECT RAISE(ABORT,'deny'); END"}
+ ];
+ assert.equal(checkSemanticClaimTriggers(legacy),false,'preflight may inspect the legacy trigger before applying the additive upgrade');
+ assert.throws(()=>checkSemanticClaimTriggers(legacy,{requireGrounded:true}),/Grounded semantic claim guard/);
+ assert.equal(checkSemanticClaimTriggers(mockTriggers),true,'the grounded trigger enforces 20 per call, 40 per minute and claimed live sessions');
+ assert.throws(()=>checkSemanticClaimTriggers(mockTriggers.filter(x=>x.name!=='trg_ai_semantic_claim_insert'),{requireGrounded:true}),/Grounded semantic claim guard/);
+});
+
 test('combined semantic and IRP upgrade and partial migration recovery are exact',()=>{
  const old=REQUIRED_TABLES.CONTROL_DB.filter(x=>!['ai_semantic_request_claims','credit_gst_irp_registrations'].includes(x));
  assert.equal(checkTables(old,'CONTROL_DB','preflight'),'control_semantic_irp_upgrade');
