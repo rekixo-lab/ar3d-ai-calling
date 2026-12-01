@@ -215,6 +215,7 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
    if(!exact(data,['tenantId','action']))return error('invalid_crm_connector_action');
    const row=await connectorRow(control,tenantId);if(!row)return error('crm_connector_not_configured',404);
    await crm.prepare('UPDATE external_crm_sync_settings SET enabled=0,updated_at=? WHERE tenant_id=?').bind(at,tenantId).run();
+   await control.prepare("UPDATE external_crm_connectors SET state='configured',updated_by=?,updated_at=? WHERE tenant_id=?").bind(user.id,at,tenantId).run();
    const cfg=JSON.parse(row.settings_json),token=await decryptToken(env,tenantId,row.credential_ciphertext);
    try{
     const result=await testProvider(row.provider,cfg,token,fetcher);
@@ -224,7 +225,7 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
     return json({tested:true,provider:row.provider,verified:result.verified,uniqueExternalId:result.uniqueExternalId});
    }catch(e){
     const code=/^[a-z0-9_]{1,80}$/.test(e.message)?e.message:'crm_provider_test_failed';
-    await control.prepare("UPDATE external_crm_connectors SET state=CASE WHEN state='enabled' THEN 'needs_attention' ELSE 'configured' END,test_state='failed',last_error_code=?,updated_by=?,updated_at=? WHERE tenant_id=?")
+    await control.prepare("UPDATE external_crm_connectors SET state='needs_attention',test_state='failed',last_error_code=?,updated_by=?,updated_at=? WHERE tenant_id=?")
      .bind(code,user.id,at,tenantId).run();
     await crm.prepare('UPDATE external_crm_sync_settings SET enabled=0,updated_at=? WHERE tenant_id=?').bind(at,tenantId).run();
     await audit(control,tenantId,user,'test_failed',row.provider,at);
@@ -298,8 +299,8 @@ async function processExternalCrmEvent(env,{now,fetcher}){
  const event=await db.prepare("UPDATE external_crm_outbox SET state='sending',lease_id=?,lease_until=? WHERE tenant_id=? AND id=? AND ((state IN('pending','retry') AND due_ms<=?) OR (state='sending' AND lease_until<=?)) RETURNING *")
   .bind(lease,now+LEASE_MS,due.tenant_id,due.id,now,now).first();
  if(!event)return {processed:0};
- const control=env.CONTROL_DB,connector=await connectorRow(control,event.tenant_id);
- if(!connector||connector.state!=='enabled'||connector.test_state!=='verified'){
+ const control=env.CONTROL_DB,connector=await connectorRow(control,event.tenant_id),syncSettings=await db.prepare('SELECT enabled FROM external_crm_sync_settings WHERE tenant_id=?').bind(event.tenant_id).first();
+ if(!connector||connector.state!=='enabled'||connector.test_state!=='verified'||syncSettings?.enabled!==1){
   await markOutbox(db,event,'suppressed',{now,code:'connector_not_enabled'});
   return {processed:1,suppressed:1};
  }
@@ -318,12 +319,17 @@ async function processExternalCrmEvent(env,{now,fetcher}){
   return {processed:1,delivered:1,erased:erased?1:0};
  }catch(e){
   const status=Number.isInteger(e.status)?e.status:null,auth=e.message==='crm_provider_auth_rejected'||e.message==='crm_credential_unavailable'||e.message==='crm_credential_encryption_unavailable';
+  if(e.message==='crm_lead_name_missing'){
+   await markOutbox(db,event,'failed',{now,status,code:'crm_lead_name_missing'});
+   return {processed:1,failed:1};
+  }
   if(auth||status!==null&&status>=400&&status<500&&status!==408&&status!==429){
-   await control.prepare("UPDATE external_crm_connectors SET state='needs_attention',test_state='failed',last_error_code='crm_provider_auth_rejected',updated_at=? WHERE tenant_id=?")
-    .bind(iso(now),event.tenant_id).run();
+   const code=/^[a-z0-9_]{1,80}$/.test(e.message)?e.message:'crm_provider_rejected';
+   await control.prepare("UPDATE external_crm_connectors SET state='needs_attention',test_state='failed',last_error_code=?,updated_at=? WHERE tenant_id=?")
+    .bind(code,iso(now),event.tenant_id).run();
    await db.prepare('UPDATE external_crm_sync_settings SET enabled=0,updated_at=? WHERE tenant_id=?').bind(iso(now),event.tenant_id).run();
-   await markOutbox(db,event,'failed',{now,status,code:'crm_provider_auth_rejected'});
-   return {processed:1,failed:1,authRequired:true};
+   await markOutbox(db,event,'failed',{now,status,code});
+   return {processed:1,failed:1,authRequired:auth};
   }
   const retryable=e.retryable===true||e.message==='crm_provider_timeout'||e.name==='AbortError'||!status;
   const attempts=event.attempts+1;
