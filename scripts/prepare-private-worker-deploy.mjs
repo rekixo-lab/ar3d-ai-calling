@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {authorityConfig} from '../src/private-authority-relay.mjs';
 import {noticeAuthorityRegistry,gstAuthorityConfig,NOTICE_AUTHORITY_SECRET_NAMES,GST_AUTHORITY_SECRET_NAMES} from '../src/private-industry-authorities.mjs';
 const ROOT=realpathSync(fileURLToPath(new URL('..',import.meta.url)));
-export const privateGroups=Object.freeze({'calling-authorities':['dnd'],'notice-issuers':['notice-record','notice-identity'],'gst-irp':['gst-irp'],all:['dnd','notice-record','notice-identity','gst-irp']});
+export const privateGroups=Object.freeze({'calling-authorities':['consent','dnd'],'notice-issuers':['notice-record','notice-identity'],'gst-irp':['gst-irp'],all:['consent','dnd','notice-record','notice-identity','gst-irp']});
 const secretName=kind=>'AR3D_PRIVATE_'+kind.toUpperCase().replaceAll('-','_')+'_SECRETS_JSON';
 const authNames=['AUTHORITY_URL','AUTHORITY_TOKEN','AUTHORITY_APPROVAL_REF'];
 const exactKeys=(o,keys)=>Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
