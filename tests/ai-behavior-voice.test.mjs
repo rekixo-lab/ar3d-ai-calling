@@ -907,6 +907,7 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
   const disclosure=plan.prompts.find(x=>x.id==='system_consent')?.text||'';
   assert.match(disclosure,/स्वीकृत सार्वजनिक जानकारी/);
   assert.match(disclosure,/इसी आवाज़ में सुनाएगा/);
+  assert.match(disclosure,/ए आई के बोलते समय भी/);
   let modelRequests=0,ttsRequests=0;
   const fetcherOverride=async(url,options,{sarvam})=>{
    if(url.includes('/speech-to-text-realtime/ws?'))return {status:101,webSocket:sarvam};
