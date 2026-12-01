@@ -852,10 +852,10 @@ export function checkTables(tables, binding, mode) {
   throw Error('Invalid verification mode');
 }
 
-export function checkColumns(columns, binding, tableName) {
+export function checkColumns(columns, binding, tableName, allowMissing=[]) {
   const expected = REQUIRED_COLUMNS[binding]?.[tableName];
-  if (!expected || !Array.isArray(columns)) throw Error('Invalid column inspection input.');
-  const missing = expected.filter(column => !columns.includes(column));
+  if (!expected || !Array.isArray(columns)||!Array.isArray(allowMissing)) throw Error('Invalid column inspection input.');
+  const missing = expected.filter(column => !columns.includes(column)&&!allowMissing.includes(column));
   if (missing.length) throw Error(D1_NAME[binding] + '.' + tableName + ' missing columns: ' + missing.join(', ') + '; existing columns: ' + columns.join(', '));
 }
 
@@ -1069,7 +1069,10 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         if (state === 'crm_call_intent_upgrade' && table === 'call_intent_proposals')continue;
         if (state === 'crm_scripted_results_upgrade' && table === 'scripted_call_results')continue;
         const columns = await query(id, 'PRAGMA table_info(' + table + ')');
-        checkColumns(columns.map(x => x.name), binding, table);
+        const allowMissing=binding==='CRM_DB'&&table==='leads'&&
+          ['crm_first_party_consent_upgrade','first_party_calling_upgrade'].includes(state)
+          ?['lead_source_detail','lead_source_reference','enquiry_at']:[];
+        checkColumns(columns.map(x => x.name), binding, table,allowMissing);
       }
     }
   }
