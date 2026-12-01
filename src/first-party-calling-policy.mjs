@@ -14,7 +14,7 @@ export async function firstPartyConsentExpiry(db,scope,{now=Date.now()}={}){
  if(!db?.prepare||!validScope(scope)||!Number.isSafeInteger(now)||now<0)return null;
  try{
   const row=await db.prepare(`SELECT c.captured_at AS capturedAt,c.expires_at AS expiresAt,
-    c.review_status AS reviewStatus,c.declared_status AS declaredStatus,
+    c.consent_type AS consentType,c.review_status AS reviewStatus,c.declared_status AS declaredStatus,
     c.destination AS destination,l.mobile_e164 AS mobile,
     l.consent_status AS consentStatus,l.dnd_status AS dndStatus,
     EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AS optedOut,
@@ -40,6 +40,7 @@ export async function firstPartyConsentExpiry(db,scope,{now=Date.now()}={}){
   if(!Number.isFinite(captured)||captured<=0||captured>now)return null;
   const expiry=row.expiresAt===null?Number.POSITIVE_INFINITY:Date.parse(row.expiresAt);
   if(row.expiresAt!==null&&(!Number.isFinite(expiry)||expiry<=now))return null;
+  if(['inferred','service'].includes(row.consentType)&&row.expiresAt===null)return null;
   return Math.min(now+60000,expiry);
  }catch{return null}
 }
