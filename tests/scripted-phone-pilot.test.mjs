@@ -974,10 +974,14 @@ test('commercial POST rechecks scope-bound expiry after final authorization and 
     if(sql.includes('FROM leads l'))return {mobile:internalNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
     return null;
    }})}}};
+   let dndCalls=0;
    const binding={async fetch(req){
     const body=await req.json();
-    const expiry=Date.now()+(expiring==='dnd'?1000:30000);
-    if(expiring==='dnd')expires=expiry;
+    let expiry=Date.now()+30000;
+    if(expiring==='dnd'){
+     if(dndCalls++===0)expires=expiry=Date.now()+1000;
+     else expiry=expires;
+    }
     return Response.json({...body,decision:'allowed',expiresAt:expiry});
    }};
    // No real clock sleep: only the final authorization advances the
