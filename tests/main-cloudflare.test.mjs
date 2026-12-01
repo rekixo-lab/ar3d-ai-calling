@@ -166,7 +166,7 @@ test('ready requires every required migration table', () => {
 
 const mockTriggers=Object.entries({...REQUIRED_HANDOFF_ATTEMPT_TRIGGERS,...REQUIRED_HANDOFF_ROUTE_TRIGGERS,...REQUIRED_GST_IRP_TRIGGERS,...REQUIRED_SEMANTIC_CLAIM_TRIGGERS,...REQUIRED_CHARGEBACK_ADJUSTMENT_TRIGGERS,...REQUIRED_BILLING_RECONCILE_TRIGGERS,...REQUIRED_GST_DOCUMENT_TRIGGERS,...REQUIRED_RAZORPAY_SUBSCRIPTION_TRIGGERS,...REQUIRED_RAZORPAY_MONTHLY_PLAN_TRIGGERS,...REQUIRED_RAZORPAY_ADJUSTMENT_TRIGGERS,...REQUIRED_CREDIT_PACKAGE_TRIGGERS,...REQUIRED_RAZORPAY_TRIGGERS,...REQUIRED_TOPUP_TRIGGERS,...REQUIRED_SAFETY_TRIGGERS,...REQUIRED_AI_BEHAVIOR_TRIGGERS,...REQUIRED_AI_BEHAVIOR_VOICE_TRIGGERS,...REQUIRED_INDUSTRY_SNAPSHOT_TRIGGERS,...REQUIRED_INDUSTRY_LAUNCH_TRIGGERS,...REQUIRED_DISPATCH_PAUSE_TRIGGERS,...REQUIRED_SCHOOL_AUDIO_TRIGGERS,...REQUIRED_INDUSTRY_CAMPAIGN_TRIGGERS,...REQUIRED_INDUSTRY_JOB_TRIGGERS,...REQUIRED_INDUSTRY_ADMISSION_TRIGGERS,...REQUIRED_INDUSTRY_CDR_TRIGGERS,...REQUIRED_INDUSTRY_TERMINAL_TRIGGERS,...REQUIRED_INDUSTRY_DISPATCH_TRIGGERS,...REQUIRED_NOTICE_JOB_TRIGGERS,...REQUIRED_BEHAVIOR_CALL_JOB_TRIGGERS,...REQUIRED_BEHAVIOR_FOLLOWUP_TRIGGERS,...REQUIRED_MINUTE_LEDGER_TRIGGERS,...REQUIRED_HOLD_TRIGGERS,...REQUIRED_PROVIDER_JOURNAL_TRIGGERS,...REQUIRED_PURCHASE_TRIGGERS,...REQUIRED_PROVIDER_SAFETY_TRIGGERS,...REQUIRED_PROVIDER_RESERVE_TRIGGERS,...REQUIRED_PROVIDER_RECONCILE_TRIGGERS,...REQUIRED_FUNDING_SETTINGS_TRIGGERS,...REQUIRED_MANUAL_BALANCE_TRIGGERS,...REQUIRED_EXTERNAL_CRM_TRIGGERS,...REQUIRED_GLOBAL_SUPPRESSION_TRIGGERS}).map(([name,parts])=>
   ({name,sql:'CREATE TRIGGER '+name+' '+parts.join(' ')+(name==='trg_razorpay_purchase_guard'?' razorpay_subscription_charges c':name==='trg_razorpay_refund_recovery_update'?' razorpay_chargeback_recoveries c razorpay_chargeback_adjustments a':'')+' BEGIN SELECT RAISE(ABORT, "deny"); END'}));
-function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-calling-control',crmName='ar3d-calling-shared-crm',leadColumns=['tenant_id','consent_status','dnd_status','interest_status','followup_at','customer_segment','plot_size_preference','visit_date_preference','lead_source_detail','lead_source_reference','enquiry_at'],bucketName='ar3d-calling-recordings',triggers=mockTriggers }={}) {
+function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-calling-control',crmName='ar3d-calling-shared-crm',leadColumns=['tenant_id','consent_status','dnd_status','interest_status','followup_at','customer_segment','plot_size_preference','visit_date_preference','lead_source_detail','lead_source_reference','enquiry_at'],leadOptOutColumns=REQUIRED_COLUMNS.CRM_DB.lead_opt_out_events,bucketName='ar3d-calling-recordings',triggers=mockTriggers }={}) {
   return async (url,opts) => {
     const control=url.includes(env.CONTROL_DB_ID);
     const tableNames=control?controlTables:crmTables;
@@ -198,7 +198,7 @@ function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-callin
         else if(sql.includes('human_mfa_recovery_codes')) rows=['user_id','code_hash','used_at'].map(name=>({name}));
         else if(sql.includes('provider_event_inbox')) rows=['tenant_id','provider','event_id','status'].map(name=>({name}));
         else if(sql.includes('human_ip_login_limits')) rows=['ip_hash','attempt_count','blocked_until'].map(name=>({name}));
-        else if(sql.includes('lead_opt_out_events')) rows=['tenant_id','lead_id','source','created_at'].map(name=>({name}));
+        else if(sql.includes('lead_opt_out_events')) rows=leadOptOutColumns.map(name=>({name}));
         else if(sql.includes('lead_consent_evidence')) rows=['tenant_id','lead_id','review_status','submitted_by'].map(name=>({name}));
         else if(sql.includes('call_campaign_drafts')) rows=['tenant_id','status','language_mode'].map(name=>({name}));
         else if(sql.includes('call_campaign_candidates')) rows=['tenant_id','campaign_id','lead_id'].map(name=>({name}));
@@ -1039,7 +1039,9 @@ test('first-party consent and platform-wide DND migrations have exact fail-close
  assert.throws(()=>checkTables(oldControl.filter(x=>x!=='human_sessions'),'CONTROL_DB','preflight'),/partial schema/);
  assert.throws(()=>checkTables(oldCrm.filter(x=>x!=='leads'),'CRM_DB','preflight'),/partial schema/);
  const inspection=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,
-  apiFetch:cloudflareMock({controlTables:oldControl,crmTables:oldCrm})});
+  apiFetch:cloudflareMock({controlTables:oldControl,crmTables:oldCrm,
+   leadColumns:['tenant_id','consent_status','dnd_status','interest_status','followup_at','customer_segment','plot_size_preference','visit_date_preference'],
+   leadOptOutColumns:REQUIRED_COLUMNS.CRM_DB.lead_opt_out_events.filter(x=>x!=='captured_at')})});
  assert.deepEqual(inspection.modes,{CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'crm_first_party_consent_upgrade'});
  const triggerRows=Object.entries(REQUIRED_GLOBAL_SUPPRESSION_TRIGGERS).map(([name,parts])=>({name,sql:parts.join(' ')}));
  assert.doesNotThrow(()=>checkGlobalSuppressionTriggers(triggerRows));
