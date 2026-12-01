@@ -1,4 +1,4 @@
-import {currentSuperAdminMfa} from './human-auth.mjs';
+import {currentSuperAdminMfa,mutationOriginAllowed} from './human-auth.mjs';
 import {resolveCrmDb,parseJsonBody} from './core.mjs';
 
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
@@ -11,6 +11,7 @@ const mobile=x=>typeof x==='string'&&/^\+91[6-9]\d{9}$/.test(x);
 const purpose=x=>typeof x==='string'&&/^[a-z][a-z0-9_]{2,63}$/.test(x);
 const reference=x=>typeof x==='string'&&x.trim()===x&&x.length>=4&&x.length<=160&&!/[\u0000-\u001f\u007f-\u009f]/u.test(x);
 async function body(req,max=4096){
+ if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')throw Error('JSON content type required');
  if(Number(req.headers.get('content-length'))>max)throw Error('request body too large');
  if(!req.body)throw Error('request body required');
  let raw='',size=0;const reader=req.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
@@ -100,6 +101,7 @@ export async function handleFirstPartyConsentAdmin(req,env,user,{now=Date.now()}
  const url=new URL(req.url),claim=url.pathname.match(claimPath);
  if(!claim&&url.pathname!==globalPath)return null;
  if(!env.CONTROL_DB)return fail('control database unavailable',503);
+ if(req.method==='POST'&&!mutationOriginAllowed(req))return fail('same_origin_required',403);
  try{
   if(claim)return await reviewClaim(req,env,user,claim[1],now);
   return await globalDnd(req,env,user,now);
