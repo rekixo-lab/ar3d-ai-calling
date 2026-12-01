@@ -29,7 +29,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
  const pace=node('input',{class:'field',type:'number',min:'0.8',max:'1.2',step:'0.05','aria-label':'Voice speaking speed'});
  const pause=node('input',{class:'field',type:'number',min:'200',max:'900',step:'50','aria-label':'Natural pause milliseconds'});
  const barge=node('input',{type:'checkbox','aria-label':'Allow customer interruptions'});
- const semanticInfo=node('p',{class:'muted',text:'For live conversational agents with consented streaming and structured public FAQs, funded semantic matching is automatic when a separate Sarvam conversation key, written funding reference, daily cap and expiry are configured. Without that funding configuration, exact approved FAQ matching remains active.'});
+ const semanticInfo=node('p',{class:'muted',text:'Eligible live conversational agents can answer natural public questions with short spoken replies grounded in one approved FAQ. They cannot invent facts, access private records or take actions. This is automatic when the separate Sarvam conversation key, written funding reference, daily cap and expiry are configured; otherwise exact approved FAQ audio remains active.'});
  const controlReply=node('input',{type:'checkbox','aria-label':'Use approved acknowledgement for staff and callback requests'});
  const consentVoice=node('input',{type:'checkbox','aria-label':'Use the selected AI voice for opening consent'});
  let streamAudio=false;
@@ -219,7 +219,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
     when:r.when.value?{field:r.when.value,equals:r.equals.value.trim()}:null,
     rules:r.rules.map(v=>({equals:v.match.value.trim(),reply:v.reply.value.trim(),action:v.action.value})),retries:Number(r.retries.value),optional:r.optional.checked,...collectAnswerAliases(r)
    })),faq:faqRows.map(r=>{const aliases=r.aliases.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);return {question:r.question.value.trim(),answer:r.answer.value.trim(),...(aliases.length?{aliases}:{}),...(r.retrieval.value!=='0'?{retrievalVersion:Number(r.retrieval.value)}:{}),...collectFaqContext(r),...(r.propertySource?{propertySource:r.propertySource}:{})}}),closing:closing.value.trim(),
-   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,prosodyVersion:1,...(consentVoice.checked?{consentCompany:companyName}:{}),...(delivery.value==='live'&&streamAudio?{streamAudio:'mulaw8k',...(consentVoice.checked?{streamConsentVersion:1}:{})}:{}),...(recognitionKeyterms.length?{recognitionKeyterms}:{}),...(controlReply.checked?{controlReplyVersion:1}:{}),...(semanticEnabled?{semanticVersion:1}:{})},...(followupChoice?{propertyFollowup:{...followupChoice,interestField:followupField.value.trim()}}:{})};
+   voice:{delivery:delivery.value,speaker:speaker.value.trim(),style:style.value,pace:Number(pace.value),pauseMs:Number(pause.value),bargeIn:barge.checked,prosodyVersion:1,...(consentVoice.checked?{consentCompany:companyName}:{}),...(delivery.value==='live'&&streamAudio?{streamAudio:'mulaw8k',...(consentVoice.checked?{streamConsentVersion:1}:{})}:{}),...(recognitionKeyterms.length?{recognitionKeyterms}:{}),...(controlReply.checked?{controlReplyVersion:1}:{}),...(semanticEnabled?{semanticVersion:1,groundedRepliesVersion:1}:{})},...(followupChoice?{propertyFollowup:{...followupChoice,interestField:followupField.value.trim()}}:{})};
  }
  function syncControls(){
   const locked=busy||readOnly();
@@ -235,7 +235,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
   openVoice.hidden=!admin;openVoice.disabled=!admin||busy||dirty||!savedVersion;voiceBox.hidden=!admin||dirty||!savedVersion;consentVoice.disabled=locked||!companyName;recognition.disabled=locked||!(delivery.value==='live'&&streamAudio&&consentVoice.checked);
   modeHelp.textContent=mode.value==='announcement'?'Information is required. Remove all questions and FAQs.':
    mode.value==='conditional'?'Add at least one condition or answer-specific reply/action.':
-   mode.value==='conversational'?'Add questions and/or approved FAQs with alternative phrases and optional topic-scoped follow-ups. Rehearsal and both calling paths use the saved reviewed answers; no unrestricted AI answer is generated.':
+   mode.value==='conversational'?'Add questions and approved FAQs. Live voice can naturally rephrase one approved public answer; every factual word must be grounded in that FAQ. Unsupported or private questions use the safe fallback.':
    mode.value==='hybrid'?'Add information followed by at least one question.':'Add at least one question.';
  }
  function show(c){
