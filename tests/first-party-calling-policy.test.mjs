@@ -11,11 +11,15 @@ const claim=(overrides={})=>({capturedAt:new Date(now-60000).toISOString(),expir
  reviewStatus:'approved',declaredStatus:'yes',destination,mobile:destination,
  consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0,...overrides});
 function crm({consent=claim(),local={mobile:destination,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0}}={}){
- return {prepare(sql){return {bind(){return {first:async()=>{
-  if(sql.includes('FROM lead_consent_claims'))return consent;
+ return {prepare(sql){return {bind(...args){return {first:async()=>{
+  if(sql.includes('FROM lead_consent_claims')){
+   if(args[0]!==tenantId||args[1]!==leadId||args[2]!==destination||args[3]!==destination||
+      args[4]!==scope.purpose||args[5]!==scope.consentReference)return null;
+   return consent;
+  }
   if(sql.includes('FROM leads l'))return local;
   return null;
- }}}}}};
+ }}}}};
 }
 function control(global=null){
  return {prepare(sql){return {bind(){return {first:async()=>sql.includes('global_call_suppressions')?global:null}}}}};
