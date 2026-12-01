@@ -67,7 +67,7 @@ export async function readinessReport(env,{now=Date.now(),inspect=inspectCloudfl
  return rows;
 }
 export function renderReadiness(rows){
- return ['## Production readiness — configuration and read-only checks','','| Check | Result |','|---|---|',...rows.map(r=>'| '+r.name+' | '+r.status+' |'),'','Values are never displayed. Format checks and Worker presence do not establish provider authorization.','Manual action: fill missing/invalid entries in the production environment, obtain real provider acceptance, and run the guarded deployment.','Backup/restore evidence is reported by the separate acceptance jobs when requested.'].join('\n')+'\n';
+ return ['## Production readiness — configuration and read-only checks','','| Check | Result |','|---|---|',...rows.map(r=>'| '+r.name+' | '+r.status+' |'),'','Values are never displayed. Private Worker verification checks script existence, disabled workers.dev/preview URLs, and absence of custom domains. Zone-level route inventory and provider authorization still require independent acceptance.','Manual action: fill missing/invalid entries in the production environment, obtain real provider acceptance, and run the guarded deployment.','Backup/restore evidence is reported by the separate acceptance jobs when requested.'].join('\n')+'\n';
 }
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
  try{
