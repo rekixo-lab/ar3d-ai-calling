@@ -6,6 +6,7 @@ DROP TRIGGER IF EXISTS trg_ai_semantic_claim_insert;
 CREATE TRIGGER trg_ai_semantic_claim_insert BEFORE INSERT ON ai_semantic_request_claims
  WHEN (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE day_utc=NEW.day_utc)>=1000
  OR (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE session_id=NEW.session_id)>=20
+ OR (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE session_id=NEW.session_id AND created_at>NEW.created_at-30000)>=1
  OR (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE created_at>NEW.created_at-60000)>=40
  OR NOT EXISTS(SELECT 1 FROM scripted_phone_pilots s JOIN tenants t ON t.id=s.tenant_id
  WHERE s.id=NEW.session_id AND s.tenant_id=NEW.tenant_id AND t.status='active'
