@@ -158,7 +158,7 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
  if(admin){
   body.append(lab('Custom calling agent version',versions),checkPack,packInfo,lab('Find custom calling contacts',search),btn('Search custom contacts',()=>work(load),true),leads,
    lab('Approved provider purpose code',purpose),node('p',{class:'muted',text:'Use the exact carrier/DND service purpose code from the approved route. A business category name alone does not establish permission.'}),
-   lab('Custom call consent reference',consent),lab('Custom call DND reference',dnd),lab('Custom call carrier approval reference',provider),lab('Custom call duration limit',seconds),
+   node('p',{class:'muted',text:'Consent references are selected automatically from each recipient’s individually approved first-party claim for the exact purpose.'}),lab('Custom call DND reference',dnd),lab('Custom call carrier approval reference',provider),lab('Custom call duration limit',seconds),
    lab('Custom calling review expiry',expiry),node('label',{class:'row'},[attest,'I reviewed this exact public/static script and audio, and verified current purpose-specific consent, DND and provider route authorization for every selected recipient. No private customer data will be spoken.']),review);
  }
  if(admin||editable)body.append(behaviorHandoffRoutePanel(tenantId,{admin}));
