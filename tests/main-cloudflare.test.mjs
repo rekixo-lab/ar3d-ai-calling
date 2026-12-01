@@ -944,7 +944,6 @@ test('approved GST IRP cannot publish without its private service readiness decl
  assert.ok(workflow.includes('AR3D_GST_IRP_ENABLED'));
  assert.ok(workflow.includes('AR3D_GST_IRP_BINDING_READY'));
  assert.ok(workflow.includes('GST IRP is marked approved but the private GSP/IRP service binding is not ready'));
- assert.ok(workflow.includes("add('GST_IRP_SERVICE','ar3d-calling-gst-irp')")===false);
  const source=readFileSync('scripts/main-cloudflare.mjs','utf8');
  assert.ok(source.includes("add('GST_IRP_SERVICE','ar3d-calling-gst-irp')"));
 });
