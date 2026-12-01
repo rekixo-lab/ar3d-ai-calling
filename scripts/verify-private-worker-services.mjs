@@ -16,7 +16,7 @@ export async function verifyPrivateWorkerServices({accountId,token,env=process.e
  if(typeof accountId!=='string'||!/^[a-f0-9]{32}$/i.test(accountId)||typeof token!=='string'||token.length<20)
   throw Error('private_worker_inspection_credentials_missing');
  const required=servicesFor(env);
- const verified=[];
+ const verified=[],missing=[];
  for(const item of required){
   let response;
   try{
@@ -27,7 +27,8 @@ export async function verifyPrivateWorkerServices({accountId,token,env=process.e
   }catch{throw Error('private_worker_inspection_unavailable:'+item.service)}
   if(response.status===404){
    try{await response.body?.cancel()}catch{}
-   throw Error('required_private_worker_missing:'+item.service);
+   missing.push(item.service);
+   continue;
   }
   if(!response.ok||response.redirected){
    try{await response.body?.cancel()}catch{}
@@ -36,6 +37,7 @@ export async function verifyPrivateWorkerServices({accountId,token,env=process.e
   try{await response.body?.cancel()}catch{}
   verified.push(item.service);
  }
+ if(missing.length)throw Error('required_private_workers_missing:'+missing.join(','));
  return {verified};
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
