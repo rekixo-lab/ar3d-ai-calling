@@ -7,6 +7,7 @@ ALTER TABLE leads ADD COLUMN lead_source_detail TEXT
 ALTER TABLE leads ADD COLUMN lead_source_reference TEXT
   CHECK(lead_source_reference IS NULL OR length(lead_source_reference) BETWEEN 4 AND 160);
 ALTER TABLE leads ADD COLUMN enquiry_at TEXT;
+ALTER TABLE lead_opt_out_events ADD COLUMN captured_at TEXT;
 
 CREATE TABLE IF NOT EXISTS lead_consent_claims (
   tenant_id TEXT NOT NULL,
@@ -74,6 +75,10 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS trg_lead_consent_claim_no_delete
 BEFORE DELETE ON lead_consent_claims
+WHEN NOT EXISTS(
+  SELECT 1 FROM customer_erasure_receipts e
+  WHERE e.tenant_id=OLD.tenant_id AND (e.lead_id=OLD.lead_id OR e.mobile_e164=OLD.destination)
+)
 BEGIN
-  SELECT RAISE(ABORT,'consent claim evidence is retained and immutable');
+  SELECT RAISE(ABORT,'consent claim evidence is retained and immutable outside customer erasure');
 END;
