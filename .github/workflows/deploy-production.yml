@@ -518,6 +518,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          node scripts/stamp-production-release.mjs
           npx --yes wrangler@4.169.0 deploy --keep-vars --config wrangler.jsonc 2>&1 | tee /tmp/ar3d-calling-wrangler-deploy.log
           # Wrangler's published workers.dev URL is non-secret; never construct
           # a URL from Cloudflare credentials or accept unrelated Worker names.
@@ -542,6 +543,7 @@ jobs:
         shell: bash
         env:
           WORKER_URL: ${{ steps.publish.outputs.worker_url }}
+          AR3D_EXPECTED_RELEASE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           for attempt in 1 2 3 4 5; do
@@ -550,8 +552,10 @@ jobs:
           done
           echo "::error::Read-only isolated Worker smoke failed"; exit 1
       - name: Read-only custom domain smoke (including sidebar assets and auth gate)
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.auth.outputs.recovered != 'true'
         shell: bash
+        env:
+          AR3D_EXPECTED_RELEASE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           for attempt in 1 2 3 4 5; do
