@@ -117,6 +117,32 @@ test('A viewer cannot import into a company where they have read-only access',as
  }finally{f.close()}
 });
 
+
+test('CSV stores source and pending consent claims; Do Not Call imports create permanent client suppression',async()=>{
+ const f=fixture();
+ try{
+  const token=await newSession(f.env.CONTROL_DB,'client');
+  const csv=[
+   'Name,Mobile,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call',
+   'Consent Lead,9000000008,Website,web-lead-001,2026-11-30,Yes,Explicit,property_information,Website Form,web-consent-001,2026-11-30T10:00:00Z,,No',
+   'Opt Out Lead,9000000009,Referral,ref-002,2026-11-29,No,,,,,,,Yes'
+  ].join('\\n');
+  const result=await send(f,token,'commit',{tenantId:tid,csv,format:'csv'});
+  assert.equal(result.status,201,await result.clone().text());
+  const body=await result.json();
+  assert.equal(body.inserted,2);assert.equal(body.claimsAdded,2);assert.equal(body.optOutsRecorded,1);
+  assert.equal(body.consentDeclaredYes,1);assert.equal(body.consentDeclaredNo,1);
+  const claim=f.r.db.prepare("SELECT destination,declared_status,consent_type,purpose_code,channel,evidence_reference,review_status FROM lead_consent_claims WHERE tenant_id=? AND evidence_reference='web-consent-001'").get(tid);
+  assert.deepEqual(claim,{destination:'+919000000008',declared_status:'yes',consent_type:'explicit',purpose_code:'property_information',channel:'website_form',evidence_reference:'web-consent-001',review_status:'pending'});
+  const source=f.r.db.prepare("SELECT lead_source_detail,lead_source_reference,enquiry_at,consent_status,dnd_status FROM leads WHERE tenant_id=? AND mobile_e164='+919000000008'").get(tid);
+  assert.equal(source.lead_source_detail,'Website');assert.equal(source.lead_source_reference,'web-lead-001');
+  assert.equal(source.enquiry_at,'2026-11-30');assert.equal(source.consent_status,'unknown');assert.equal(source.dnd_status,'unknown');
+  const opted=f.r.db.prepare("SELECT consent_status,dnd_status FROM leads WHERE tenant_id=? AND mobile_e164='+919000000009'").get(tid);
+  assert.deepEqual(opted,{consent_status:'denied',dnd_status:'blocked'});
+  assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM lead_opt_out_events WHERE tenant_id=? AND source='customer_request'").get(tid).n,1);
+ }finally{f.close()}
+});
+
 test('mixed CSV skips erased customers and imports eligible rows',async()=>{
  const f=fixture();
  try{
