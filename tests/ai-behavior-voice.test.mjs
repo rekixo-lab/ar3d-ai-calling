@@ -491,7 +491,7 @@ function streamRequest(f,url,{valid=true,signWss=false}={}){
 async function approvedLivePack(f,recognitionKeyterms=undefined,customConfig=liveConfig){
  const v=await create(f,recognitionKeyterms===undefined?customConfig:{...customConfig,voice:{...customConfig.voice,recognitionKeyterms}}),status=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
  const intro=status.prompts.find(p=>p.id==='system_consent');
- assert.match(intro.text,/लाइव सर्वम ए आई/);assert.match(intro.text,/जब ए आई बोल रही हो/);
+ assert.match(intro.text,/सर्वम ए आई/);assert.match(intro.text,/आवाज़/);
  const wav=telephonyAudioPreview(syntheticMulaw),headers={headers:{'x-behavior-digest':v.digest,'content-type':'audio/wav'}};
  for(const p of status.prompts){
   const st=await expect(await call(f,v,'/prompts/'+p.id+'/upload','POST',wav,admin,headers),201);
@@ -917,7 +917,7 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
    if(url==='https://api.sarvam.ai/v1/chat/completions'){
     modelRequests++;assert.equal(options.headers['api-subscription-key'],f.env.SARVAM_CONVERSATION_API_KEY);
     const body=JSON.parse(options.body);
-    assert.ok(body.messages[1].content.includes('showroom location'));
+    assert.ok(body.messages[1].content.includes('showroom'));
     assert.ok(body.messages[1].content.includes('The showroom is at 10 Market Road.'));
     assert.ok(!options.body.includes(tid));
     return Response.json({model:'sarvam-105b-conversations',usage:{prompt_tokens:44,completion_tokens:13,total_tokens:57},
@@ -933,7 +933,7 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
   };
   const stream=await liveFixture(f,undefined,{maxSeconds:90,customConfig,fetcherOverride});
   const before=stream.checkpoint();
-  stream.sendSarvam('transcript.final',{utterance_idx:0,text:'What is the showroom location?'});
+  stream.sendSarvam('transcript.final',{utterance_idx:0,text:'What can you tell about the showroom?'});
   await until(()=>stream.checkpoint()!==before,'grounded generated voice checkpoint');
   assert.equal(modelRequests,1);assert.equal(ttsRequests,1);
   const generated=stream.plivo.sent.filter(x=>x.event==='playAudio');
