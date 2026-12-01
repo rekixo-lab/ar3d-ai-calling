@@ -964,9 +964,12 @@ test('commercial POST rechecks scope-bound expiry after final authorization and 
    }};
    let expires;
    const crmDb={prepare(sql){return {bind:()=>({first:async()=>{
-    if(sql.includes('FROM lead_consent_claims'))return {capturedAt:new Date(Date.now()-1000).toISOString(),
-     expiresAt:expiring==='consent'?new Date(Date.now()+1000).toISOString():null,reviewStatus:'approved',
-     declaredStatus:'yes',destination:internalNumber,mobile:internalNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
+    if(sql.includes('FROM lead_consent_claims')){
+     const expiry=expiring==='consent'?Date.now()+1000:null;if(expiring==='consent')expires=expiry;
+     return {capturedAt:new Date(Date.now()-1000).toISOString(),expiresAt:expiry===null?null:new Date(expiry).toISOString(),
+      reviewStatus:'approved',declaredStatus:'yes',destination:internalNumber,mobile:internalNumber,
+      consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
+    }
     if(sql.includes('FROM leads l'))return {mobile:internalNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
     return null;
    }})}}};
