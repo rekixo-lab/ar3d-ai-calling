@@ -18,11 +18,11 @@ jobs:
     environment: production
     timeout-minutes: 60
     env:
-      CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      AR3D_BACKUP_ENCRYPTION_KEY_B64: \${{ secrets.AR3D_BACKUP_ENCRYPTION_KEY_B64 }}
-      AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID: \${{ secrets.AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID }}
-      AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY: \${{ secrets.AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY }}
-      AR3D_BACKUP_R2_BUCKET: \${{ vars.AR3D_BACKUP_R2_BUCKET }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      AR3D_BACKUP_ENCRYPTION_KEY_B64: ${{ secrets.AR3D_BACKUP_ENCRYPTION_KEY_B64 }}
+      AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID }}
+      AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY: ${{ secrets.AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY }}
+      AR3D_BACKUP_R2_BUCKET: ${{ vars.AR3D_BACKUP_R2_BUCKET }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           for name in CLOUDFLARE_ACCOUNT_ID AR3D_BACKUP_ENCRYPTION_KEY_B64 \
             AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY AR3D_BACKUP_R2_BUCKET; do
-            if [ -z "\${!name:-}" ]; then
+            if [ -z "${!name:-}" ]; then
               echo "::error::Restore drill cannot run; required private recovery configuration is missing: $name"
               exit 1
             fi
@@ -56,8 +56,8 @@ jobs:
       - name: Download latest authenticated backup and restore both data stores in isolated runner storage
         shell: bash
         env:
-          WORK_DIR: \${{ runner.temp }}/ar3d-calling-restore-drill
-          KEY_FILE: \${{ runner.temp }}/ar3d-calling-restore-drill.key
+          WORK_DIR: ${{ runner.temp }}/ar3d-calling-restore-drill
+          KEY_FILE: ${{ runner.temp }}/ar3d-calling-restore-drill.key
         run: |
           set -euo pipefail
           umask 077
@@ -88,7 +88,7 @@ jobs:
             echo "::error::No timestamped encrypted production backup exists in the private vault."
             exit 1
           fi
-          STAMP_EPOCH="$(date -u -d "\${LATEST:0:8} \${LATEST:9:2}:\${LATEST:11:2}:\${LATEST:13:2} UTC" +%s)"
+          STAMP_EPOCH="$(date -u -d "${LATEST:0:8} ${LATEST:9:2}:${LATEST:11:2}:${LATEST:13:2} UTC" +%s)"
           NOW_EPOCH="$(date -u +%s)"
           if [ "$STAMP_EPOCH" -lt "$((NOW_EPOCH - 129600))" ]; then
             echo "::error::Latest encrypted backup is older than 36 hours; restore drill refused."
@@ -109,6 +109,6 @@ jobs:
         shell: bash
         run: |
           set +e
-          rm -rf "\${{ runner.temp }}/ar3d-calling-restore-drill"
-          rm -f "\${{ runner.temp }}/ar3d-calling-restore-drill.key"
+          rm -rf "${{ runner.temp }}/ar3d-calling-restore-drill"
+          rm -f "${{ runner.temp }}/ar3d-calling-restore-drill.key"
           rm -f /tmp/rclone.zip
