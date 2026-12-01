@@ -80,13 +80,9 @@ async function readJson(response){
  try{return JSON.parse(dec.decode(bytes))}catch{throw Error('crm_provider_response_invalid')}
 }
 async function requestWithTimeout(fetcher,url,token,options={}){
- const controller=new AbortController();let timer;
- try{
-  return await Promise.race([
-   fetcher(url,{method:options.method||'GET',redirect:'manual',headers:{Authorization:'Bearer '+token,Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{})},...(options.body?{body:JSON.stringify(options.body)}:{}),signal:controller.signal}),
-   new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('crm_provider_timeout'))},options.timeoutMs||5000)})
-  ]);
- }finally{clearTimeout(timer)}
+ const timeoutMs=options.timeoutMs||5000;
+ const signal=AbortSignal.timeout(timeoutMs);
+ return fetcher(url,{method:options.method||'GET',redirect:'manual',headers:{Authorization:'Bearer '+token,Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{})},...(options.body?{body:JSON.stringify(options.body)}:{}),signal});
 }
 function hubspotPropertyNames(data){
  if(!Array.isArray(data?.results))throw Error('crm_provider_schema_invalid');
@@ -127,8 +123,21 @@ function nameParts(value){
 }
 function mappedLead(provider,config,lead,erased){
  if(erased){
-  return provider==='hubspot'?{ar3d_lead_id:lead.id,ar3d_erased:'true'}:
+  const props=provider==='hubspot'?{ar3d_lead_id:lead.id,ar3d_erased:'true'}:
    {AR3D_Lead_Id__c:lead.id,AR3D_Erased__c:true};
+  // Keep the external tombstone keyed by the stable AR3D ID, but actively
+  // clear every field this connector was authorized to send. A tombstone
+  // alone would leave the previously synchronized PII in the provider CRM.
+  for(const field of config.fields){
+   if(field==='name'){
+    if(provider==='hubspot'){props.firstname='';props.lastname=''}
+    else{props.FirstName='';props.LastName=''}
+   }else{
+    const target=providerFieldMap[provider][field][0];
+    props[target]=provider==='salesforce'&&['budgetMinInr','budgetMaxInr'].includes(field)?null:'';
+   }
+  }
+  return props;
  }
  const props=provider==='hubspot'?{ar3d_lead_id:lead.id,ar3d_erased:'false'}:{AR3D_Lead_Id__c:lead.id,AR3D_Erased__c:false};
  for(const field of config.fields){
