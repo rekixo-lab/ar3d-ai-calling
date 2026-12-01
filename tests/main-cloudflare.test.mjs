@@ -897,6 +897,6 @@ test('production publish stops before remote writes when independent consent or 
  assert.ok(guard>=0&&plan>guard,'safety gate must run before Cloudflare preflight and remote writes');
  assert.match(workflow,/AR3D_CONSENT_BINDING_READY:\s*\$\{\{ vars\.AR3D_CONSENT_BINDING_READY \}\}/);
  assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
- assert.match(workflow,/\[ "\$\{AR3D_CONSENT_BINDING_READY:-\}" \] != "true"/);
- assert.match(workflow,/\[ "\$\{AR3D_DND_BINDING_READY:-\}" \] != "true"/);
+ assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
+ assert.ok(workflow.includes('if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]'));
 });
