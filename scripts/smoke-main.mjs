@@ -55,9 +55,9 @@ export async function smoke(base,fetchFn=fetch,{checkPlivoAnswer=true,maxLatency
       const response=await fetchFn(new URL(path,origin),{
         method:'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(timeoutMs)
       });
-      const elapsed=Date.now()-started;
       const type=(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
       const valid=response.status===status&&type===contentType&&await check(response);
+      const elapsed=Date.now()-started;
       const withinBudget=maxLatencyMs===0||elapsed<=maxLatencyMs;
       console.log(path,'HTTP '+response.status,elapsed+'ms',valid&&withinBudget?'PASS':'FAIL');
       if(!valid||!withinBudget)ok=false;
@@ -80,11 +80,11 @@ export async function smoke(base,fetchFn=fetch,{checkPlivoAnswer=true,maxLatency
       headers:{'Content-Type':'application/x-www-form-urlencoded'},
       body:''
     });
-    const elapsed=Date.now()-started;
     const type=(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
     const xml=await response.text();
     const valid=response.status===200&&type==='application/xml'&&
       xml==='<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>';
+    const elapsed=Date.now()-started;
     const withinBudget=maxLatencyMs===0||elapsed<=maxLatencyMs;
     console.log(path,'POST HTTP '+response.status,elapsed+'ms',valid&&withinBudget?'PASS':'FAIL');
     if(!valid||!withinBudget)ok=false;
