@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHmac} from 'node:crypto';
+import {createHmac,randomUUID} from 'node:crypto';
 import {fixture,tid,admin,client,now,until,route,configureScriptedCampaign,at} from './helpers/calling-fixture.mjs';
 import {approvedCampaignPhone,handleScriptedPhoneCallback} from '../src/scripted-phone-pilot.mjs';
 import {tickScriptedTenant} from '../src/scripted-campaign-dispatch.mjs';
@@ -62,7 +62,17 @@ test('two companies: CSV and manual numbers are called and answers land only in 
    // 3. Super Admin approval and per-customer clearance.
    let r=await route(f,'policy',{tenantId:c.tenant,enabled:true,approvalReference:'provider-approval-ref',expiresAt:until,dailyLimit:10,maxSeconds:180},admin);
    assert.equal(r.status,200,await r.text());
-   r=await route(f,'clearances',{tenantId:c.tenant,leadIds:c.leads,purpose:'property_information',consentReference:'consent-ref',dndReference:'dnd-ref',expiresAt:until},admin);
+   const capturedAt=new Date(now-3600000).toISOString();
+   for(const [index,leadId] of c.leads.entries()){
+    const row=f.r.db.prepare('SELECT mobile_e164 FROM leads WHERE tenant_id=? AND id=?').get(c.tenant,leadId);
+    f.r.db.prepare(`INSERT INTO lead_consent_claims
+     (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+      expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+     .run(c.tenant,randomUUID(),leadId,row.mobile_e164,'yes','explicit','property_information','website_form',
+      'consent-journey-'+index,capturedAt,until,'Website enquiry','source-journey-'+index,c.user.id,at,'approved',admin.id,at);
+   }
+   r=await route(f,'clearances',{tenantId:c.tenant,leadIds:c.leads,purpose:'property_information',dndReference:'dnd-ref',expiresAt:until},admin);
    assert.equal(r.status,200,await r.text());
    // 4. Client Admin presses Start calling.
    r=await route(f,'runs',{tenantId:c.tenant,campaignId:c.campaign,action:'start'},c.user);
