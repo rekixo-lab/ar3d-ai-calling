@@ -1,6 +1,6 @@
 import {verifiedPlivoGet} from './plivo-signature.mjs';
 import {providerDndExpiry} from './provider-dnd.mjs';
-import {providerConsentExpiry} from './provider-consent.mjs';
+import {firstPartyConsentExpiry,firstPartyDndExpiry} from './first-party-calling-policy.mjs';
 // Shared phone questionnaire with a separately approved internal pilot and customer campaigns.
 import {signalProviderThrottle} from './capacity-signals.mjs';
 import {isSchoolVoiceSession,serveSchoolVoiceAudio,handleSchoolVoiceCallback} from './industry-school-voice-callback.mjs';
@@ -106,7 +106,7 @@ function configuration(env){
 }
 
 export async function approvedCampaignPhone(env){
- if(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||typeof env.CALLING_CONSENT_SERVICE?.fetch!=='function'||typeof env.CALLING_DND_SERVICE?.fetch!=='function')return null;
+ if(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||typeof env.CALLING_DND_SERVICE?.fetch!=='function')return null;
  const config=configuration(env);
  if(!config)return null;
  // Campaign speech changes require separate operator review of disclosure
@@ -415,12 +415,15 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
  try{
   // Keep the expiry, not just a boolean: a proof can expire during the
   // final durable job authorization. Never POST with a stale proof.
-  let consentUntil=null,dndUntil=null;
+  let consentUntil=null,localDndUntil=null,carrierDndUntil=null;
   if(commercial&&dnd){
-   consentUntil=await providerConsentExpiry(dnd.consentBinding,{tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference});
-   if(consentUntil!==null)dndUntil=await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
+   const scope={tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference};
+   consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope);
+   if(consentUntil!==null)localDndUntil=await firstPartyDndExpiry(control,dnd.crmDb,scope);
+   if(localDndUntil!==null)carrierDndUntil=await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
   }
-  const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(dndUntil)&&Math.min(consentUntil,dndUntil)>Date.now());
+  const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(localDndUntil)&&
+   Number.isSafeInteger(carrierDndUntil)&&Math.min(consentUntil,localDndUntil,carrierDndUntil)>Date.now());
   const gate=commercial?await campaignDispatchInterlock(control):{paused:false,providerBlocked:false};
   if(gate.providerBlocked){
    const stopped=await control.prepare("UPDATE scripted_phone_pilots SET phase='rejected' WHERE id=? AND phase='requested' AND provider_request_id IS NULL AND provider_call_id IS NULL").bind(id).run();
