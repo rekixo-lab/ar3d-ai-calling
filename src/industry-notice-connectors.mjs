@@ -3,6 +3,7 @@
 // recheck live eligibility and atomically claim any sensitive utterance.
 import {INDUSTRY_NOTICE_CONTRACTS,validIndustryNoticeScope,verifyIndustryNoticeRecord,buildVerifiedIndustryNotice} from './industry-verified-notice.mjs';
 import {readBoundedBytes} from './scripted-speech.mjs';
+import {readRegistryRows} from './private-secret-registry.mjs';
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
 const key=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)&&!/^0{64}$/.test(x);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
@@ -12,11 +13,9 @@ const recordURL='https://industry-record.internal/v1/approved-notice';
 const identityURL='https://industry-identity.internal/v1/recipient-proof';
 // Worker secret only. Reject reused signer keys across both issuers and all tenants.
 function registry(env){
- const raw=env.AR3D_NOTICE_ISSUER_KEYS_JSON;
- if(typeof raw!=='string'||!raw.length||raw.length>65536||new TextEncoder().encode(raw).length>65536)return null;
+ const rows=readRegistryRows(env,'AR3D_NOTICE_ISSUER_KEYS_JSON');
+ if(!rows)return null;
  try{
-  const rows=JSON.parse(raw);
-  if(!Array.isArray(rows)||!rows.length||rows.length>200)return null;
   const seen=new Set(),tenants=new Map();
   for(const row of rows){
    if(!exact(row,['tenantId','identityKeyHex','recordKeyHex'])||!uuid(row.tenantId)||
@@ -29,6 +28,7 @@ function registry(env){
   return tenants;
  }catch{return null}
 }
+export const noticeIssuerRegistryConfigured=env=>!!registry(env);
 function bindings(env){
  const record=env.INDUSTRY_NOTICE_RECORD_SERVICE,identity=env.INDUSTRY_NOTICE_IDENTITY_SERVICE;
  return {record:typeof record?.fetch==='function'?record:null,identity:typeof identity?.fetch==='function'?identity:null};

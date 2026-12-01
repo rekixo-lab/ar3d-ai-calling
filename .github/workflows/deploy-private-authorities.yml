@@ -1,0 +1,87 @@
+name: Deploy private production authorities
+
+on:
+  workflow_dispatch:
+    inputs:
+      services:
+        description: Private production services to deploy
+        required: true
+        type: choice
+        options:
+          - calling-authorities
+          - notice-issuers
+          - gst-irp
+          - all
+      authority_reviewed:
+        description: Confirm independently verified provider contracts, permissions and credentials
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ar3d-calling-private-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-private:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - name: Require explicit operator review
+        env:
+          AUTHORITY_REVIEWED: ${{ inputs.authority_reviewed }}
+        run: |
+          set -euo pipefail
+          test "$AUTHORITY_REVIEWED" = true || { echo "::error::Independent production authority review required."; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate every selected private Worker configuration and secret
+        env:
+          SELECTED_GROUP: ${{ inputs.services }}
+          AR3D_PRIVATE_CONSENT_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_CONSENT_SECRETS_JSON }}
+          AR3D_PRIVATE_DND_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_DND_SECRETS_JSON }}
+          AR3D_PRIVATE_NOTICE_RECORD_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_NOTICE_RECORD_SECRETS_JSON }}
+          AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON }}
+          AR3D_PRIVATE_GST_IRP_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_GST_IRP_SECRETS_JSON }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 0700 "$RUNNER_TEMP/ar3d-private-authority-deploy"
+          node scripts/prepare-private-worker-deploy.mjs "$SELECTED_GROUP" "$RUNNER_TEMP/ar3d-private-authority-deploy"
+      - name: Deploy only the selected private production Workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$CLOUDFLARE_API_TOKEN"
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ ]]
+          PRIVATE_DIR="$RUNNER_TEMP/ar3d-private-authority-deploy"
+          while IFS= read -r kind; do
+            case "$kind" in
+              consent|dnd|notice-record|notice-identity|gst-irp) ;;
+              *) exit 1 ;;
+            esac
+            if ! npx --yes wrangler@4.169.0 deploy --config "deploy/private-$kind.jsonc" --secrets-file "$PRIVATE_DIR/$kind.json" >"$PRIVATE_DIR/deploy.log" 2>&1; then
+              echo "::error::Private deployment failed for ar3d-calling-$kind. Inspect the Cloudflare deployment dashboard. Earlier selected Workers may have deployed."
+              exit 1
+            fi
+            if ! npx --yes wrangler@4.169.0 deployments status --config "deploy/private-$kind.jsonc" --json >"$PRIVATE_DIR/status.json" 2>"$PRIVATE_DIR/status.log"; then
+              echo "::error::Private deployment status not confirmed for ar3d-calling-$kind."
+              exit 1
+            fi
+            echo "Deployed private Worker: ar3d-calling-$kind" >> "$GITHUB_STEP_SUMMARY"
+            rm -f "$PRIVATE_DIR/$kind.json" "$PRIVATE_DIR/deploy.log" "$PRIVATE_DIR/status.json" "$PRIVATE_DIR/status.log"
+          done < "$PRIVATE_DIR/plan.txt"
+          echo "Provider acceptance and main binding readiness are independent operator checks. No readiness flag was changed." >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove temporary secrets and private command output
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/ar3d-private-authority-deploy"
