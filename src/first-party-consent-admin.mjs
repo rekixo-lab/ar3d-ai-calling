@@ -39,7 +39,7 @@ async function reviewClaim(req,env,user,claimId,now){
  const tenant=await sharedTenant(env,d.tenantId);
  if(!tenant)return fail('tenant unavailable',404);
  const db=resolveCrmDb(env,tenant),tid=tenant.tenant_id,at=new Date(now).toISOString();
- const claim=await db.prepare(\`SELECT c.*,l.mobile_e164 AS currentMobile,l.consent_status AS consentStatus,
+ const claim=await db.prepare(`SELECT c.*,l.mobile_e164 AS currentMobile,l.consent_status AS consentStatus,
    l.dnd_status AS dndStatus,
    EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=c.tenant_id AND o.lead_id=c.lead_id) AS optedOut,
    EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=c.tenant_id
@@ -48,7 +48,7 @@ async function reviewClaim(req,env,user,claimId,now){
      AND ((n.purpose_code=c.purpose_code AND n.submitted_at>=c.submitted_at)
        OR (n.declared_status='no' AND n.submitted_at>=c.submitted_at))) AS superseded
   FROM lead_consent_claims c JOIN leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id
-  WHERE c.tenant_id=? AND c.id=? LIMIT 1\`).bind(tid,claimId).first();
+  WHERE c.tenant_id=? AND c.id=? LIMIT 1`).bind(tid,claimId).first();
  if(!claim)return fail('consent claim not found',404);
  if(claim.review_status!=='pending')return fail('consent claim already reviewed',409);
  if(d.decision==='approve'){
@@ -65,11 +65,11 @@ async function reviewClaim(req,env,user,claimId,now){
  }
  const next=d.decision==='approve'?'approved':'rejected';
  const result=await db.batch([
-  db.prepare(\`UPDATE lead_consent_claims SET review_status=?,reviewed_by=?,reviewed_at=?,review_reason=?
-   WHERE tenant_id=? AND id=? AND review_status='pending'\`)
+  db.prepare(`UPDATE lead_consent_claims SET review_status=?,reviewed_by=?,reviewed_at=?,review_reason=?
+   WHERE tenant_id=? AND id=? AND review_status='pending'`)
    .bind(next,user.id,at,d.decision==='reject'?reason.trim():null,tid,claimId),
-  db.prepare(\`INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at)
-   VALUES(?,?,'human:'||?,?,?,?)\`)
+  db.prepare(`INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at)
+   VALUES(?,?,'human:'||?,?,?,?)`)
    .bind(tid,crypto.randomUUID(),user.id,d.decision==='approve'?'consent_claim.approved':'consent_claim.rejected',claimId,at)
  ]);
  if(Number(result[0]?.meta?.changes||0)!==1)return fail('consent claim changed; refresh the review queue',409);
@@ -93,8 +93,8 @@ async function globalDnd(req,env,user,now){
     !mobile(d.mobile)||d.reason!==undefined&&(typeof d.reason!=='string'||d.reason.length>500||/[\u0000-\u001f]/u.test(d.reason)))
   return fail('invalid global suppression request');
  const at=new Date(now).toISOString();
- const result=await env.CONTROL_DB.prepare(\`INSERT OR IGNORE INTO global_call_suppressions
-  (mobile_e164,source,reason,actor,created_at) VALUES(?,'operator_action',?,?,?)\`)
+ const result=await env.CONTROL_DB.prepare(`INSERT OR IGNORE INTO global_call_suppressions
+  (mobile_e164,source,reason,actor,created_at) VALUES(?,'operator_action',?,?,?)`)
   .bind(d.mobile,d.reason?.trim()||'Super Admin suppression',user.id,at).run();
  return json({blocked:true,created:Number(result.meta?.changes||0)===1,
   notice:'This number is blocked across every AR3D client. This endpoint cannot remove a global suppression.'},Number(result.meta?.changes||0)===1?201:200);
