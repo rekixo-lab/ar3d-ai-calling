@@ -55,10 +55,11 @@ export async function selectGroundedReply({env,config,transcript,scope,authorize
  const policy=semanticFundingConfig(env),request=groundedReplyRequest(config,transcript);
  if(!policy||now>=policy.until||!request||typeof authorize!=='function'||
   !Number.isSafeInteger(timeoutMs)||timeoutMs<250||timeoutMs>2500)return null;
+ const started=Date.now(),clock=()=>now+Math.max(0,Date.now()-started);
  let attempted=false;
  try{
-  if(!await authorize()||!await claim(env.CONTROL_DB,scope,policy,enc.encode(request.body).length,now))return null;
-  if(!await authorize())return null;
+  if(!await authorize()||clock()>=policy.until||!await claim(env.CONTROL_DB,scope,policy,enc.encode(request.body).length,clock()))return null;
+  if(!await authorize()||clock()>=policy.until)return null;
   const controller=new AbortController();let timeout;
   try{
    return await Promise.race([

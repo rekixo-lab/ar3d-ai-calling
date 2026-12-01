@@ -40,7 +40,8 @@ export function buildPlivoReadinessSnapshot(env){
     typeof env?.RECORDINGS?.head==='function','Private R2 recording/prompt binding exists'],
   ['customerDispatchSwitch',env?.AR3D_SCRIPTED_CAMPAIGNS_ENABLED==='enabled','Customer campaign switch is enabled']
  ].map(([id,present,label])=>({id,configured:Boolean(present),label}));
- const groundedVoiceRepliesReady=!!semanticFundingConfig(env||{})&&typeof env?.SARVAM_API_KEY==='string'&&Boolean(env.SARVAM_API_KEY.trim())&&
+ const semantic=semanticFundingConfig(env||{}),semanticFundingReady=!!semantic&&semantic.until>Date.now();
+ const groundedVoiceRepliesReady=semanticFundingReady&&typeof env?.SARVAM_API_KEY==='string'&&Boolean(env.SARVAM_API_KEY.trim())&&
   env?.AR3D_CAMPAIGN_SARVAM_DISCLOSURE==='approved'&&
   ((env?.AR3D_FUNDED_CAMPAIGN_DISPATCH==='approved'||resolvedFunding(env)?.source==='manual_balance')&&fundingCap(env)!==null&&moneyBudgetConfig(env)!==null);
  const engineering=[
@@ -70,7 +71,7 @@ export function buildPlivoReadinessSnapshot(env){
   boundedCustomRealtimeImplemented:true,
   customRealtime:{maxConfiguredSeconds:behaviorRealtimePolicy(env).maxSeconds,callingSwitchConfigured:behaviorCallsEnabled(env),liveAudioVerified:false,liveStaffTransferImplemented:true,liveStaffTransferConfigured:liveHandoffConfigured(env),liveStaffTransferVerified:false},
   billing:{gateway:'Razorpay',credentialsSyntacticallyConfigured:razorpayRecoveryConfigured(env),newCheckoutEnabled:razorpayCheckoutAvailable(env),recurringCheckoutConfigured:razorpayCheckoutAvailable(env)&&env.AR3D_RAZORPAY_SUBSCRIPTIONS_ENABLED==='true',automaticRefundRecoveryConfigured:env.AR3D_RAZORPAY_REFUND_RECOVERY_ENABLED==='true',recoveryQueueConfigured:typeof env.BEHAVIOR_TICKS?.send==='function',gstNumberingSwitchConfigured:env.AR3D_GST_DOCUMENTS_ENABLED==='true',merchantSettlementVerified:false,liveRenewalVerified:false,statutoryIssuanceVerified:false,gstIrpRegistrationImplemented:true,gstIrpConfigured:!!gstIrpConfig(env||{})},
-  commercialControls:{semanticSelectionImplemented:true,semanticFundingConfigured:!!semanticFundingConfig(env||{}),groundedVoiceRepliesImplemented:true,groundedVoiceRepliesReady,privateRecordIssuerAdapterImplemented:true,privateIdentityIssuerAdapterImplemented:true,consentIssuerBindingConfigured:typeof env?.CALLING_CONSENT_SERVICE?.fetch==='function',privateIssuerBindingsConfigured:typeof env?.INDUSTRY_NOTICE_RECORD_SERVICE?.fetch==='function'&&typeof env?.INDUSTRY_NOTICE_IDENTITY_SERVICE?.fetch==='function',privateIssuerKeyRegistryPresent:noticeIssuerRegistryConfigured(env),carrierDndBindingConfigured:typeof env?.CALLING_DND_SERVICE?.fetch==='function',strictPairedRestoreImplemented:true,productionBackupVerified:false,independentSecurityReviewVerified:false},
+  commercialControls:{semanticSelectionImplemented:true,semanticFundingConfigured:semanticFundingReady,groundedVoiceRepliesImplemented:true,groundedVoiceRepliesReady,privateRecordIssuerAdapterImplemented:true,privateIdentityIssuerAdapterImplemented:true,consentIssuerBindingConfigured:typeof env?.CALLING_CONSENT_SERVICE?.fetch==='function',privateIssuerBindingsConfigured:typeof env?.INDUSTRY_NOTICE_RECORD_SERVICE?.fetch==='function'&&typeof env?.INDUSTRY_NOTICE_IDENTITY_SERVICE?.fetch==='function',privateIssuerKeyRegistryPresent:noticeIssuerRegistryConfigured(env),carrierDndBindingConfigured:typeof env?.CALLING_DND_SERVICE?.fetch==='function',strictPairedRestoreImplemented:true,productionBackupVerified:false,independentSecurityReviewVerified:false},
   approvedLocalCallerBinding:env?.AR3D_PLIVO_CALLER_NUMBER==='+918065491333',
   productionOriginMatched:env?.AR3D_SCRIPTED_PILOT_ORIGIN==='https://aicalling.ar3dstudio.in',
   credentialsValidatedWithProvider:false,

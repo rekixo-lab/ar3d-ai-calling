@@ -154,6 +154,10 @@ test('grounded natural voice readiness requires a distinct model key, reviewed s
  assert.equal(productionSetupActions(report).find(x=>x.id==='semantic_faq').ready,true);
  assert.equal(buildPlivoReadinessSnapshot({...env,SARVAM_CONVERSATION_API_KEY:env.SARVAM_API_KEY}).commercialControls.groundedVoiceRepliesReady,false);
  assert.equal(buildPlivoReadinessSnapshot({...env,AR3D_SEMANTIC_CONVERSATION_ENABLED:'disabled'}).commercialControls.groundedVoiceRepliesReady,false);
+ const expired=buildPlivoReadinessSnapshot({...env,AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL:new Date(now-1000).toISOString()});
+ assert.equal(expired.commercialControls.groundedVoiceRepliesReady,false);
+ assert.equal(expired.commercialControls.semanticFundingConfigured,false);
+ assert.equal(productionSetupActions(expired).find(x=>x.id==='semantic_faq').ready,false);
  assert.equal(report.canClaimProductionReady,false,'grounded replies never imply telecom, KYC or live acceptance');
 });
 

@@ -35,3 +35,12 @@ test('redirects, non-JSON, malformed and oversized DND responses fail closed',as
  for(const response of responses)
   assert.equal(await providerAllowsCall({fetch:async()=>response},scope),false);
 });
+
+test('redirected successful response is not carrier clearance',async()=>{
+ const binding={async fetch(req){
+  const response=await service({}).fetch(req);
+  Object.defineProperty(response,'redirected',{value:true});
+  return response;
+ }};
+ assert.equal(await providerAllowsCall(binding,scope),false);
+});

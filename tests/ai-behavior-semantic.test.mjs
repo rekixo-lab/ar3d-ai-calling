@@ -170,3 +170,20 @@ test('semantic and grounded model requests reject caller-specific unknown vocabu
  }
  assert.ok(semanticRequest(config,'What can you tell about the showroom?'));
 });
+
+test('semantic funding must remain current after asynchronous authorization and claim',async()=>{
+ for(const select of [selectSemanticQuestion,selectGroundedReply]){
+  const cfg=select===selectSemanticQuestion?config:groundedConfig;
+  const expires={...env,AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL:new Date(now+5).toISOString()};
+  let calls=0,claims=0;
+  const opts={env:expires,config:cfg,transcript,scope,now,fetcher:async()=>{calls++;throw Error('unexpected paid request')}};
+  const delayed=async()=>{await new Promise(resolve=>setTimeout(resolve,25));return true};
+  assert.equal(await select({...opts,authorize:delayed,claim:async()=>{claims++;return true}}),null);
+  assert.equal(claims,0);
+  const laterExpiry={...env,AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL:new Date(now+100).toISOString()};
+  let checks=0;
+  assert.equal(await select({...opts,env:laterExpiry,authorize:async()=>{checks++;if(checks===2)await new Promise(resolve=>setTimeout(resolve,120));return true},claim:async()=>{claims++;return true}}),null);
+  assert.ok(checks>=1);
+  assert.equal(calls,0);
+ }
+});
