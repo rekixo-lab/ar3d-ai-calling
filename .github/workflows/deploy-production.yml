@@ -62,6 +62,19 @@ jobs:
       # Green Node/Python CI must finish BEFORE any remote write. This step
       # verifies both D1 identities + private R2 bucket and writes a non-committed
       # Wrangler config. Main pushes choose auto; manual operations remain for recovery.
+      - name: Require verified consent and carrier DND bindings before production publish
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]; then
+            echo "::error::Production publish blocked: independent consent verifier binding is not ready."
+            exit 1
+          fi
+          if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]; then
+            echo "::error::Production publish blocked: carrier DND suppression binding is not ready."
+            exit 1
+          fi
       - name: Plan isolated main operation; verify both D1 and R2 identities
         id: schema
         env:
