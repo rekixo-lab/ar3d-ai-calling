@@ -159,8 +159,8 @@ export async function handleIndustryCampaigns(req,env,user,{now=Date.now()}={}){
   if(clear&&!isAdmin)return fail('current_super_admin_mfa_required',403);
   if(!uuid(data.leadId)||!Number.isSafeInteger(data.baseRevision)||data.baseRevision<0||data.baseRevision>=1000||
     (!clear&&!revoke))return fail('invalid_industry_review');
-  if(clear&&(!exact(data,['tenantId','leadId','baseRevision','decision','consentReference','dndReference','expiresAt','reviewTarget','acknowledgeGuardianAndPurpose'])||
-    data.acknowledgeGuardianAndPurpose!==true||typeof data.reviewTarget!=='string'||!/^[a-f0-9]{64}$/.test(data.reviewTarget)||!text(data.consentReference,4,160)||!text(data.dndReference,4,160)||
+  if(clear&&(!exact(data,['tenantId','leadId','baseRevision','decision','dndReference','expiresAt','reviewTarget','acknowledgeGuardianAndPurpose'])||
+    data.acknowledgeGuardianAndPurpose!==true||typeof data.reviewTarget!=='string'||!/^[a-f0-9]{64}$/.test(data.reviewTarget)||!text(data.dndReference,4,160)||
     typeof data.expiresAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(data.expiresAt)||
     !Number.isFinite(Date.parse(data.expiresAt))||iso(Date.parse(data.expiresAt))!==data.expiresAt||Date.parse(data.expiresAt)<=now||Date.parse(data.expiresAt)>now+90*86400000))
    return fail('invalid_industry_clearance');
@@ -172,6 +172,19 @@ export async function handleIndustryCampaigns(req,env,user,{now=Date.now()}={}){
    const {r}=await reviewedLaunch(env.CONTROL_DB,tid,campaign.launch_request_id);
    if(r.snapshot_id!==campaign.snapshot_id||r.graph_sha256!==campaign.graph_sha256)return fail('industry_configuration_integrity',409);
   }
+  let consentReference=null;
+  if(clear){
+   const claim=await db.prepare(`SELECT c.evidence_reference AS reference
+    FROM lead_consent_claims c JOIN leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id
+    WHERE c.tenant_id=? AND c.lead_id=? AND c.destination=l.mobile_e164 AND c.destination=?
+     AND c.purpose_code=? AND c.declared_status='yes' AND c.review_status='approved'
+     AND (c.expires_at IS NULL OR c.expires_at>?)
+     AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)
+    ORDER BY c.reviewed_at DESC,c.id DESC LIMIT 1`)
+    .bind(tid,data.leadId,target.mobile_e164,campaign.purpose,iso(now)).first();
+   if(!text(claim?.reference,4,160))return fail('first_party_consent_claim_not_approved_for_purpose',409);
+   consentReference=claim.reference;
+  }
   const result=await db.batch([
    db.prepare(`INSERT INTO industry_recipient_reviews(tenant_id,campaign_id,lead_id,revision,decision,destination,lead_updated_at,consent_ref,dnd_ref,expires_at,reason,reviewed_by,reviewed_at)
     SELECT a.tenant_id,a.campaign_id,a.lead_id,?+1,?,CASE WHEN ? THEN l.mobile_e164 ELSE NULL END,CASE WHEN ? THEN l.updated_at ELSE NULL END,?,?,?,?,?,?
@@ -179,7 +192,7 @@ export async function handleIndustryCampaigns(req,env,user,{now=Date.now()}={}){
     WHERE a.tenant_id=? AND a.campaign_id=? AND a.lead_id=? AND c.archived_at IS NULL
     AND COALESCE((SELECT MAX(v.revision) FROM industry_recipient_reviews v WHERE v.tenant_id=a.tenant_id AND v.campaign_id=a.campaign_id AND v.lead_id=a.lead_id),0)=?
     AND (?=0 OR (l.updated_at=? AND l.mobile_e164=? AND NOT ${suppressed} AND l.mobile_e164 GLOB '+91[6-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'))`)
-    .bind(data.baseRevision,data.decision,+clear,+clear,clear?data.consentReference.trim():null,clear?data.dndReference.trim():null,clear?data.expiresAt:null,revoke?data.reason.trim():null,user.id,at,tid,campaign.id,data.leadId,data.baseRevision,+clear,target?.updated_at??null,target?.mobile_e164??null),
+    .bind(data.baseRevision,data.decision,+clear,+clear,clear?consentReference:null,clear?data.dndReference.trim():null,clear?data.expiresAt:null,revoke?data.reason.trim():null,user.id,at,tid,campaign.id,data.leadId,data.baseRevision,+clear,target?.updated_at??null,target?.mobile_e164??null),
    audit(db,tid,user,'industry.recipient_'+data.decision,data.leadId,at,true)
   ]);
   return result[0]?.meta?.changes===1?reply({revision:data.baseRevision+1,decision:data.decision,dispatchReady:false}):fail('industry_recipient_changed_or_suppressed',409);
