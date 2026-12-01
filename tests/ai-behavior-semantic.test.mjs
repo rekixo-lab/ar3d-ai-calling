@@ -95,6 +95,21 @@ test('grounded reply rejects new facts, private values, unsupported indices and 
   authorize:async()=>true,claim:async()=>true,fetcher:make({kind:'answer',index:0,answer:'The showroom is at 10 Market Road.'})});
  assert.equal(blocked,null);
 });
+test('grounded paraphrases cannot drop negation or restrictive qualifiers from the approved answer',async()=>{
+ const cases=[
+  {question:'When is the showroom open?',answer:'The showroom is open only on weekdays.',transcript:'When is the showroom open?',paraphrase:'The showroom is open on weekdays.'},
+  {question:'Is the showroom open on Sunday?',answer:'The showroom is not open on Sunday.',transcript:'Is the showroom open on Sunday?',paraphrase:'The showroom is open on Sunday.'}
+ ];
+ for(const item of cases){
+  const c={...groundedConfig,faq:[{question:item.question,answer:item.answer,retrievalVersion:3}]};
+  const result=await selectGroundedReply({env,config:c,transcript:item.transcript,scope,now,
+   authorize:async()=>true,claim:async()=>true,
+   fetcher:async()=>Response.json({model:'sarvam-105b-conversations',usage:{prompt_tokens:20,completion_tokens:8,total_tokens:28},
+    choices:[{finish_reason:'stop',message:{content:JSON.stringify({kind:'answer',index:0,answer:item.paraphrase})}}]})});
+  assert.equal(result.kind,'unknown',item.answer);
+ }
+});
+
 test('grounded reply falls back to exact approved audio and records unknown usage when generation or TTS cannot be trusted',async()=>{
  const noUsage=await selectGroundedReply({env,config:groundedConfig,transcript:groundedTranscript,scope,now,
   authorize:async()=>true,claim:async()=>true,
