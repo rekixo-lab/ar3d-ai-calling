@@ -17,27 +17,28 @@ export async function providerAllowsConsent(binding,scope,{now=Date.now()}={}){
     !uuid(scope.tenantId)||!uuid(scope.leadId)||!mobile(scope.destination)||
     !purpose(scope.purpose)||!reference(scope.consentReference)||
     !Number.isSafeInteger(now)||now<0)return false;
- const nonce=crypto.randomUUID();
+ const nonce=crypto.randomUUID(),started=Date.now();
  try{
   const response=await binding.fetch(new Request('https://calling-consent.internal/v1/check',{
    method:'POST',redirect:'manual',signal:AbortSignal.timeout(3000),
    headers:{'Content-Type':'application/json','Accept':'application/json','Cache-Control':'no-store'},
    body:JSON.stringify({version:1,...scope,nonce})
   }));
-  if(!(response instanceof Response)||response.status!==200||
+  if(!(response instanceof Response)||response.status!==200||response.redirected||
      response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json'){
    try{await response?.body?.cancel()}catch{}
    return false;
   }
   const proof=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(response,4096)));
-  return exact(proof,['version','audience','tenantId','leadId','destination','purpose','consentReference',
+  const observed=now+Math.max(0,Date.now()-started);
+  return Number.isSafeInteger(observed)&&exact(proof,['version','audience','tenantId','leadId','destination','purpose','consentReference',
    'nonce','decision','evidenceSha256','consentRecordedAt','expiresAt'])&&
    proof.version===1&&proof.audience==='ar3d_calling_consent'&&proof.decision==='allowed'&&
    proof.tenantId===scope.tenantId&&proof.leadId===scope.leadId&&
    proof.destination===scope.destination&&proof.purpose===scope.purpose&&
    proof.consentReference===scope.consentReference&&proof.nonce===nonce&&
    typeof proof.evidenceSha256==='string'&&/^[a-f0-9]{64}$/.test(proof.evidenceSha256)&&
-   Number.isSafeInteger(proof.consentRecordedAt)&&proof.consentRecordedAt>0&&proof.consentRecordedAt<=now&&
-   Number.isSafeInteger(proof.expiresAt)&&proof.expiresAt>now&&proof.expiresAt<=now+60000;
+   Number.isSafeInteger(proof.consentRecordedAt)&&proof.consentRecordedAt>0&&proof.consentRecordedAt<=observed&&
+   Number.isSafeInteger(proof.expiresAt)&&proof.expiresAt>observed&&proof.expiresAt<=observed+60000;
  }catch{return false}
 }

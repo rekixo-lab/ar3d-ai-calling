@@ -18,7 +18,7 @@ export async function providerAllowsCall(binding,scope){
    headers:{'Content-Type':'application/json','Accept':'application/json','Cache-Control':'no-store'},
    body:JSON.stringify({...scope,nonce})
   }));
-  if(!(response instanceof Response)||response.status!==200||
+  if(!(response instanceof Response)||response.status!==200||response.redirected||
      response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json'){
    try{await response?.body?.cancel()}catch{}
    return false;

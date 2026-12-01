@@ -24,3 +24,21 @@ test('invalid or expanded scope never contacts consent issuer',async()=>{
   assert.equal(await providerAllowsConsent(binding,invalid),false);
  assert.equal(calls,0);
 });
+
+test('consent proof expiring while the service response is in flight is rejected',async()=>{
+ const now=Date.now();
+ const binding={async fetch(req){
+  const body=await req.json();
+  await new Promise(resolve=>setTimeout(resolve,25));
+  return Response.json({version:1,audience:'ar3d_calling_consent',...body,decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:now-1000,expiresAt:now+1});
+ }};
+ assert.equal(await providerAllowsConsent(binding,scope,{now}),false);
+});
+test('redirected successful response is not independent consent evidence',async()=>{
+ const binding={async fetch(req){
+  const response=await service({}).fetch(req);
+  Object.defineProperty(response,'redirected',{value:true});
+  return response;
+ }};
+ assert.equal(await providerAllowsConsent(binding,scope),false);
+});

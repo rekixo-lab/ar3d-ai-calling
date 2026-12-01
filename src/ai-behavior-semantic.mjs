@@ -36,10 +36,11 @@ function tokenUsage(value){
 export async function selectSemanticQuestion({env,config,transcript,scope,authorize,claim=claimSemanticRequest,fetcher=fetch,now=Date.now()}){
  const policy=semanticFundingConfig(env),request=semanticRequest(config,transcript);
  if(!policy||now>=policy.until||!request||typeof authorize!=='function')return null;
+ const started=Date.now(),clock=()=>now+Math.max(0,Date.now()-started);
  let attempted=false;
  try{
-  if(!await authorize()||!await claim(env.CONTROL_DB,scope,policy,enc.encode(request.body).length,now))return null;
-  if(!await authorize())return null;
+  if(!await authorize()||clock()>=policy.until||!await claim(env.CONTROL_DB,scope,policy,enc.encode(request.body).length,clock()))return null;
+  if(!await authorize()||clock()>=policy.until)return null;
   const controller=new AbortController();
   let timeout;
   try{
