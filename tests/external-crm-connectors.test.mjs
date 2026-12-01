@@ -237,7 +237,7 @@ test('suspended tenant cannot export lead data even when a verified connector wa
   await json(await send(f,client,'POST',{action:'test'}),200);
   await json(await send(f,client,'POST',{action:'enable',confirmDataTransfer:true}),200);
   await json(await send(f,client,'POST',{action:'backfill',confirmDataTransfer:true,limit:50}),200);
-  f.c.db.prepare("UPDATE tenants SET status='suspended' WHERE id=?").run(tid);
+  f.c.db.prepare("UPDATE tenants SET suspended_from_status=status,status='suspended' WHERE id=?").run(tid);
   let calls=0;
   const result=await runExternalCrmSync(f.env,{now:Date.now()+2000,fetcher:async()=>{calls++;throw Error('must not send')}});
   assert.equal(calls,0);assert.equal(result.suppressed,1);
