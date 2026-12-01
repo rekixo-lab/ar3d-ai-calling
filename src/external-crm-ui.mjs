@@ -70,6 +70,7 @@ function externalCrmConnectorPanel(tenantId,content,role){
   const c=result.connector;
   summary.replaceChildren();
   if(!c){
+   test.hidden=true;enable.hidden=true;disable.hidden=true;backfill.hidden=true;
    status.textContent='No external CRM connector configured.';
    summary.append(node('p',{class:'muted',text:'Configure a provider below. Sync remains off until a successful schema test and explicit enable action.'}));
   }else{
@@ -77,7 +78,7 @@ function externalCrmConnectorPanel(tenantId,content,role){
    summary.append(node('p',{class:'muted',text:'Last provider test: '+(c.testedAt||'Not tested')+' · Last successful sync: '+(c.lastSuccessAt||'Not yet synced')}),
     node('p',{class:'muted',text:'Selected fields: '+c.fields.join(', ')}),
     node('p',{class:'muted',text:'Outbox: '+Object.entries(result.outbox||{}).map(([k,v])=>k+' '+v).join(' · ')||'empty'}));
-   test.hidden=!editable;enable.hidden=!editable||c.state==='enabled';disable.hidden=!editable||c.state!=='enabled';
+   test.hidden=!editable;enable.hidden=!editable||c.state==='enabled'||c.testState!=='verified';disable.hidden=!editable||c.state!=='enabled';
    backfill.hidden=!editable||c.state!=='enabled';
   }
   if(!editable){configure.hidden=true;test.hidden=true;enable.hidden=true;disable.hidden=true;backfill.hidden=true}
