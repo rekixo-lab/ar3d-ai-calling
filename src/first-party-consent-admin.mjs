@@ -81,7 +81,7 @@ async function globalDnd(req,env,user,now){
  if(!await requireAdmin(env,user,now))return fail('current Super Admin MFA session required',403);
  if(req.method==='GET'){
   const url=new URL(req.url),mobileNumber=url.searchParams.get('mobile');
-  if([...url.searchParams.keys()].some(k=>k!=='mobile')||!mobile(mobileNumber))return fail('valid mobile query required');
+  if([...url.searchParams.keys()].some(k=>k!=='mobile')||url.searchParams.getAll('mobile').length!==1||!mobile(mobileNumber))return fail('valid mobile query required');
   const row=await env.CONTROL_DB.prepare('SELECT source,reason,actor,created_at AS createdAt FROM global_call_suppressions WHERE mobile_e164=? LIMIT 1').bind(mobileNumber).first();
   return json({blocked:!!row,...(row?{source:row.source,reason:row.reason,createdAt:row.createdAt}:{})});
  }
