@@ -862,7 +862,7 @@ test('semantic request allowance has immutable per-turn claim guard',async()=>{
 
 test('grounded semantic claim migration upgrades legacy caps and ready rejects the old trigger',()=>{
  const legacy=[
-  {name:'trg_ai_semantic_claim_insert',sql:"CREATE TRIGGER trg_ai_semantic_claim_insert BEFORE INSERT ON ai_semantic_request_claims WHEN (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE day_utc=NEW.day_utc)>=1000 OR NEW.turn<0 OR (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE session_id=NEW.session_id)>=2 BEGIN SELECT RAISE(ABORT,'deny'); END"},
+  {name:'trg_ai_semantic_claim_insert',sql:"CREATE TRIGGER trg_ai_semantic_claim_insert BEFORE INSERT ON ai_semantic_request_claims WHEN (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE day_utc=NEW.day_utc)>=1000 OR NEW.tenant_id IS NULL OR NEW.turn<0 OR (SELECT COUNT(*) FROM ai_semantic_request_claims WHERE session_id=NEW.session_id)>=2 BEGIN SELECT RAISE(ABORT,'deny'); END"},
   {name:'trg_ai_semantic_claim_update',sql:"CREATE TRIGGER trg_ai_semantic_claim_update BEFORE UPDATE ON ai_semantic_request_claims BEGIN SELECT RAISE(ABORT,'deny'); END"},
   {name:'trg_ai_semantic_claim_delete',sql:"CREATE TRIGGER trg_ai_semantic_claim_delete BEFORE DELETE ON ai_semantic_request_claims BEGIN SELECT RAISE(ABORT,'deny'); END"}
  ];
