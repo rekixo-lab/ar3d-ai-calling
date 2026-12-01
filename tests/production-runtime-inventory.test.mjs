@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {inspectRuntimeBindings,readRuntimeInventory,renderRuntimeInventory} from '../scripts/production-runtime-inventory.mjs';
+const credentials={account:'a'.repeat(32),token:'provider-secret-value',control:'control-private-id',crm:'crm-private-id'};
+const now=Date.parse('2026-01-01');
+const bindings=[
+ {name:'CONTROL_DB',type:'d1',database_id:credentials.control},
+ {name:'CRM_DB',type:'d1',id:credentials.crm},
+ {name:'RECORDINGS',type:'r2_bucket',bucket_name:'ar3d-calling-recordings'},
+ {name:'BEHAVIOR_TICKS',type:'queue',queue_name:'ar3d-calling-behavior'},
+ {name:'CALLING_CONSENT_SERVICE',type:'service',service:'ar3d-calling-consent'},
+ {name:'CALLING_DND_SERVICE',type:'service',service:'wrong-private-service'},
+ {name:'PLIVO_AUTH_TOKEN',type:'plain_text',text:'do-not-print-credential'},
+ {name:'SARVAM_API_KEY',type:'secret_text'},
+ {name:'AR3D_NOTICE_ISSUER_KEYS_JSON_01',type:'secret_text'},
+ {name:'AR3D_LIVE_HANDOFF_ENABLED',type:'plain_text',text:'approved'},
+ {name:'AR3D_GST_IRP_APPROVAL_UNTIL',type:'plain_text',text:'2025-01-01'},
+ {name:'AR3D_GST_DOCUMENT_APPROVAL_UNTIL',type:'secret_text'},
+ {name:'UNKNOWN_PRIVATE_NAME',type:'plain_text',text:'unknown-secret-value'}
+];
+test('fixed inventory distinguishes matching bindings, unsafe secrets, expiry and missing configuration',()=>{
+ const rows=inspectRuntimeBindings(bindings,credentials,now),status=Object.fromEntries(rows.map(r=>[r.name,r.status]));
+ assert.equal(status.CONTROL_DB,'target matched');
+ assert.equal(status.CRM_DB,'target matched');
+ assert.equal(status.CALLING_CONSENT_SERVICE,'target matched');
+ assert.equal(status.CALLING_DND_SERVICE,'target mismatch');
+ assert.equal(status.WHATSAPP_TICKS,'missing');
+ assert.equal(status.PLIVO_AUTH_TOKEN,'unsafe plaintext credential');
+ assert.equal(status.SARVAM_API_KEY,'secret present; value unverified');
+ assert.equal(status['AR3D_NOTICE_ISSUER_KEYS_JSON (or configured shards)'],'secret present; value unverified');
+ assert.equal(status.AR3D_LIVE_HANDOFF_ENABLED,'configured');
+ assert.equal(status.AR3D_GST_IRP_APPROVAL_UNTIL,'expired or invalid');
+ assert.equal(status.AR3D_GST_DOCUMENT_APPROVAL_UNTIL,'secret present; value unverified');
+ const report=renderRuntimeInventory(rows);
+ for(const privateValue of ['do-not-print-credential','wrong-private-service','control-private-id','UNKNOWN_PRIVATE_NAME','unknown-secret-value','provider-secret-value'])assert.ok(!report.includes(privateValue));
+});
+test('reject duplicate bindings and mismatched database identity',()=>{
+ assert.throws(()=>inspectRuntimeBindings([...bindings,bindings[0]],credentials,now),/settings_invalid/);
+ const rows=inspectRuntimeBindings([{...bindings[0],id:'another-private-id'}],credentials,now);
+ assert.equal(rows.find(r=>r.name==='CONTROL_DB').status,'target mismatch');
+});
+test('metadata request is fixed GET without redirects; errors never disclose provider payloads',async()=>{
+ let calls=0;
+ const rows=await readRuntimeInventory(credentials,{now,fetcher:async(url,options)=>{
+  calls++;
+  assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/'+credentials.account+'/workers/scripts/ar3d-ai-calling/settings');
+  assert.equal(options.method,'GET');assert.equal(options.redirect,'manual');
+  assert.equal(options.headers.Authorization,'Bearer '+credentials.token);
+  return Response.json({success:true,result:{bindings}});
+ }});
+ assert.equal(calls,1);assert.ok(rows.length>20);
+ for(const fetcher of [
+  async()=>Response.json({success:false,errors:[{message:'private-provider-error'}]}),
+  async()=>Response.json({success:true,result:{bindings:[bindings[0],bindings[0]]}}),
+  async()=>new Response('private-provider-error',{status:403}),
+  async()=>{throw Error('private-provider-error')}
+ ])await assert.rejects(()=>readRuntimeInventory(credentials,{fetcher}),e=>e.message.startsWith('Deployed Worker settings could not be verified')&&!e.message.includes('private-provider-error'));
+});
