@@ -101,6 +101,15 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
     for(const effect of j.resultDetails.effects||[])row.append(node('p',{class:'note',text:'Follow-up outcome: '+effect.replaceAll('_',' ')+'. Staff action may still be required.'}));
    }
    if(j.handoff)row.append(node('p',{class:'note',text:'Staff leg: '+j.handoff.state+(j.handoff.billedSeconds===null?' · charge not yet verified':' · '+j.handoff.billedSeconds+' billed seconds · '+j.handoff.connectedSeconds+' connected seconds')+'. A connected CDR alone does not prove a staff member answered.'}));
+   if(admin&&j.staffProviderEvidence){
+    const e=j.staffProviderEvidence,amount=(v,c)=>c+' '+(v/1000000).toFixed(6);
+    row.append(title('Separate staff-leg provider and wallet evidence','h4'),
+     node('p',{class:'muted',text:'Staff reservation ID: '+e.reservationId}),
+     node('p',{class:'muted',text:e.cdrVerified?'Matched child Plivo CDR; reported amount '+e.cdrReportedAmount+' (currency not verified)':'Matched staff CDR unavailable'}),
+     node('p',{class:'muted',text:e.clientSettlementVerified?'Verified separate wallet settlement: '+e.clientChargedSeconds+' seconds':e.unusedHoldReleased?'Verified unused staff reservation released':'Staff wallet closure not verified'+(e.holdState?' · hold '+e.holdState:'')}));
+    for(const [name,p] of [['Plivo',e.plivo],['Sarvam',e.sarvam]])if(p)row.append(node('p',{class:'muted',text:name+' · reserved '+amount(p.reservedMicros,p.currency)+' · '+(p.actualMicros===null?'actual expense not reconciled':'operator-reconciled '+amount(p.actualMicros,p.currency))}));
+    row.append(node('p',{class:'note',text:'Use the staff reservation ID in Provider cost reconciliation; do not attribute its expense to the original customer leg. No speech generation is performed on the staff leg; its minimal Sarvam reservation is not proof of actual charges. This report creates no charge.'}));
+   }
    if(j.followup){
     const task=j.followup,labels={callback:'Customer callback requested',staff_handoff:'Staff handoff requested — check staff leg evidence',human_review:'Human review required',review_not_interested:'Review not-interested outcome'};
     row.append(title('CRM follow-up task','h4'),node('p',{class:'note',text:(labels[task.kind]||task.kind)+' · '+task.state+(task.resolution?' · '+task.resolution:'')}));

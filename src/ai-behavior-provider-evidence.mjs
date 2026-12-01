@@ -32,3 +32,23 @@ export function behaviorProviderEvidence(j,row,accounting){
   speechUsageVerified:voice?.providerBillingVerified===true&&voice.recognizedAudioMs!==null,
   plivo:provider('plivo'),sarvam:provider('sarvam')};
 }
+
+export function staffProviderEvidence(j,row,accounting){
+ if(!uuid(j?.handoff_id))return null;
+ let sessionMatched=false;
+ try{parseBehaviorSession(j,row);sessionMatched=row.provider_call_id===j.handoff_primary_uuid&&row.id===j.session_id}catch{}
+ const receipt=!!(sessionMatched&&['receipt','settled'].includes(j.handoff_state)&&uuid(j.handoff_staff_uuid)&&j.handoff_staff_uuid!==j.handoff_primary_uuid&&
+  seconds(j.handoff_billed_seconds)&&j.handoff_billed_seconds<=60&&j.handoff_billed_seconds%30===0&&seconds(j.handoff_connected_seconds)&&j.handoff_connected_seconds<=j.handoff_billed_seconds&&
+  money(j.handoff_reported_amount)&&Number.isSafeInteger(j.handoff_verified_at)&&Number.isSafeInteger(row.hangup_at)&&j.handoff_verified_at>=row.hangup_at);
+ const a=accounting?.job_id===j.handoff_id&&accounting.reserved_seconds===60&&['held','settled','released'].includes(accounting.hold_state)?accounting:null;
+ const settled=!!(receipt&&j.handoff_state==='settled'&&a?.hold_state==='settled'&&a.charged_seconds===j.handoff_billed_seconds&&a.hold_evidence==='plivo-cdr:'+j.handoff_staff_uuid);
+ const released=!!(j.handoff_state==='released'&&a?.hold_state==='released'&&a.charged_seconds===0&&a.hold_evidence==='handoff-no-submission:'+j.handoff_id);
+ const provider=key=>{
+  if(!a||!currency(a[key+'_currency'])||!micros(a[key+'_micros'])||!a[key+'_micros'])return null;
+  const actual=settled&&a[key+'_actual_currency']===a[key+'_currency']&&micros(a[key+'_actual'])?a[key+'_actual']:null;
+  return {currency:a[key+'_currency'],reservedMicros:a[key+'_micros'],actualMicros:actual,state:actual===null?'unreconciled':'operator_reconciled'};
+ };
+ return {reservationId:j.handoff_id,cdrVerified:receipt,cdrReportedAmount:receipt?j.handoff_reported_amount:null,cdrCurrencyVerified:false,
+  clientSettlementVerified:settled,clientChargedSeconds:settled?a.charged_seconds:null,unusedHoldReleased:released,holdState:a?.hold_state||null,
+  plivo:provider('plivo'),sarvam:provider('sarvam'),speechGeneratedOnStaffLeg:false};
+}

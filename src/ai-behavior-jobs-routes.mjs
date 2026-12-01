@@ -10,7 +10,7 @@ import {assertCurrentPropertyKnowledge} from './ai-behavior-property-knowledge.m
 import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorVoiceEvidence} from './ai-behavior-jobs-common.mjs';
 import {behaviorDispatchConfig,behaviorDispatchReadiness} from './ai-behavior-dispatch.mjs';
 import {moneyBudgetConfig} from './provider-cost-reservations.mjs';
-import {readBehaviorAccountingRows,behaviorProviderEvidence} from './ai-behavior-provider-evidence.mjs';
+import {readBehaviorAccountingRows,behaviorProviderEvidence,staffProviderEvidence} from './ai-behavior-provider-evidence.mjs';
 const BASE='/v1/human/ai-behavior-jobs';
 const reply=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const err=(error,status=400)=>reply({error},status);
@@ -43,7 +43,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
   if(req.method==='GET'){
    const q=(url.searchParams.get('q')||'').trim(),offset=Number(url.searchParams.get('offset')||0);
    if(q.length>80||!Number.isSafeInteger(offset)||offset<0||offset>10000||[...url.searchParams].some(([k])=>!['tenantId','q','offset'].includes(k)||url.searchParams.getAll(k).length!==1))return err('invalid_behavior_job_query');
-   const jobs=await db.prepare("SELECT j.*,a.state AS handoff_state,a.billed_seconds AS handoff_billed_seconds,a.connected_seconds AS handoff_connected_seconds,f.kind AS followup_kind,f.state AS followup_state,f.created_at AS followup_created_at,f.closed_at AS followup_closed_at,f.resolution AS followup_resolution,CASE WHEN "+taskContactScope+" THEN 0 ELSE 1 END AS followup_contact_blocked FROM ai_behavior_call_jobs j LEFT JOIN ai_behavior_followups f ON f.tenant_id=j.tenant_id AND f.job_id=j.id LEFT JOIN ai_handoff_attempts a ON a.tenant_id=j.tenant_id AND a.job_id=j.id WHERE j.tenant_id=? ORDER BY j.reviewed_at DESC,j.id LIMIT 51 OFFSET ?").bind(tid,offset).all();
+   const jobs=await db.prepare("SELECT j.*,a.state AS handoff_state,a.billed_seconds AS handoff_billed_seconds,a.connected_seconds AS handoff_connected_seconds,a.id AS handoff_id,a.primary_uuid AS handoff_primary_uuid,a.staff_uuid AS handoff_staff_uuid,a.reported_amount AS handoff_reported_amount,a.verified_at AS handoff_verified_at,f.kind AS followup_kind,f.state AS followup_state,f.created_at AS followup_created_at,f.closed_at AS followup_closed_at,f.resolution AS followup_resolution,CASE WHEN "+taskContactScope+" THEN 0 ELSE 1 END AS followup_contact_blocked FROM ai_behavior_call_jobs j LEFT JOIN ai_behavior_followups f ON f.tenant_id=j.tenant_id AND f.job_id=j.id LEFT JOIN ai_handoff_attempts a ON a.tenant_id=j.tenant_id AND a.job_id=j.id WHERE j.tenant_id=? ORDER BY j.reviewed_at DESC,j.id LIMIT 51 OFFSET ?").bind(tid,offset).all();
    const versions=admin?await c.prepare("SELECT v.agent_id,v.revision,v.config_sha256,v.config_json FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tid).all():{results:[]};
    const leads=admin?await db.prepare("SELECT id,name,mobile_e164 FROM leads l WHERE tenant_id=? AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)) AND (instr(lower(COALESCE(name,'')),lower(?))>0 OR instr(mobile_e164,?)>0) ORDER BY updated_at DESC,id LIMIT 50").bind(tid,q,q).all():{results:[]};
    const readiness=await behaviorDispatchReadiness(env,{now}),ready=readiness.ready;
@@ -51,11 +51,14 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    const sessions=sessionIds.length?(await c.prepare('SELECT * FROM scripted_phone_pilots WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?))').bind(tid,JSON.stringify(sessionIds)).all()).results:[];
    const bySession=new Map(sessions.map(s=>[s.id,s]));
    // Admin-only provider money evidence, in one bounded tenant-scoped read.
-   const accounting=admin?await readBehaviorAccountingRows(c,tid,page.map(j=>j.id)):[];
-   const byJob=new Map(accounting.map(a=>[a.job_id,a]));
+   const [accounting,staffAccounting]=admin?await Promise.all([
+    readBehaviorAccountingRows(c,tid,page.map(j=>j.id)),
+    readBehaviorAccountingRows(c,tid,page.map(j=>j.handoff_id).filter(uuid))
+   ]):[[],[]];
+   const byJob=new Map(accounting.map(a=>[a.job_id,a])),byStaff=new Map(staffAccounting.map(a=>[a.job_id,a]));
    return reply({jobs:page.map(j=>{
     const row=bySession.get(j.session_id),item=view(j,behaviorVoiceEvidence(j,row));
-    return admin?{...item,providerEvidence:behaviorProviderEvidence(j,row,byJob.get(j.id))}:item;
+    return admin?{...item,providerEvidence:behaviorProviderEvidence(j,row,byJob.get(j.id)),staffProviderEvidence:staffProviderEvidence(j,row,byStaff.get(j.handoff_id))}:item;
    }),hasMore:jobs.results.length>50,carrierReady:!!ready,callingWindowOpen:ready?.windowOpen??false,
     ...(admin?{readiness:{reason:readiness.reason,callingHoursOpen:readiness.windowOpen,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,configuredSharedSlots:realtimeConcurrencyLimit(env),extendedCapacityConfigured:behaviorRealtimePolicy(env).extended,providerAccountLiveVerified:false}}:{}),
     versions:versions.results.map(v=>({id:v.agent_id,revision:v.revision,digest:v.config_sha256,name:JSON.parse(v.config_json).name,category:JSON.parse(v.config_json).category})),

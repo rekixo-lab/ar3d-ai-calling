@@ -74,6 +74,7 @@ test('operations report exposes only tenant aggregates, flags unknown provider o
   assert.equal(data.allCalling.totals.total,3);assert.equal(data.allCalling.totals.unknown,1);
   assert.equal(data.allCalling.byEngine.property.failed,1);assert.equal(data.allCalling.byEngine.custom.total,0);
   assert.equal(data.allCalling.byEngine.school.total,0);assert.equal(data.allCalling.openCustomFollowups,0);
+  assert.equal(data.allCalling.staffHandoffs.total,0);assert.equal(data.providerReview.staffLegsReviewDue,0);
   assert.equal(data.providerReview.needsManualReconciliation,true);
   assert.match(data.providerReview.notice,/No automatic retry/);
   assert.equal(data.recentActivity.simulatedCrmAutoSaves,1);

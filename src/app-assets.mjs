@@ -2660,12 +2660,14 @@ function operationsReportPanel(tenantId,content){
      node('p',{class:'muted',text:all.coverage==='shared_all_engines'?'All supported calling paths in this company. Settled records include unanswered calls; they do not prove successful conversations.':'Dedicated storage: only legacy property records are covered.'}),
      countChart('All calling · recorded workflow states',[['Awaiting review',totals.awaitingApproval],['Queued',totals.queued],['In flight',totals.inFlight],['Unknown',totals.unknown],['Settlement pending',totals.receiptPending+totals.releasePending],['Settled',totals.settled],['Legacy completed',totals.legacyCompleted],['Blocked / closed without call / failed',totals.blocked+totals.closedWithoutCall+totals.failed]]),
      ...Object.entries(all.byEngine).map(([key,v])=>node('p',{class:'muted',text:engineLabels[key]+': '+v.total+' records · '+v.closedRecords+' closed call records · '+v.unknown+' unknown · '+(v.receiptPending+v.releasePending)+' settlement / release pending'})),
-     node('p',{class:'muted',text:'Open Custom AI staff follow-ups: '+(all.openCustomFollowups??'not covered')}))]:[]),
+     node('p',{class:'muted',text:'Open Custom AI staff follow-ups: '+(all.openCustomFollowups??'not covered')}),
+     ...(all.staffHandoffs?[node('p',{class:'muted',text:'Separate staff legs: '+all.staffHandoffs.total+' attempts · '+all.staffHandoffs.settled+' wallet settled · '+all.staffHandoffs.released+' unused released · '+all.staffHandoffs.reviewDue+' awaiting recovery or review. These are not additional customer calls.'})]:[]))]:[]),
     node('section',{class:'chart-panel','aria-label':'Action required'},[
      title('Action required','h3'),
      actionNotice('Follow-ups already due',data.leadPipeline.dueFollowups),
      actionNotice('Unknown provider outcomes requiring manual review',totals?.unknown??jobs.unknown),
-     ...(totals?[actionNotice('Receipt or unused reservation awaiting closure',totals.receiptPending+totals.releasePending)]:[])
+     ...(totals?[actionNotice('Receipt or unused reservation awaiting closure',totals.receiptPending+totals.releasePending)]:[]),
+     ...(all?.staffHandoffs?[actionNotice('Staff leg recovery or review due',all.staffHandoffs.reviewDue),actionNotice('Staff leg opt-out persistence pending',all.staffHandoffs.optOutPending)]:[])
     ]),
     ...(data.deliveryHealth?[node('p',{role:'status',text:'WhatsApp due: '+data.deliveryHealth.overdueWhatsApp+
       (data.deliveryHealth.oldestDueAt?' · oldest due '+formatIst(data.deliveryHealth.oldestDueAt):'')+
