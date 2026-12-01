@@ -68,7 +68,7 @@ function seedClaim(f,{id=randomUUID(),declared='yes',purposeCode='property_infor
  reference='signed-consent-reference',submitted=at,review='approved',consentType='explicit',expires=null}={}){
  const captured=new Date(now-3600000).toISOString();
  f.r.db.prepare(`INSERT INTO lead_consent_claims
-  (tenant_id,id,lead_id,fixtureDestination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
    expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
   .run(tid,id,lead,fixtureDestination,declared,declared==='yes'?consentType:null,
@@ -81,14 +81,14 @@ function seedClaim(f,{id=randomUUID(),declared='yes',purposeCode='property_infor
 test('SQLite policy rejects a later pending claim and a later explicit No declaration',async()=>{
  const f=fixture();try{
   seedClaim(f);
-  assert.equal(await firstPartyConsentExpiry(f.env.CRM_DB,{tenantId:tid,leadId:lead,fixtureDestination,purpose:'property_information',consentReference:'signed-consent-reference'},{now}),now+60000);
+  assert.equal(await firstPartyConsentExpiry(f.env.CRM_DB,{tenantId:tid,leadId:lead,destination:fixtureDestination,purpose:'property_information',consentReference:'signed-consent-reference'},{now}),now+60000);
   seedClaim(f,{reference:'new-pending-consent',submitted:new Date(now+1000).toISOString(),review:'pending'});
-  assert.equal(await firstPartyConsentExpiry(f.env.CRM_DB,{tenantId:tid,leadId:lead,fixtureDestination,purpose:'property_information',consentReference:'signed-consent-reference'},{now}),null);
+  assert.equal(await firstPartyConsentExpiry(f.env.CRM_DB,{tenantId:tid,leadId:lead,destination:fixtureDestination,purpose:'property_information',consentReference:'signed-consent-reference'},{now}),null);
  }finally{f.close()}
  const g=fixture();try{
   seedClaim(g);
   seedClaim(g,{declared:'no',purposeCode:null,reference:null,submitted:new Date(now+1000).toISOString(),review:'pending'});
-  assert.equal(await firstPartyConsentExpiry(g.env.CRM_DB,{tenantId:tid,leadId:lead,fixtureDestination,purpose:'property_information',consentReference:'signed-consent-reference'},{now}),null);
+  assert.equal(await firstPartyConsentExpiry(g.env.CRM_DB,{tenantId:tid,leadId:lead,destination:fixtureDestination,purpose:'property_information',consentReference:'signed-consent-reference'},{now}),null);
  }finally{g.close()}
 });
 
@@ -105,10 +105,10 @@ test('global DND is append-only and customer erasure can remove consent evidence
   seedClaim(f);
   f.c.db.prepare(`INSERT INTO global_call_suppressions(mobile_e164,source,reason,actor,created_at)
    VALUES(?,'customer_request','Customer requested no further AR3D calls','test',?)`).run(fixtureDestination,at);
-  const exactScope={tenantId:tid,leadId:lead,fixtureDestination,purpose:'property_information',consentReference:'signed-consent-reference'};
+  const exactScope={tenantId:tid,leadId:lead,destination:fixtureDestination,purpose:'property_information',consentReference:'signed-consent-reference'};
   assert.equal(await firstPartyDndExpiry(f.env.CONTROL_DB,f.env.CRM_DB,exactScope,{now}),null);
-  assert.throws(()=>f.c.db.prepare('UPDATE global_call_suppressions SET reason=? WHERE mobile_e164=?').run('changed',destination),/append-only/);
-  assert.throws(()=>f.c.db.prepare('DELETE FROM global_call_suppressions WHERE mobile_e164=?').run(destination),/permanent/);
+  assert.throws(()=>f.c.db.prepare('UPDATE global_call_suppressions SET reason=? WHERE mobile_e164=?').run('changed',fixtureDestination),/append-only/);
+  assert.throws(()=>f.c.db.prepare('DELETE FROM global_call_suppressions WHERE mobile_e164=?').run(fixtureDestination),/permanent/);
   assert.throws(()=>f.r.db.prepare('DELETE FROM lead_consent_claims WHERE tenant_id=? AND lead_id=?').run(tid,lead),/immutable/);
   f.r.db.prepare(`INSERT INTO customer_erasure_receipts(tenant_id,lead_id,mobile_e164,case_ref,actor,erased_at)
    VALUES(?,?,?,?,?,?)`).run(tid,lead,fixtureDestination,'ERASURE-CASE-001','super-admin',at);
