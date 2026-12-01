@@ -907,6 +907,10 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
   const customConfig={...liveConfig,mode:'conversational',questions:[],
    faq:[{question:'Where is the showroom located?',answer:'The showroom is at 10 Market Road.',retrievalVersion:3}],
    voice:{...liveConfig.voice,semanticVersion:1,groundedRepliesVersion:1}};
+  const plan=await behaviorVoicePlan(customConfig);
+  const disclosure=plan.prompts.find(x=>x.id==='system_consent')?.text||'';
+  assert.match(disclosure,/स्वीकृत सार्वजनिक जानकारी/);
+  assert.match(disclosure,/इसी आवाज़ में सुनाएगा/);
   let modelRequests=0,ttsRequests=0;
   const fetcherOverride=async(url,options,{sarvam})=>{
    if(url.includes('/speech-to-text-realtime/ws?'))return {status:101,webSocket:sarvam};
