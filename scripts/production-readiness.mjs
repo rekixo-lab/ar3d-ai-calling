@@ -1,0 +1,81 @@
+// Production configuration inventory. Never print secret values, provider bodies,
+// database rows, customer data or exception messages. Presence is not acceptance.
+import {readFileSync,appendFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {getCredentials,inspectCloudflare,verifiedSchemaState} from './main-cloudflare.mjs';
+import {privateDeploymentSecrets,privateDeploymentPlan} from './prepare-private-worker-deploy.mjs';
+import {verifyPrivateWorkerServices} from './verify-private-worker-services.mjs';
+const kinds=['consent','dnd','notice-record','notice-identity','gst-irp'];
+const privateName=k=>'AR3D_PRIVATE_'+k.toUpperCase().replaceAll('-','_')+'_SECRETS_JSON';
+const core=["CLOUDFLARE_API_TOKEN","CLOUDFLARE_ACCOUNT_ID","AR3D_MAIN_CONTROL_DB_ID","AR3D_MAIN_CRM_DB_ID"];
+const backup=["AR3D_BACKUP_ENCRYPTION_KEY_B64","AR3D_CALLING_R2_ACCESS_KEY_ID","AR3D_CALLING_R2_SECRET_ACCESS_KEY","AR3D_BACKUP_R2_ACCESS_KEY_ID","AR3D_BACKUP_R2_SECRET_ACCESS_KEY","AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID","AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY"];
+const bindingFlags=["AR3D_CONSENT_BINDING_READY","AR3D_DND_BINDING_READY","AR3D_NOTICE_BINDINGS_READY","AR3D_GST_IRP_BINDING_READY"];
+const present=v=>typeof v==='string'&&v.trim().length>0;
+const validKey=v=>typeof v==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(v)&&Buffer.from(v,'base64').length===32&&Buffer.from(v,'base64').toString('base64')===v;
+export function configurationInventory(env,now=Date.now()){
+ const rows=[];
+ const add=(name,status)=>rows.push({name,status});
+ for(const k of core)add(k,present(env[k])?'present':'missing');
+ const cf={CLOUDFLARE_API_TOKEN:env.CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID:env.CLOUDFLARE_ACCOUNT_ID,CONTROL_DB_ID:env.AR3D_MAIN_CONTROL_DB_ID,CRM_DB_ID:env.AR3D_MAIN_CRM_DB_ID};
+ try{getCredentials(cf);add('Cloudflare identity formats','valid')}catch{add('Cloudflare identity formats','invalid or missing')}
+ for(const kind of kinds){
+  const k=privateName(kind);
+  if(!present(env[k])){add(k,'missing');continue}
+  try{privateDeploymentSecrets(kind,env[k],now);add(k,'valid format')}catch{add(k,'invalid format or expired')}
+ }
+ // Check distinct authority secrets across every configured group, not just
+ // the group selected in a deployment; never expose the conflicting values.
+ if(kinds.every(k=>rows.find(r=>r.name===privateName(k))?.status==='valid format')){
+  try{privateDeploymentPlan('all',env,now);add('Independent authority credential set','valid')}
+  catch{add('Independent authority credential set','invalid or reused')}
+ }else add('Independent authority credential set','not verified');
+ for(const k of bindingFlags)add(k,env[k]==='true'?'configured (not provider approval)':'not configured');
+ add('AR3D_GST_IRP_ENABLED',env.AR3D_GST_IRP_ENABLED==='approved'?'operator marked approved':'not marked approved');
+ for(const k of backup){
+  if(!present(env[k]))add(k,'missing');
+  else add(k,k==='AR3D_BACKUP_ENCRYPTION_KEY_B64'?(validKey(env[k])?'valid format':'invalid format'):'present');
+ }
+ const bucket=env.AR3D_BACKUP_R2_BUCKET;
+ add('AR3D_BACKUP_R2_BUCKET',!present(bucket)?'missing':/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)&&bucket!=='ar3d-calling-recordings'?'valid format':'invalid format');
+ return rows;
+}
+export async function readinessReport(env,{now=Date.now(),inspect=inspectCloudflare,verify=verifyPrivateWorkerServices,template}={}){
+ const rows=configurationInventory(env,now);
+ const add=(name,status)=>rows.push({name,status});
+ let credentials;
+ try{credentials=getCredentials({CLOUDFLARE_API_TOKEN:env.CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID:env.CLOUDFLARE_ACCOUNT_ID,CONTROL_DB_ID:env.AR3D_MAIN_CONTROL_DB_ID,CRM_DB_ID:env.AR3D_MAIN_CRM_DB_ID})}catch{}
+ if(credentials){
+  try{
+   const result=await inspect({credentials,mode:'preflight',template:template??JSON.parse(readFileSync(new URL('../wrangler.example.jsonc',import.meta.url),'utf8'))});
+   const state=verifiedSchemaState(result.modes);
+   add('Production database and R2 identity/schema',state==='ready'?'verified': 'migration or initialization needed');
+  }catch{add('Production database and R2 identity/schema','not verified')}
+  for(const flag of bindingFlags){
+   // Inspect each exact private Worker group, regardless of current flag,
+   // using a local inspection-only object. Never mutate readiness flags.
+   try{await verify({accountId:credentials.account,token:credentials.token,env:{[flag]:'true'}});add(flag+' private Worker presence','verified')}
+   catch{add(flag+' private Worker presence','not verified')}
+  }
+ }else{
+  add('Production database and R2 identity/schema','not verified');
+  for(const flag of bindingFlags)add(flag+' private Worker presence','not verified');
+ }
+ const operator=['Provider consent and DND contracts + live acceptance','Plivo and Sarvam live call, approved routes and billing','Industry record and identity source acceptance','Razorpay settlement, GST applicability and GSP acceptance','External CRM credentials and delivery acceptance','Production backup and restore success','Live human handoff, both call legs and opt-out','Independent security and commercial acceptance'];
+ for(const name of operator)add(name,'external acceptance required');
+ // No overall READY boolean: even all checks passing does not establish
+ // valid provider permission or an end-to-end production release.
+ return rows;
+}
+export function renderReadiness(rows){
+ return ['## Production readiness — configuration and read-only checks','','| Check | Result |','|---|---|',...rows.map(r=>'| '+r.name+' | '+r.status+' |'),'','Values are never displayed. Format checks and Worker presence do not establish provider authorization.','Manual action: fill missing/invalid entries in the production environment, obtain real provider acceptance, and run the guarded deployment.','Backup/restore evidence is reported by the separate acceptance jobs when requested.'].join('\n')+'\n';
+}
+if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
+ try{
+  if(process.env.GITHUB_REF!=='refs/heads/main')throw Error('main_required');
+  const rows=await readinessReport(process.env);
+  const report=renderReadiness(rows);
+  if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,report);
+  console.log(report);
+  if(rows.some(r=>['missing','invalid format','invalid format or expired','invalid or missing','invalid or reused','not configured','not verified','migration or initialization needed'].includes(r.status)))process.exitCode=1;
+ }catch{console.error('Production readiness inspection failed. No secret values or provider details emitted.');process.exitCode=1}
+}
