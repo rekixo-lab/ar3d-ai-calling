@@ -26,6 +26,10 @@ test('HubSpot connector encrypts credentials, requires schema test and explicit 
   assert.equal((await send(f,viewer,'POST',{...config})).status,403);
   const configured=await json(await send(f,client,'POST',config),201);
   assert.equal(configured.connector.state,'configured');
+  const changedFields=await send(f,client,'POST',{...config,fields:['name','mobile']});
+  assert.equal(changedFields.status,409);
+  assert.deepEqual(JSON.parse(f.c.db.prepare('SELECT settings_json FROM external_crm_connectors WHERE tenant_id=?').get(tid).settings_json).fields,
+   ['name','interestStatus','consentStatus','dndStatus']);
   const stored=f.c.db.prepare('SELECT credential_ciphertext,state,test_state,settings_json FROM external_crm_connectors WHERE tenant_id=?').get(tid);
   assert.equal(stored.state,'configured');assert.equal(stored.test_state,'pending');
   assert.equal(stored.credential_ciphertext.includes(config.accessToken),false);
