@@ -55,8 +55,9 @@ test('CSV preview and commit remain tenant-scoped; existing customers are never 
   const importedA=await send(f,own,'commit',validBody(tid));
   assert.equal(importedA.status,201,await importedA.clone().text());
   assert.deepEqual(((await importedA.json())),{
-   processed:2,inserted:1,skipped:1,
-   notice:'Imported records have unknown consent and DND status. No calls were placed.'
+   processed:2,inserted:1,skipped:1,claimsAdded:0,optOutsRecorded:0,
+   consentDeclaredYes:0,consentDeclaredNo:0,consentUnknown:2,
+   notice:'Consent declarations are pending evidence review. Do Not Call entries were suppressed. No calls were placed.'
   });
   const after=f.r.db.prepare("SELECT name,preferred_location,consent_status,dnd_status FROM leads WHERE tenant_id=? AND mobile_e164='+919000000001'")
    .get(tid);
