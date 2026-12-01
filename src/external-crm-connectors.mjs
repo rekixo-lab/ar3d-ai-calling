@@ -209,8 +209,15 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
    if(!exact(data,['tenantId','action','provider','accessToken','fields','instanceUrl','confirmDataTransfer'])||
     !['hubspot','salesforce'].includes(data.provider)||data.confirmDataTransfer!==true||!clean(data.accessToken,24,4096))
     return error('invalid_crm_connector_configuration');
-   const cfg=settings(data.provider,data.fields,data.instanceUrl),cipher=await encryptToken(env,tenantId,data.accessToken);
-   // Disable the CRM-side trigger before replacing any provider credentials.
+   const cfg=settings(data.provider,data.fields,data.instanceUrl);
+   const existing=await connectorRow(control,tenantId);
+   if(existing){
+    const previous=JSON.parse(existing.settings_json);
+    if(existing.provider!==data.provider||JSON.stringify(previous.fields)!==JSON.stringify(cfg.fields))
+     return error('crm_connector_field_changes_require_external_cleanup',409);
+   }
+   const cipher=await encryptToken(env,tenantId,data.accessToken);
+   // Disable the CRM-side trigger before rotating provider credentials.
    await crm.prepare("INSERT INTO external_crm_sync_settings(tenant_id,enabled,config_version,updated_at) VALUES(?,0,1,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=0,config_version=config_version+1,updated_at=excluded.updated_at").bind(tenantId,at).run();
    await control.batch([
     control.prepare("INSERT INTO external_crm_connectors(tenant_id,provider,state,settings_json,credential_ciphertext,test_state,tested_at,last_success_at,last_error_code,created_by,updated_by,created_at,updated_at) VALUES(?,?,'configured',?,?,'pending',NULL,NULL,NULL,?,?,?,?) ON CONFLICT(tenant_id) DO UPDATE SET provider=excluded.provider,state='configured',settings_json=excluded.settings_json,credential_ciphertext=excluded.credential_ciphertext,test_state='pending',tested_at=NULL,last_success_at=NULL,last_error_code=NULL,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
