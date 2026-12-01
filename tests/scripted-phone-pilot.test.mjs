@@ -947,6 +947,7 @@ test('legacy pending suppression preserves signed hangup before completing STOP'
   const row=f.c.db.prepare('SELECT phase,hangup_at,duration_seconds FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get();
   assert.equal(row.phase,'declined');assert.equal(row.hangup_at,now);assert.equal(row.duration_seconds,10);
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM lead_opt_out_events').get().n,1);
+  assert.equal(f.c.db.prepare('SELECT mobile_e164 FROM global_call_suppressions').get().mobile_e164,internalNumber);
  }finally{f.close()}
 });
 
