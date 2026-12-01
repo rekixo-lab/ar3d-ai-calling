@@ -111,7 +111,8 @@ export async function registerGstIrp({db,env,r,user,clock=Date.now}){
   if(reg.irn!==result.irn||reg.ack_no!==result.ackNo||reg.ack_date!==result.ackDate||reg.signed_invoice!==result.signedInvoice||reg.signed_qr!==result.signedQrCode)throw Error('IRP evidence changed');
   return reg;
  }
- await db.prepare("UPDATE credit_gst_irp_registrations SET state='registered',irn=?,ack_no=?,ack_date=?,signed_invoice=?,signed_qr=?,registered_at=? WHERE document_id=? AND tenant_id=? AND state IN('reserved','posting') AND "+mfaSql).bind(result.irn,result.ackNo,result.ackDate,result.signedInvoice,result.signedQrCode,stamp(clock()),r.id,r.tenant_id,...auth()).run();
+ const registeredAt=stamp(Math.max(clock(),Date.parse(reg.posted_at||reg.created_at)||0));
+ await db.prepare("UPDATE credit_gst_irp_registrations SET state='registered',irn=?,ack_no=?,ack_date=?,signed_invoice=?,signed_qr=?,registered_at=? WHERE document_id=? AND tenant_id=? AND state IN('reserved','posting') AND "+mfaSql).bind(result.irn,result.ackNo,result.ackDate,result.signedInvoice,result.signedQrCode,registeredAt,r.id,r.tenant_id,...auth()).run();
  reg=await readIrpRegistration(db,r);
  if(reg?.state!=='registered'||reg.irn!==result.irn||reg.signed_invoice!==result.signedInvoice||reg.signed_qr!==result.signedQrCode)throw Error('IRP registration not persisted; refresh lookup');
  return reg;
