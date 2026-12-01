@@ -654,25 +654,33 @@ async function saveVerifiedPilot(env,row,now){
 }
 
 async function saveCampaignOptOut(env,row,now){
- // The spoken/keypad opt-out says no further AR3D calls, so persist the
- // platform-wide suppression before touching tenant CRM state. A suspended
- // company still must honor an already-authorized customer's STOP.
+ // Attempt tenant and platform suppression independently. If either database
+ // is temporarily unavailable, the successful write remains durable and a
+ // retry can safely complete the other idempotently.
  const at=iso(now);
  if(!MOBILE.test(row.destination||''))throw Error('scripted_opt_out_destination_invalid');
- await env.CONTROL_DB.prepare(`INSERT OR IGNORE INTO global_call_suppressions
-  (mobile_e164,source,reason,actor,created_at) VALUES(?,'customer_request','Customer requested no further AR3D calls','scripted_phone',?)`)
-  .bind(row.destination,at).run();
  const db=await pilotCrm(env,row.tenant_id,{suppressionOnly:true});
- if(!db)throw Error('scripted_crm_unavailable');
- await db.batch([
-  db.prepare(`INSERT OR IGNORE INTO lead_opt_out_events(tenant_id,id,lead_id,source,actor,created_at)
-   SELECT tenant_id,?,id,'customer_request','scripted_phone',? FROM leads
-   WHERE tenant_id=? AND id=? AND mobile_e164=?`).bind(row.id,at,row.tenant_id,row.lead_id,row.destination),
-  db.prepare(`UPDATE leads SET consent_status='denied',dnd_status='blocked',updated_at=?
-   WHERE tenant_id=? AND id=? AND mobile_e164=? AND EXISTS(
-    SELECT 1 FROM lead_opt_out_events WHERE tenant_id=? AND id=? AND lead_id=?)`)
-   .bind(at,row.tenant_id,row.lead_id,row.destination,row.tenant_id,row.id,row.lead_id)
+ const writes=await Promise.allSettled([
+  (async()=>{
+   if(!env.CONTROL_DB?.prepare)throw Error('scripted_control_db_unavailable');
+   await env.CONTROL_DB.prepare(`INSERT OR IGNORE INTO global_call_suppressions
+    (mobile_e164,source,reason,actor,created_at) VALUES(?,'customer_request','Customer requested no further AR3D calls','scripted_phone',?)`)
+    .bind(row.destination,at).run();
+  })(),
+  (async()=>{
+   if(!db)throw Error('scripted_crm_unavailable');
+   await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO lead_opt_out_events(tenant_id,id,lead_id,source,actor,created_at)
+     SELECT tenant_id,?,id,'customer_request','scripted_phone',? FROM leads
+     WHERE tenant_id=? AND id=? AND mobile_e164=?`).bind(row.id,at,row.tenant_id,row.lead_id,row.destination),
+    db.prepare(`UPDATE leads SET consent_status='denied',dnd_status='blocked',updated_at=?
+     WHERE tenant_id=? AND id=? AND mobile_e164=? AND EXISTS(
+      SELECT 1 FROM lead_opt_out_events WHERE tenant_id=? AND id=? AND lead_id=?)`)
+     .bind(at,row.tenant_id,row.lead_id,row.destination,row.tenant_id,row.id,row.lead_id)
+   ]);
+  })()
  ]);
+ if(writes.some(result=>result.status==='rejected'))throw Error('scripted_opt_out_persistence_incomplete');
 }
 
 export async function finishCampaignOptOut(env,row,now){
