@@ -39,9 +39,23 @@ async function recipients(f,id,user=admin,time=now){
  assert.equal(res.status,200);return (await res.json()).recipients;
 }
 const clearance=(x,overrides={})=>({tenantId:tid,leadId:x.leadId,baseRevision:x.revision,decision:'cleared',
- consentReference:'guardian-consent-record',dndReference:'reviewed-dnd-record',expiresAt:new Date(now+3600000).toISOString(),
+ dndReference:'reviewed-dnd-record',expiresAt:new Date(now+3600000).toISOString(),
  reviewTarget:x.reviewTarget,acknowledgeGuardianAndPurpose:true,...overrides});
-const review=(f,id,data,user=admin,time=now)=>route(f,'/'+id+'/review',data,user,'POST',time);
+async function review(f,id,data,user=admin,time=now){
+ if(data.decision==='cleared'){
+  const row=f.r.db.prepare('SELECT mobile_e164 FROM leads WHERE tenant_id=? AND id=?').get(tid,data.leadId);
+  if(row&&!f.r.db.prepare("SELECT 1 FROM lead_consent_claims WHERE tenant_id=? AND lead_id=? AND purpose_code='school_admission' AND review_status='approved'").get(tid,data.leadId)){
+   const captured=new Date(time-3600000).toISOString(),reviewed=new Date(time).toISOString();
+   f.r.db.prepare(`INSERT INTO lead_consent_claims
+    (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+     source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(tid,crypto.randomUUID(),data.leadId,row.mobile_e164,'yes','explicit','school_admission','website_form',
+     'guardian-consent-record',captured,'School admission form','guardian-form-001','client',reviewed,'approved',admin.id,reviewed);
+  }
+ }
+ return route(f,'/'+id+'/review',data,user,'POST',time);
+}
 const scope=(f,id,leadId=lead,time=now)=>readIndustryRecipientScope(f.env,{tenantId:tid,campaignId:id,leadId,now:time});
 function noCalls(f){
  for(const table of ['calling_jobs','scripted_call_results'])assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM '+table).get().n,0);
