@@ -54,3 +54,11 @@ test('a grounded meter cannot silently downgrade to the legacy token-only meter'
  assert.equal(d.phoneMeta.llmUsageUnknown,1);
  assert.equal(d.phoneMeta.ttsUsageUnknown,1);
 });
+
+test('invalid grounded TTS character totals retain the observed v3 characters and mark usage unknown',()=>{
+ const d=groundedDoc();
+ assert.equal(recordBehaviorStreamMetrics(d,{version:2,llmRequests:1,llmInputTokens:44,llmOutputTokens:13,llmUsageUnknown:0,
+  ttsRequests:1,ttsV4FlashCharacters:0,ttsV3Characters:300,ttsUsageUnknown:0}),false);
+ assert.equal(d.phoneMeta.ttsV3Characters,300);
+ assert.equal(d.phoneMeta.ttsUsageUnknown,1);
+});
