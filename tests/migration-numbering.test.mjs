@@ -14,7 +14,7 @@ test('each D1 migration stream has unique four-digit migration numbers',()=>{
   const files=readdirSync(directory).filter(name=>name.endsWith('.sql')).sort();
   const numbers=new Map();
   for(const file of files){
-   const match=file.match(/^(\\d{4})_[a-z0-9_]+\\.sql$/);
+   const match=file.match(/^(\d{4})_[a-z0-9_]+\.sql$/);
    assert.ok(match, database+'/'+file+' must use a four-digit migration prefix');
    const previous=numbers.get(match[1]);
    assert.equal(previous,undefined,
