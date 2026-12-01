@@ -17,7 +17,7 @@ Start with one consenting Hindi property-enquiry client on the provider-approved
 
 ## Private service bindings
 
-* `AR3D_CONSENT_BINDING_READY` binds `CALLING_CONSENT_SERVICE` to `ar3d-calling-consent`. The independent issuer must resolve the exact tenant, lead, destination, calling purpose and consent reference. It must return a nonce-bound JSON proof with audience `ar3d_calling_consent`, a SHA-256 evidence digest, a recorded-at timestamp no later than the request time, and an expiry no more than 60 seconds ahead. Unknown, expired, revoked, mismatched, or unavailable consent must deny the call. A client-entered reference is never proof of consent.
+* `AR3D_CONSENT_BINDING_READY` binds `CALLING_CONSENT_SERVICE` to the separately deployed private Worker `ar3d-calling-consent`. Deploy and verify that Worker and its authoritative consent-source integration before setting this environment variable to `true`. The independent issuer must resolve the exact tenant, lead, destination, calling purpose and consent reference; it must reject `client-declared:` references and never trust a client checkbox or arbitrary reference. It must return an exact nonce-bound JSON proof with audience `ar3d_calling_consent`, a SHA-256 evidence digest, `consentRecordedAt` and `expiresAt` as Unix epoch milliseconds, a recorded-at timestamp no later than the request time, and an expiry no more than 60 seconds ahead. Unknown, expired, revoked, mismatched, opted-out, or unavailable consent must deny the call.
 
 The deploy workflow accepts two GitHub environment variables set to the literal value `true` after the named Workers exist in the Calling account. Configure the services without public routes. Secrets belong to the service that needs them.
 
