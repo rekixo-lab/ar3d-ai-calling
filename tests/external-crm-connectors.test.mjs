@@ -169,3 +169,39 @@ test('erasure during a paused connector is recovered when verified synchronizati
   assert.equal((await json(await send(f,client,'POST',{action:'recover-erasure',confirmCleanup:true}),200)).queued,0);
  }finally{globalThis.fetch=originalFetch;f.close()}
 });
+
+test('concurrent CRM consumers serialize a lead erasure after its in-flight upsert',async()=>{
+ const f=fixture(),originalFetch=globalThis.fetch;
+ let finish;
+ try{
+  f.env.MFA_ENCRYPTION_KEY='synthetic-mfa-encryption-key-with-sufficient-length';
+  const client=await newSession(f.env.CONTROL_DB,'client');
+  await json(await send(f,client,'POST',config),201);
+  globalThis.fetch=async()=>Response.json({results:hubspotProperties});
+  await json(await send(f,client,'POST',{action:'test'}),200);
+  globalThis.fetch=originalFetch;
+  await json(await send(f,client,'POST',{action:'enable',confirmDataTransfer:true}),200);
+  await json(await send(f,client,'POST',{action:'backfill',confirmDataTransfer:true,limit:50}),200);
+  const time=Date.now()+2000;
+  let began;const started=new Promise(resolve=>{began=resolve});
+  const completion=new Promise(resolve=>{finish=resolve});
+  const first=runExternalCrmSync(f.env,{now:time,fetcher:async(url,init)=>{
+   began();await completion;
+   assert.equal(JSON.parse(init.body).inputs[0].properties.ar3d_erased,'false');
+   return Response.json({results:[{id:'synthetic-contact'}]});
+  }});
+  await started;
+  try{
+   const lead=f.r.db.prepare('SELECT id,mobile_e164 FROM leads WHERE tenant_id=?').get(tid);
+   f.r.db.prepare("DELETE FROM call_campaign_candidates WHERE tenant_id=? AND lead_id=?").run(tid,lead.id);
+   f.r.db.prepare("INSERT INTO customer_erasure_receipts(tenant_id,lead_id,mobile_e164,case_ref,actor,erased_at) VALUES(?,?,?,'case-inflight-erasure','admin',?)")
+    .run(tid,lead.id,lead.mobile_e164,new Date().toISOString());
+   let calls=0;
+   const concurrent=await runExternalCrmSync(f.env,{now:time+1,fetcher:async()=>{calls++;throw Error('erasure must wait')}});
+   assert.equal(concurrent.processed,0);assert.equal(calls,0);
+  }finally{finish();await first}
+  let props;
+  const result=await runExternalCrmSync(f.env,{now:time+2,fetcher:async(url,init)=>{props=JSON.parse(init.body).inputs[0].properties;return Response.json({results:[{id:'synthetic-contact'}]})}});
+  assert.equal(result.erased,1);assert.equal(props.ar3d_erased,'true');assert.equal(props.firstname,'');assert.equal(props.lastname,'');
+ }finally{if(finish)finish();globalThis.fetch=originalFetch;f.close()}
+});

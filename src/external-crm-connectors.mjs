@@ -327,10 +327,12 @@ async function sendLead(provider,cfg,token,lead,erased,fetcher){
  return {status:response.status};
 }
 async function processExternalCrmEvent(env,{now,fetcher}){
- const db=env.CRM_DB,lease=crypto.randomUUID(),due=await db.prepare("SELECT tenant_id,id FROM external_crm_outbox WHERE (state IN('pending','retry') AND due_ms<=?) OR (state='sending' AND lease_until<=?) ORDER BY due_ms,tenant_id,id LIMIT 1").bind(now,now).first();
+ const db=env.CRM_DB,lease=crypto.randomUUID(),due=await db.prepare("SELECT e.tenant_id,e.id FROM external_crm_outbox e WHERE ((e.state IN('pending','retry') AND e.due_ms<=?) OR (e.state='sending' AND e.lease_until<=?)) AND NOT EXISTS(SELECT 1 FROM external_crm_outbox a WHERE a.tenant_id=e.tenant_id AND a.lead_id=e.lead_id AND a.id<>e.id AND a.state='sending' AND a.lease_until>?) ORDER BY CASE WHEN e.event_type='lead.erased' THEN 0 ELSE 1 END,e.due_ms,e.tenant_id,e.id LIMIT 1").bind(now,now,now).first();
  if(!due)return {processed:0};
- const event=await db.prepare("UPDATE external_crm_outbox SET state='sending',lease_id=?,lease_until=? WHERE tenant_id=? AND id=? AND ((state IN('pending','retry') AND due_ms<=?) OR (state='sending' AND lease_until<=?)) RETURNING *")
-  .bind(lease,now+LEASE_MS,due.tenant_id,due.id,now,now).first();
+ // Serialize the same lead across concurrent queue consumers. An erasure
+ // must not be dispatched ahead of a still-running earlier upsert.
+ const event=await db.prepare("UPDATE external_crm_outbox SET state='sending',lease_id=?,lease_until=? WHERE tenant_id=? AND id=? AND ((state IN('pending','retry') AND due_ms<=?) OR (state='sending' AND lease_until<=?)) AND NOT EXISTS(SELECT 1 FROM external_crm_outbox a WHERE a.tenant_id=external_crm_outbox.tenant_id AND a.lead_id=external_crm_outbox.lead_id AND a.id<>external_crm_outbox.id AND a.state='sending' AND a.lease_until>?) RETURNING *")
+  .bind(lease,now+LEASE_MS,due.tenant_id,due.id,now,now,now).first();
  if(!event)return {processed:0};
  const control=env.CONTROL_DB,connector=await connectorRow(control,event.tenant_id),syncSettings=await db.prepare('SELECT enabled FROM external_crm_sync_settings WHERE tenant_id=?').bind(event.tenant_id).first();
  // Enable is a two-database operation: preserve a pending event during the
@@ -345,9 +347,12 @@ async function processExternalCrmEvent(env,{now,fetcher}){
    .bind(event.tenant_id,event.lead_id).first();
   const receipt=await db.prepare('SELECT 1 AS erased FROM customer_erasure_receipts WHERE tenant_id=? AND lead_id=?')
    .bind(event.tenant_id,event.lead_id).first();
-  const erased=event.event_type==='lead.erased'||!crm||!!receipt;
-  const lead=erased?{id:event.lead_id}:{id:crm.id,...crm};
+  let erased=event.event_type==='lead.erased'||!crm||!!receipt;
   const cfg=JSON.parse(connector.settings_json),token=await decryptToken(env,event.tenant_id,connector.credential_ciphertext);
+  // Decryption is asynchronous; recheck privacy state immediately before
+  // the provider request. Any later erasure waits for this lead's lease.
+  if(!erased)erased=!!await db.prepare('SELECT 1 AS erased FROM customer_erasure_receipts WHERE tenant_id=? AND lead_id=?').bind(event.tenant_id,event.lead_id).first();
+  const lead=erased?{id:event.lead_id}:{id:crm.id,...crm};
   const sent=await sendLead(connector.provider,cfg,token,lead,erased,fetcher);
   await markOutbox(db,event,'delivered',{now,status:sent.status});
   await control.prepare("UPDATE external_crm_connectors SET last_success_at=?,last_error_code=NULL WHERE tenant_id=? AND state='enabled'")
