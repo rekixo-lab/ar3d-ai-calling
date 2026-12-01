@@ -93,6 +93,18 @@ test('Salesforce instance URL is allowlisted and unique External ID schema is re
   };
   const tested=await json(await send(f,client,'POST',{action:'test'}),200);
   assert.equal(tested.verified,true);
+  await json(await send(f,client,'POST',{action:'enable',confirmDataTransfer:true}),200);
+  const lead=f.r.db.prepare('SELECT id,mobile_e164 FROM leads WHERE tenant_id=?').get(tid);
+  f.r.db.prepare("DELETE FROM call_campaign_candidates WHERE tenant_id=? AND lead_id=?").run(tid,lead.id);
+  f.r.db.prepare("INSERT INTO customer_erasure_receipts(tenant_id,lead_id,mobile_e164,case_ref,actor,erased_at) VALUES(?,?,?,'case-salesforce-erase','admin',?)")
+   .run(tid,lead.id,lead.mobile_e164,new Date().toISOString());
+  let sent;
+  const result=await runExternalCrmSync(f.env,{now:Date.now()+2000,fetcher:async(url,init)=>{
+   sent={url,body:JSON.parse(init.body)};return new Response(null,{status:204});
+  }});
+  assert.equal(result.erased,1);
+  assert.equal(sent.url,'https://example.my.salesforce.com/services/data/v60.0/sobjects/Contact/AR3D_Lead_Id__c/'+lead.id);
+  assert.deepEqual(sent.body,{AR3D_Lead_Id__c:lead.id,AR3D_Erased__c:true,FirstName:'',LastName:'',MobilePhone:''});
  }finally{globalThis.fetch=originalFetch;f.close()}
 });
 
