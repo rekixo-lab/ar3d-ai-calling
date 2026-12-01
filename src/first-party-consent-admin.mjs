@@ -28,6 +28,7 @@ async function sharedTenant(env,tenantId){
 }
 async function reviewClaim(req,env,user,claimId,now){
  if(req.method!=='POST')return fail('method not allowed',405);
+ if(!mutationOriginAllowed(req))return fail('invalid request origin',403);
  if(!await requireAdmin(env,user,now))return fail('current Super Admin MFA session required',403);
  const d=await body(req,4096);
  if(!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).some(k=>!['tenantId','decision','reason'].includes(k))||
@@ -86,6 +87,7 @@ async function globalDnd(req,env,user,now){
   return json({blocked:!!row,...(row?{source:row.source,reason:row.reason,createdAt:row.createdAt}:{})});
  }
  if(req.method!=='POST')return fail('method not allowed',405);
+ if(!mutationOriginAllowed(req))return fail('invalid request origin',403);
  const d=await body(req,2048);
  if(!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).some(k=>!['mobile','reason'].includes(k))||
     !mobile(d.mobile)||d.reason!==undefined&&(typeof d.reason!=='string'||d.reason.length>500||/[\u0000-\u001f]/u.test(d.reason)))
