@@ -1077,13 +1077,20 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         if (state === 'crm_scripted_results_upgrade' && table === 'scripted_call_results')continue;
         const columns = await query(id, 'PRAGMA table_info(' + table + ')');
         let allowMissing=[];
-        if(binding==='CRM_DB'&&table==='leads'&&['crm_first_party_consent_upgrade','first_party_calling_upgrade'].includes(state)){
-          const sourceColumns=['lead_source_detail','lead_source_reference','enquiry_at'];
+        if(binding==='CRM_DB'&&['crm_first_party_consent_upgrade','first_party_calling_upgrade'].includes(state)){
           const presentColumns=new Set(columns.map(x=>x.name));
-          const missingSource=sourceColumns.filter(column=>!presentColumns.has(column));
-          if(missingSource.length>0&&missingSource.length!==sourceColumns.length)
-            throw Error('CRM_DB.leads has a partial first-party source migration; manual inspection required.');
-          allowMissing=missingSource;
+          if(table==='leads'){
+            const sourceColumns=['lead_source_detail','lead_source_reference','enquiry_at'];
+            const missingSource=sourceColumns.filter(column=>!presentColumns.has(column));
+            if(missingSource.length>0&&missingSource.length!==sourceColumns.length)
+              throw Error('CRM_DB.leads has a partial first-party source migration; manual inspection required.');
+            allowMissing=missingSource;
+          }
+          if(table==='lead_opt_out_events'){
+            if(presentColumns.has('captured_at'))
+              throw Error('CRM_DB.lead_opt_out_events has a partial first-party consent migration; manual inspection required.');
+            allowMissing=['captured_at'];
+          }
         }
         checkColumns(columns.map(x => x.name), binding, table,allowMissing);
       }
