@@ -3188,13 +3188,13 @@ async function callingAdminPanel(main,client=null){
  const globalDndReason=input('globalDndReason','text','Reason (optional)');
  const globalDndStatus=node('p',{class:'muted',role:'status',text:'Global suppression status has not been checked.'});
  const checkGlobalDnd=btn('Check global DND',async()=>{
-  try{if(!/^\\+91[6-9]\\d{9}$/.test(globalDndMobile.value.trim()))throw Error('Enter a valid +91 mobile number');
+  try{if(!/^\+91[6-9]\d{9}$/.test(globalDndMobile.value.trim()))throw Error('Enter a valid +91 mobile number');
    const result=await api('/v1/human/global-dnd?mobile='+encodeURIComponent(globalDndMobile.value.trim()));
    globalDndStatus.textContent=result.blocked?'Blocked across all AR3D clients since '+result.createdAt:'No platform-wide block record found. Client-level and telecom DND checks still apply.';
   }catch(err){asError(err)}
  },true);
  const addGlobalDnd=btn('Block across all AR3D clients',async()=>{
-  try{if(!/^\\+91[6-9]\\d{9}$/.test(globalDndMobile.value.trim()))throw Error('Enter a valid +91 mobile number');
+  try{if(!/^\+91[6-9]\d{9}$/.test(globalDndMobile.value.trim()))throw Error('Enter a valid +91 mobile number');
    if(!window.confirm('Permanently block this number from all AR3D client calling campaigns? This cannot be undone here.'))return;
    const result=await api('/v1/human/global-dnd','POST',{mobile:globalDndMobile.value.trim(),reason:globalDndReason.value});
    globalDndStatus.textContent=result.created?'Number added to global Do Not Call.':'Number was already globally blocked.';
@@ -3382,7 +3382,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
     const upload=div('card import-card',title('Upload customer file'),
       node('p',{class:'muted',text:'CSV or Excel (.xlsx) · up to 1,000 customers per file · Name and Mobile required. Add lead source, consent evidence and Do Not Call fields when available.'}));
     content.prepend(upload);
-    const template=btn('Download CSV / Excel-compatible template',()=>{const header='Name,Mobile,Location,Budget Min,Budget Max,Requirements,Customer Segment,Plot Size,Visit Date,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call';const href=URL.createObjectURL(new Blob([header+'\\r\\n'],{type:'text/csv;charset=utf-8'}));const a=node('a',{href,download:'ar3d-customer-template.csv'});document.body.append(a);a.click();a.remove();URL.revokeObjectURL(href)},true);upload.append(template);
+    const template=btn('Download CSV / Excel-compatible template',()=>{const header='Name,Mobile,Location,Budget Min,Budget Max,Requirements,Customer Segment,Plot Size,Visit Date,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call';const href=URL.createObjectURL(new Blob([header+'\r\n'],{type:'text/csv;charset=utf-8'}));const a=node('a',{href,download:'ar3d-customer-template.csv'});document.body.append(a);a.click();a.remove();URL.revokeObjectURL(href)},true);upload.append(template);
     const picker=node('input',{class:'field',type:'file',accept:'.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),previewBox=div(''),csvBox=div('formrow',lab('Excel .xlsx or CSV file',picker));
     let importData=null,requestId=null,columnSelects=null;
     const mapBox=div('stack');
