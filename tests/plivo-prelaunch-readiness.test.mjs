@@ -150,7 +150,7 @@ test('grounded natural voice readiness requires a distinct model key, reviewed s
  const report=buildPlivoReadinessSnapshot(env);
  assert.equal(report.commercialControls.groundedVoiceRepliesImplemented,true);
  assert.equal(report.commercialControls.groundedVoiceRepliesReady,true);
- assert.equal(report.setupActions.find(x=>x.id==='semantic_faq').ready,true);
+ assert.equal(productionSetupActions(report).find(x=>x.id==='semantic_faq').ready,true);
  assert.equal(buildPlivoReadinessSnapshot({...env,SARVAM_CONVERSATION_API_KEY:env.SARVAM_API_KEY}).commercialControls.groundedVoiceRepliesReady,false);
  assert.equal(buildPlivoReadinessSnapshot({...env,AR3D_SEMANTIC_CONVERSATION_ENABLED:'disabled'}).commercialControls.groundedVoiceRepliesReady,false);
  assert.equal(report.canClaimProductionReady,false,'grounded replies never imply telecom, KYC or live acceptance');
