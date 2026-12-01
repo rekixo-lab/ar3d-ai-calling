@@ -219,12 +219,19 @@ test('provider reconciliation reads requested bounded pages and preserves partia
 test('settlement reconciliation is MFA-only, read-only and matches Razorpay payment, fees, tax and UTR',async()=>{
  const f=fixture(),v=provider();try{
   setup(f);await quote(f);assert.equal((await go(f,v)).status,201);v.paid();assert.equal((await hook(f,v)).status,200);
+  let detailMode='verified',reportMode='verified',detailReads=0;
   const api=async(url,opts)=>{
+   if(url.endsWith('/settlements/setl_Synthetic123')){
+    detailReads++;assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');
+    if(detailMode==='unavailable')return new Response(null,{status:503});
+    if(detailMode==='redirect')return new Response(null,{status:302,headers:{Location:'https://example.invalid/'}});
+    return Response.json({id:detailMode==='wrong_id'?'setl_Other':'setl_Synthetic123',entity:'settlement',amount:999999,fees:1234,tax:123,status:detailMode==='failed'?'failed':detailMode==='created'?'created':'processed',utr:detailMode==='wrong_utr'?'UTR-OTHER':detailMode==='blank_utr'?'':'UTR-SYNTHETIC-123',created_at:Math.floor((now+7000)/1000)});
+   }
    if(url.includes('/settlements/recon/combined?')){
     assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');
     return Response.json({entity:'collection',count:3,items:[
      {entity_id:'pay_Unrelated',type:'payment',notes:'other tenant data'},
-     {entity_id:payId,type:'payment',order_id:orderId,amount:12345,debit:0,credit:12095,fee:250,tax:45,currency:'INR',settled:true,on_hold:false,created_at:Math.floor((now+4000)/1000),settled_at:Math.floor((now+7000)/1000),settlement_id:'setl_Synthetic123',settlement_utr:'UTR-SYNTHETIC-123'},
+     {entity_id:payId,type:'payment',order_id:orderId,amount:12345,debit:0,credit:12095,fee:250,tax:45,currency:'INR',settled:true,on_hold:reportMode==='hold',created_at:Math.floor((now+4000)/1000),settled_at:Math.floor((now+(reportMode==='future'?60000:7000))/1000),settlement_id:'setl_Synthetic123',settlement_utr:reportMode==='blank_utr'?'':reportMode==='space_utr'?'   ':'UTR-SYNTHETIC-123',payment_id:reportMode==='wrong_payment'?'pay_Other':null},
      {entity_id:'rfnd_Synthetic123',type:'refund',amount:1000,debit:1000,credit:0,fee:0,tax:0,currency:'INR',settled:false,on_hold:false,created_at:Math.floor((now+5000)/1000),payment_id:payId}
     ]});
    }
@@ -238,6 +245,21 @@ test('settlement reconciliation is MFA-only, read-only and matches Razorpay paym
   const result=await request(body);assert.equal(result.status,200,await result.clone().text());
   const data=await result.json();assert.equal(data.amountMatches,true);assert.equal(data.orderMatches,true);assert.equal(data.settlementVerified,true);assert.equal(data.bankCreditConfirmed,false);assert.equal(data.walletChanged,false);
   assert.equal(data.transactions.length,2);assert.equal(data.transactions[0].feePaise,250);assert.equal(data.transactions[0].taxPaise,45);assert.equal(data.transactions[0].settlementUtr,'UTR-SYNTHETIC-123');
+  assert.deepEqual(data.settlementEvidence,{state:'verified',providerStatus:'processed'});assert.equal(detailReads,1);
+  assert.equal(JSON.stringify(data).includes('999999'),false,'merchant-wide amount must not be attributed to the purchase');
+  for(const [mode,state,providerStatus] of [['unavailable','detail_unavailable',null],['redirect','detail_unavailable',null],['wrong_id','detail_mismatch',null],['wrong_utr','detail_mismatch','processed'],['blank_utr','detail_mismatch','processed'],['failed','detail_not_processed','failed'],['created','detail_not_processed','created']]){
+   detailMode=mode;
+   const response=await request(body);assert.equal(response.status,200,mode);
+   const d=await response.json();assert.equal(d.settlementVerified,false,mode);assert.equal(d.bankCreditConfirmed,false);assert.equal(d.walletChanged,false);assert.deepEqual(d.settlementEvidence,{state,providerStatus},mode);
+   assert.equal(JSON.stringify(d).includes('UTR-OTHER'),false);
+  }
+  const reads=detailReads;detailMode='verified';
+  for(const mode of ['blank_utr','hold','future']){
+   reportMode=mode;const response=await request(body);assert.equal(response.status,200,mode);
+   const d=await response.json();assert.equal(d.settlementVerified,false,mode);assert.equal(d.settlementEvidence.state,'report_incomplete');
+  }
+  for(const mode of ['wrong_payment','space_utr']){reportMode=mode;assert.equal((await request(body)).status,503,mode)}
+  assert.equal(detailReads,reads,'incomplete or conflicting report must not request settlement details');
   assert.equal(count(f),before);assert.equal(balance(f),wallet);
   assert.equal((await request({...body,settlementDate:'2026-02-31'})).status,400);
  }finally{f.close()}
