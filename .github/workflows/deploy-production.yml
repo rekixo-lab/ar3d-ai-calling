@@ -95,7 +95,7 @@ jobs:
             echo "::error::GST IRP is marked approved but the private GSP/IRP service binding is not ready."
             exit 1
           fi
-      - name: Require verified consent and carrier DND bindings before production publish
+      - name: Require official carrier DND binding before production publish
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
         shell: bash
         run: |
