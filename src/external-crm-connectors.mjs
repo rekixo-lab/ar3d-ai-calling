@@ -169,6 +169,15 @@ function upsertTarget(provider,config,lead,erased){
 async function connectorRow(control,tenantId){
  return control.prepare('SELECT * FROM external_crm_connectors WHERE tenant_id=?').bind(tenantId).first();
 }
+// Fence asynchronous provider results to the exact encrypted configuration.
+// The CRM-side generation changes whenever operator intent changes.
+const connectorGuard="tenant_id=? AND provider=? AND settings_json=? AND credential_ciphertext=? AND state=? AND test_state=? AND tested_at IS ? AND updated_at=? AND updated_by=?";
+const connectorArgs=r=>[r.tenant_id,r.provider,r.settings_json,r.credential_ciphertext,r.state,r.test_state,r.tested_at,r.updated_at,r.updated_by];
+const sameConnector=(a,b)=>!!a&&!!b&&connectorArgs(a).every((v,i)=>v===connectorArgs(b)[i]);
+const markerRow=(db,tenantId)=>db.prepare('SELECT enabled,config_version FROM external_crm_sync_settings WHERE tenant_id=?').bind(tenantId).first();
+const advanceMarker=(db,tenantId,enabled,at)=>db.prepare("INSERT INTO external_crm_sync_settings(tenant_id,enabled,config_version,updated_at) VALUES(?,?,1,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=excluded.enabled,config_version=config_version+1,updated_at=excluded.updated_at RETURNING enabled,config_version").bind(tenantId,enabled,at).first();
+const sameMarker=(a,b)=>!!a&&!!b&&a.enabled===b.enabled&&a.config_version===b.config_version;
+const pauseMarker=(db,tenantId,marker,at)=>db.prepare('UPDATE external_crm_sync_settings SET enabled=0,config_version=config_version+1,updated_at=? WHERE tenant_id=? AND config_version=?').bind(at,tenantId,marker.config_version).run();
 const viewConnector=r=>r?{provider:r.provider,state:r.state,testState:r.test_state,testedAt:r.tested_at,lastSuccessAt:r.last_success_at,lastErrorCode:r.last_error_code,fields:JSON.parse(r.settings_json).fields,configured:true}:null;
 async function audit(control,tenantId,user,action,provider,at){
  await control.prepare('INSERT INTO tenant_audit_events(id,tenant_id,actor,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
@@ -220,7 +229,7 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
    }
    const cipher=await encryptToken(env,tenantId,data.accessToken);
    // Disable the CRM-side trigger before rotating provider credentials.
-   await crm.prepare("INSERT INTO external_crm_sync_settings(tenant_id,enabled,config_version,updated_at) VALUES(?,0,1,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=0,config_version=config_version+1,updated_at=excluded.updated_at").bind(tenantId,at).run();
+   await advanceMarker(crm,tenantId,0,at);
    await control.batch([
     control.prepare("INSERT INTO external_crm_connectors(tenant_id,provider,state,settings_json,credential_ciphertext,test_state,tested_at,last_success_at,last_error_code,created_by,updated_by,created_at,updated_at) VALUES(?,?,'configured',?,?,'pending',NULL,NULL,NULL,?,?,?,?) ON CONFLICT(tenant_id) DO UPDATE SET provider=excluded.provider,state='configured',settings_json=excluded.settings_json,credential_ciphertext=excluded.credential_ciphertext,test_state='pending',tested_at=NULL,last_success_at=NULL,last_error_code=NULL,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
      .bind(tenantId,data.provider,JSON.stringify(cfg),cipher,user.id,user.id,at,at),
@@ -232,35 +241,36 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
   if(data.action==='test'){
    if(!exact(data,['tenantId','action']))return error('invalid_crm_connector_action');
    const row=await connectorRow(control,tenantId);if(!row)return error('crm_connector_not_configured',404);
-   await crm.prepare('UPDATE external_crm_sync_settings SET enabled=0,updated_at=? WHERE tenant_id=?').bind(at,tenantId).run();
-   await control.prepare("UPDATE external_crm_connectors SET state='configured',updated_by=?,updated_at=? WHERE tenant_id=?").bind(user.id,at,tenantId).run();
-   const cfg=JSON.parse(row.settings_json),token=await decryptToken(env,tenantId,row.credential_ciphertext);
+   const marker=await advanceMarker(crm,tenantId,0,at);
+   const started=await control.prepare("UPDATE external_crm_connectors SET state='configured',test_state='pending',tested_at=NULL,last_error_code=NULL,updated_by=?,updated_at=? WHERE "+connectorGuard)
+    .bind(user.id,at,...connectorArgs(row)).run();
+   if(started.meta?.changes!==1)return error('crm_connector_test_race',409);
+   const testing={...row,state:'configured',test_state:'pending',tested_at:null,updated_by:user.id,updated_at:at};
+   let result=null,code=null;
    try{
-    const result=await testProvider(row.provider,cfg,token,fetcher);
-    await control.prepare("UPDATE external_crm_connectors SET state='configured',test_state='verified',tested_at=?,last_error_code=NULL,updated_by=?,updated_at=? WHERE tenant_id=?")
-     .bind(at,user.id,at,tenantId).run();
-    await audit(control,tenantId,user,'tested',row.provider,at);
-    return json({tested:true,provider:row.provider,verified:result.verified,uniqueExternalId:result.uniqueExternalId});
-   }catch(e){
-    const code=/^[a-z0-9_]{1,80}$/.test(e.message)?e.message:'crm_provider_test_failed';
-    await control.prepare("UPDATE external_crm_connectors SET state='needs_attention',test_state='failed',last_error_code=?,updated_by=?,updated_at=? WHERE tenant_id=?")
-     .bind(code,user.id,at,tenantId).run();
-    await crm.prepare('UPDATE external_crm_sync_settings SET enabled=0,updated_at=? WHERE tenant_id=?').bind(at,tenantId).run();
-    await audit(control,tenantId,user,'test_failed',row.provider,at);
-    return error(code,502);
-   }
+    const cfg=JSON.parse(row.settings_json),token=await decryptToken(env,tenantId,row.credential_ciphertext);
+    if(!sameMarker(marker,await markerRow(crm,tenantId)))return error('crm_connector_test_race',409);
+    result=await testProvider(row.provider,cfg,token,fetcher);
+   }catch(e){code=/^[a-z0-9_]{1,80}$/.test(e.message)?e.message:'crm_provider_test_failed'}
+   // Never mark rotated credentials verified (or failed) based on an old response.
+   if(!sameMarker(marker,await markerRow(crm,tenantId)))return error('crm_connector_test_race',409);
+   const updated=await control.prepare("UPDATE external_crm_connectors SET state=?,test_state=?,tested_at=?,last_error_code=?,updated_by=?,updated_at=? WHERE "+connectorGuard)
+    .bind(code?'needs_attention':'configured',code?'failed':'verified',code?null:at,code,user.id,at,...connectorArgs(testing)).run();
+   if(updated.meta?.changes!==1||!sameMarker(marker,await markerRow(crm,tenantId)))return error('crm_connector_test_race',409);
+   await audit(control,tenantId,user,code?'test_failed':'tested',row.provider,at);
+   if(code)return error(code,502);
+   return json({tested:true,provider:row.provider,verified:result.verified,uniqueExternalId:result.uniqueExternalId});
   }
   if(data.action==='enable'){
    if(!exact(data,['tenantId','action','confirmDataTransfer'])||data.confirmDataTransfer!==true)return error('explicit_data_transfer_confirmation_required');
    const row=await connectorRow(control,tenantId);
    if(!row||row.test_state!=='verified'||!row.tested_at||Date.parse(row.tested_at)<now-86400000)
     return error('verified_recent_crm_connection_test_required',409);
-   await crm.prepare("INSERT INTO external_crm_sync_settings(tenant_id,enabled,config_version,updated_at) VALUES(?,1,1,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=1,config_version=config_version+1,updated_at=excluded.updated_at")
-    .bind(tenantId,at).run();
-   const updated=await control.prepare("UPDATE external_crm_connectors SET state='enabled',updated_by=?,updated_at=? WHERE tenant_id=? AND test_state='verified' AND tested_at>=?")
-    .bind(user.id,at,tenantId,iso(now-86400000)).run();
-   if(Number(updated.meta?.changes)!==1){
-    await crm.prepare('UPDATE external_crm_sync_settings SET enabled=0,updated_at=? WHERE tenant_id=?').bind(at,tenantId).run();
+   const marker=await advanceMarker(crm,tenantId,1,at);
+   const updated=await control.prepare("UPDATE external_crm_connectors SET state='enabled',updated_by=?,updated_at=? WHERE "+connectorGuard+" AND tested_at>=?")
+    .bind(user.id,at,...connectorArgs(row),iso(now-86400000)).run();
+   if(updated.meta?.changes!==1||!sameMarker(marker,await markerRow(crm,tenantId))){
+    await pauseMarker(crm,tenantId,marker,at);
     return error('crm_connector_enable_race',409);
    }
    const recovered=await recoverErasureOutbox(crm,tenantId,now);
@@ -288,7 +298,7 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
   if(data.action==='disable'){
    if(!exact(data,['tenantId','action']))return error('invalid_crm_connector_action');
    const row=await connectorRow(control,tenantId);
-   await crm.prepare('UPDATE external_crm_sync_settings SET enabled=0,updated_at=? WHERE tenant_id=?').bind(at,tenantId).run();
+   await crm.prepare('UPDATE external_crm_sync_settings SET enabled=0,config_version=config_version+1,updated_at=? WHERE tenant_id=?').bind(at,tenantId).run();
    if(row)await control.prepare("UPDATE external_crm_connectors SET state='disabled',updated_by=?,updated_at=? WHERE tenant_id=?").bind(user.id,at,tenantId).run();
    if(row)await audit(control,tenantId,user,'disabled',row.provider,at);
    return json({disabled:true});
@@ -318,7 +328,7 @@ async function sendLead(provider,cfg,token,lead,erased,fetcher){
  const response=await requestWithTimeout(fetcher,target.url,token,{method:target.method,body:target.body,timeoutMs:7000});
  if(response.status===401||response.status===403)throw Object.assign(Error('crm_provider_auth_rejected'),{status:response.status});
  if(response.status===429||response.status===408||response.status>=500)throw Object.assign(Error('crm_provider_retryable'),{status:response.status,retryable:true});
- if(response.status>=300&&response.status<400)throw Object.assign(Error('crm_provider_redirect_rejected'),{status:response.status});
+ if(response.redirected||response.status>=300&&response.status<400)throw Object.assign(Error('crm_provider_redirect_rejected'),{status:response.status});
  if(!response.ok)throw Object.assign(Error('crm_provider_rejected'),{status:response.status});
  if(provider==='hubspot'){
   const data=await readJson(response);
@@ -326,7 +336,13 @@ async function sendLead(provider,cfg,token,lead,erased,fetcher){
  }
  return {status:response.status};
 }
+async function releaseUnsent(db,event,now){
+ await db.prepare("UPDATE external_crm_outbox SET state='pending',due_ms=?,lease_id=NULL,lease_until=NULL,last_error_code='crm_connector_changed' WHERE tenant_id=? AND id=? AND lease_id=? AND state='sending'")
+  .bind(now+1000,event.tenant_id,event.id,event.lease_id).run();
+ return {processed:1,retried:1};
+}
 async function processExternalCrmEvent(env,{now,fetcher}){
+ const started=Date.now(),clock=()=>now+Math.max(0,Date.now()-started);
  const db=env.CRM_DB,lease=crypto.randomUUID(),due=await db.prepare("SELECT e.tenant_id,e.id FROM external_crm_outbox e WHERE ((e.state IN('pending','retry') AND e.due_ms<=?) OR (e.state='sending' AND e.lease_until<=?)) AND NOT EXISTS(SELECT 1 FROM external_crm_outbox a WHERE a.tenant_id=e.tenant_id AND a.lead_id=e.lead_id AND a.id<>e.id AND a.state='sending' AND a.lease_until>?) ORDER BY CASE WHEN e.event_type='lead.erased' THEN 0 ELSE 1 END,e.due_ms,e.tenant_id,e.id LIMIT 1").bind(now,now,now).first();
  if(!due)return {processed:0};
  // Serialize the same lead across concurrent queue consumers. An erasure
@@ -334,29 +350,36 @@ async function processExternalCrmEvent(env,{now,fetcher}){
  const event=await db.prepare("UPDATE external_crm_outbox SET state='sending',lease_id=?,lease_until=? WHERE tenant_id=? AND id=? AND ((state IN('pending','retry') AND due_ms<=?) OR (state='sending' AND lease_until<=?)) AND NOT EXISTS(SELECT 1 FROM external_crm_outbox a WHERE a.tenant_id=external_crm_outbox.tenant_id AND a.lead_id=external_crm_outbox.lead_id AND a.id<>external_crm_outbox.id AND a.state='sending' AND a.lease_until>?) RETURNING *")
   .bind(lease,now+LEASE_MS,due.tenant_id,due.id,now,now,now).first();
  if(!event)return {processed:0};
- const control=env.CONTROL_DB,connector=await connectorRow(control,event.tenant_id),syncSettings=await db.prepare('SELECT enabled FROM external_crm_sync_settings WHERE tenant_id=?').bind(event.tenant_id).first();
+ const control=env.CONTROL_DB,connector=await connectorRow(control,event.tenant_id),syncSettings=await markerRow(db,event.tenant_id);
  // Enable is a two-database operation: preserve a pending event during the
  // brief marker-first window instead of dropping it as suppressed.
- if(connector?.state==='configured'&&syncSettings?.enabled===1)return {processed:0};
+ if(connector?.state==='configured'&&syncSettings?.enabled===1)return releaseUnsent(db,event,clock());
  if(!connector||connector.state!=='enabled'||connector.test_state!=='verified'||syncSettings?.enabled!==1){
   await markOutbox(db,event,'suppressed',{now,code:'connector_not_enabled'});
   return {processed:1,suppressed:1};
  }
  try{
-  const crm=await db.prepare('SELECT id,name,mobile_e164,interest_status,consent_status,dnd_status,preferred_location,budget_min_inr,budget_max_inr,updated_at FROM leads WHERE tenant_id=? AND id=?')
-   .bind(event.tenant_id,event.lead_id).first();
-  const receipt=await db.prepare('SELECT 1 AS erased FROM customer_erasure_receipts WHERE tenant_id=? AND lead_id=?')
-   .bind(event.tenant_id,event.lead_id).first();
-  let erased=event.event_type==='lead.erased'||!crm||!!receipt;
   const cfg=JSON.parse(connector.settings_json),token=await decryptToken(env,event.tenant_id,connector.credential_ciphertext);
-  // Decryption is asynchronous; recheck privacy state immediately before
-  // the provider request. Any later erasure waits for this lead's lease.
-  if(!erased)erased=!!await db.prepare('SELECT 1 AS erased FROM customer_erasure_receipts WHERE tenant_id=? AND lead_id=?').bind(event.tenant_id,event.lead_id).first();
-  const lead=erased?{id:event.lead_id}:{id:crm.id,...crm};
+  // A pause, credential rotation, tenant suspension or expired lease must
+  // invalidate a queued request before the external network operation.
+  const current=await control.prepare("SELECT c.* FROM external_crm_connectors c JOIN tenants t ON t.id=c.tenant_id WHERE c.tenant_id=? AND t.status IN('active','trial') AND t.storage_mode='shared'")
+   .bind(event.tenant_id).first();
+  if(!current){
+   await markOutbox(db,event,'suppressed',{now:clock(),code:'crm_tenant_unavailable'});
+   return {processed:1,suppressed:1};
+  }
+  if(!sameConnector(connector,current))return releaseUnsent(db,event,clock());
+  // Read the current fields, erasure evidence and exact marker/lease together.
+  // Any erasure after this final check still waits for the in-flight upsert.
+  const latest=await db.prepare("SELECT l.id AS live_id,l.name,l.mobile_e164,l.interest_status,l.consent_status,l.dnd_status,l.preferred_location,l.budget_min_inr,l.budget_max_inr,EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=o.tenant_id AND e.lead_id=o.lead_id) AS erased FROM external_crm_outbox o JOIN external_crm_sync_settings s ON s.tenant_id=o.tenant_id LEFT JOIN leads l ON l.tenant_id=o.tenant_id AND l.id=o.lead_id WHERE o.tenant_id=? AND o.id=? AND o.lease_id=? AND o.state='sending' AND o.lease_until>? AND s.enabled=1 AND s.config_version=?")
+   .bind(event.tenant_id,event.id,event.lease_id,clock(),syncSettings.config_version).first();
+  if(!latest||clock()>=event.lease_until)return releaseUnsent(db,event,clock());
+  const erased=event.event_type==='lead.erased'||!latest.live_id||!!latest.erased;
+  const lead=erased?{id:event.lead_id}:{...latest,id:latest.live_id};
   const sent=await sendLead(connector.provider,cfg,token,lead,erased,fetcher);
   await markOutbox(db,event,'delivered',{now,status:sent.status});
-  await control.prepare("UPDATE external_crm_connectors SET last_success_at=?,last_error_code=NULL WHERE tenant_id=? AND state='enabled'")
-   .bind(iso(now),event.tenant_id).run();
+  if(sameMarker(syncSettings,await markerRow(db,event.tenant_id)))await control.prepare("UPDATE external_crm_connectors SET last_success_at=?,last_error_code=NULL WHERE "+connectorGuard)
+   .bind(iso(clock()),...connectorArgs(connector)).run();
   return {processed:1,delivered:1,erased:erased?1:0};
  }catch(e){
   const status=Number.isInteger(e.status)?e.status:null,auth=e.message==='crm_provider_auth_rejected'||e.message==='crm_credential_unavailable'||e.message==='crm_credential_encryption_unavailable';
@@ -366,9 +389,16 @@ async function processExternalCrmEvent(env,{now,fetcher}){
   }
   if(auth||status!==null&&status>=400&&status<500&&status!==408&&status!==429){
    const code=/^[a-z0-9_]{1,80}$/.test(e.message)?e.message:'crm_provider_rejected';
-   await control.prepare("UPDATE external_crm_connectors SET state='needs_attention',test_state='failed',last_error_code=?,updated_at=? WHERE tenant_id=?")
-    .bind(code,iso(now),event.tenant_id).run();
-   await db.prepare('UPDATE external_crm_sync_settings SET enabled=0,updated_at=? WHERE tenant_id=?').bind(iso(now),event.tenant_id).run();
+   // An old in-flight request cannot pause a newer tested connector.
+   const currentMarker=await markerRow(db,event.tenant_id);
+   const changed=sameMarker(syncSettings,currentMarker)?await control.prepare("UPDATE external_crm_connectors SET state='needs_attention',test_state='failed',last_error_code=?,updated_at=? WHERE "+connectorGuard)
+    .bind(code,iso(clock()),...connectorArgs(connector)).run():null;
+   if(changed?.meta?.changes!==1){
+    const retry=event.attempts+1<MAX_ATTEMPTS;
+    await markOutbox(db,event,retry?'retry':'failed',{now:clock(),status,code:'crm_connector_changed',due:retry?clock()+retryDelay(event.attempts+1):null});
+    return retry?{processed:1,retried:1}:{processed:1,failed:1};
+   }
+   await pauseMarker(db,event.tenant_id,syncSettings,iso(clock()));
    await markOutbox(db,event,'failed',{now,status,code});
    return {processed:1,failed:1,authRequired:auth};
   }

@@ -205,3 +205,72 @@ test('concurrent CRM consumers serialize a lead erasure after its in-flight upse
   assert.equal(result.erased,1);assert.equal(props.ar3d_erased,'true');assert.equal(props.firstname,'');assert.equal(props.lastname,'');
  }finally{if(finish)finish();globalThis.fetch=originalFetch;f.close()}
 });
+
+test('a delayed verification cannot verify rotated credentials or allow an untested connector to enable',async()=>{
+ const f=fixture(),originalFetch=globalThis.fetch;
+ let release;
+ try{
+  f.env.MFA_ENCRYPTION_KEY='synthetic-mfa-encryption-key-with-sufficient-length';
+  const client=await newSession(f.env.CONTROL_DB,'client');
+  await json(await send(f,client,'POST',config),201);
+  let started;const began=new Promise(resolve=>{started=resolve}),pending=new Promise(resolve=>{release=resolve});
+  globalThis.fetch=async()=>{started();await pending;return Response.json({results:hubspotProperties})};
+  const testing=send(f,client,'POST',{action:'test'});
+  await began;
+  try{
+   const rotated=await json(await send(f,client,'POST',{...config,accessToken:'synthetic-rotated-hubspot-token-987654'}),201);
+   assert.equal(rotated.connector.testState,'pending');
+  }finally{release()}
+  assert.equal((await testing).status,409);
+  assert.equal(f.c.db.prepare('SELECT test_state FROM external_crm_connectors WHERE tenant_id=?').get(tid).test_state,'pending');
+  assert.equal((await send(f,client,'POST',{action:'enable',confirmDataTransfer:true})).status,409);
+  assert.equal(f.r.db.prepare('SELECT enabled FROM external_crm_sync_settings WHERE tenant_id=?').get(tid).enabled,0);
+ }finally{if(release)release();globalThis.fetch=originalFetch;f.close()}
+});
+test('suspended tenant cannot export lead data even when a verified connector was previously enabled',async()=>{
+ const f=fixture(),originalFetch=globalThis.fetch;
+ try{
+  f.env.MFA_ENCRYPTION_KEY='synthetic-mfa-encryption-key-with-sufficient-length';
+  const client=await newSession(f.env.CONTROL_DB,'client');
+  await json(await send(f,client,'POST',config),201);
+  globalThis.fetch=async()=>Response.json({results:hubspotProperties});
+  await json(await send(f,client,'POST',{action:'test'}),200);
+  await json(await send(f,client,'POST',{action:'enable',confirmDataTransfer:true}),200);
+  await json(await send(f,client,'POST',{action:'backfill',confirmDataTransfer:true,limit:50}),200);
+  f.c.db.prepare("UPDATE tenants SET suspended_from_status=status,status='suspended' WHERE id=?").run(tid);
+  let calls=0;
+  const result=await runExternalCrmSync(f.env,{now:Date.now()+2000,fetcher:async()=>{calls++;throw Error('must not send')}});
+  assert.equal(calls,0);assert.equal(result.suppressed,1);
+ }finally{globalThis.fetch=originalFetch;f.close()}
+});
+test('an old provider authentication failure does not pause a newly rotated and verified connector',async()=>{
+ const f=fixture(),originalFetch=globalThis.fetch;
+ let release;
+ try{
+  f.env.MFA_ENCRYPTION_KEY='synthetic-mfa-encryption-key-with-sufficient-length';
+  const client=await newSession(f.env.CONTROL_DB,'client');
+  await json(await send(f,client,'POST',config),201);
+  globalThis.fetch=async()=>Response.json({results:hubspotProperties});
+  await json(await send(f,client,'POST',{action:'test'}),200);
+  await json(await send(f,client,'POST',{action:'enable',confirmDataTransfer:true}),200);
+  await json(await send(f,client,'POST',{action:'backfill',confirmDataTransfer:true,limit:50}),200);
+  let started;const began=new Promise(resolve=>{started=resolve}),pending=new Promise(resolve=>{release=resolve});
+  const time=Date.now()+2000;
+  const inflight=runExternalCrmSync(f.env,{now:time,fetcher:async()=>{started();await pending;return new Response(null,{status:401})}});
+  await began;
+  const newToken='synthetic-rotated-hubspot-token-987654';
+  try{
+   await json(await send(f,client,'POST',{...config,accessToken:newToken}),201);
+   await json(await send(f,client,'POST',{action:'test'}),200);
+   await json(await send(f,client,'POST',{action:'enable',confirmDataTransfer:true}),200);
+  }finally{release()}
+  assert.equal((await inflight).retried,1);
+  assert.equal(f.c.db.prepare('SELECT state FROM external_crm_connectors WHERE tenant_id=?').get(tid).state,'enabled');
+  assert.equal(f.r.db.prepare('SELECT enabled FROM external_crm_sync_settings WHERE tenant_id=?').get(tid).enabled,1);
+  const retried=await runExternalCrmSync(f.env,{now:time+600000,fetcher:async(url,init)=>{
+   assert.equal(init.headers.Authorization,'Bearer '+newToken);
+   return Response.json({results:[{id:'synthetic-contact'}]});
+  }});
+  assert.equal(retried.delivered,1);
+ }finally{if(release)release();globalThis.fetch=originalFetch;f.close()}
+});
