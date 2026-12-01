@@ -151,7 +151,7 @@ test('semantic FAQ request and token usage are retained in live stream cost metr
   index:0,requestCount:1,inputTokens:12,outputTokens:4,usageUnknown:0
  })});
  await f.start();await f.begin();await f.played();await f.played();
- await f.final(0,'Where can someone find the Metro City showroom?');
+ await f.final(0,'Where can you find the showroom?');
  assert.equal(f.commits.length,1);
  assert.equal(f.commits[0].next.events.at(-1).kind,'faq');
  assert.equal(f.bridge.snapshot().metrics.llmRequests,1);
@@ -270,4 +270,15 @@ test('carrier ingress preserves stream identity and monotonically increasing med
  await f.plivo('media',{media:{track:'inbound',chunk:2,payload}});
  assert.equal(f.s.at(-1).event,'end');
  assert.equal(f.s.filter(x=>x.event==='audio_input').length,1);
+});
+
+test('an invalid model selection cannot play generated audio or override the approved FAQ state',async()=>{
+ const f=await fixture({conversational:true,semantic:true,grounded:true,generateGroundedReply:async()=>({kind:'answer',index:999,audioBytes:raw,requestCount:1,inputTokens:10,outputTokens:2,usageUnknown:0})});
+ await f.start();await f.begin();await f.played();await f.played();
+ const count=f.p.filter(x=>x.event==='playAudio').length;
+ await f.final(0,'What can you tell about the showroom?');
+ assert.equal(f.commits[0].next.events[0].kind,'retry');
+ assert.equal(f.clips.at(-1),'system_retry');
+ assert.ok(f.p.filter(x=>x.event==='playAudio').length>=count);
+ await f.played();assert.equal(f.clips.at(-1),'question_1');
 });

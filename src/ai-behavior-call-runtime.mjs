@@ -4,7 +4,7 @@
 import {validateBehaviorConfig} from './ai-behavior-core.mjs';
 import {behaviorVoicePlan} from './ai-behavior-voice-plan.mjs';
 import {sha256hex} from './core.mjs';
-import {behaviorStopRequested,behaviorEndRequested,behaviorRepeatRequested,behaviorSkipRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,behaviorContextOnlyQuestion,behaviorDirectHumanRequest,semanticQuestionCandidates} from './ai-behavior-language.mjs';
+import {behaviorStopRequested,behaviorEndRequested,behaviorRepeatRequested,behaviorSkipRequested,normalizeBehaviorAnswer,matchBehaviorKnowledgeTurn,behaviorFaqContinue,behaviorContextOnlyQuestion,behaviorDirectHumanRequest,semanticQuestionCandidates} from './ai-behavior-language.mjs';
 const digest=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x);
 const exact=(x,k)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(y=>Object.hasOwn(x,y));
@@ -88,11 +88,14 @@ function render(c,events){
   if(event.kind==='failure'&&event.value===null){review();continue}
   if(event.kind==='human_transfer'&&event.value===null){effects.push('request_human_transfer');if(c.voice.controlReplyVersion===1)speak.push('system_handoff');closing('transfer_requested');continue}
   if(event.kind==='callback'&&event.value===null){effects.push('request_callback');if(c.voice.controlReplyVersion===1)speak.push('system_callback');closing('callback_requested');continue}
-  if(event.kind==='faq'&&Number.isInteger(event.value)&&event.value>=0&&event.value<c.faq.length&&c.mode==='conversational'){
-   speak.push('faq_'+(event.value+1));faqUnknown=0;
+  const faqIndices=event.kind==='faq'&&Number.isInteger(event.value)?[event.value]:event.kind==='faq_multi'&&Array.isArray(event.value)&&event.value.length>=2&&event.value.length<=3?event.value:null;
+  if(faqIndices&&faqIndices.every(v=>Number.isInteger(v)&&v>=0&&v<c.faq.length)&&new Set(faqIndices).size===faqIndices.length&&c.mode==='conversational'){
+   speak.push(...faqIndices.map(v=>'faq_'+(v+1)));faqUnknown=0;
    // Keep the approved follow-up cue audible in the FAQ-only phase.
    // The realtime bridge treats this cue as the current question.
    speak.push(q?questionId():'system_more');
+  }else if(!q&&c.mode==='conversational'&&event.kind==='faq_continue'&&event.value===null){
+   speak.push('system_more');
   }else if(q&&event.kind==='skip'&&event.value===null&&q.optional){
    skipped.push(q.field);index++;attempt=0;seek();
   }else if(q){
@@ -154,9 +157,10 @@ export async function advanceBehaviorCall(pack,state,input,{semanticIndex=null}=
  else {
   // Derive the scoped topic from the immediately preceding persisted event.
   // Do not trust a client-supplied topic or keep context after an answer/retry.
-  const previous=state.events.at(-1),lastFaq=previous?.kind==='faq'?previous.value:-1;
-  const faq=c.mode==='conversational'?matchBehaviorKnowledge(c.faq,speech,lastFaq):-1;
-  if(faq>=0){kind='faq';value=faq}
+  const previous=state.events.at(-1),previousFaq=previous?.kind==='faq'?[previous.value]:previous?.kind==='faq_multi'?previous.value:[];
+  const faq=c.mode==='conversational'?matchBehaviorKnowledgeTurn(c.faq,speech,previousFaq):[];
+  if(faq.length){kind=faq.length===1?'faq':'faq_multi';value=faq.length===1?faq[0]:faq}
+  else if(!q&&c.mode==='conversational'&&behaviorFaqContinue(speech)){kind='faq_continue'}
   else if(q?.optional&&(skip.test(n)||behaviorSkipRequested(speech)))kind='skip';
   else if(q&&!behaviorContextOnlyQuestion(c.faq,speech)&&!repeat.test(n)&&!skip.test(n)&&!behaviorRepeatRequested(speech)&&!behaviorSkipRequested(speech)){
    const v=normalizeBehaviorAnswer(q,speech);

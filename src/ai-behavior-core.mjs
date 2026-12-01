@@ -1,7 +1,7 @@
 import {validatePropertyFollowup} from './ai-behavior-property-followup.mjs';
 // Universal behavior contract and deterministic fictional conversation runner.
 // No provider, CRM, wallet or publication side effects.
-import {behaviorSpokenKey,behaviorStopRequested,behaviorEndRequested,behaviorSkipRequested,behaviorRepeatRequested,normalizeBehaviorAnswer,matchBehaviorKnowledge,safeBehaviorKnowledgeAlias,safeBehaviorAnswerAlias,safeBehaviorContextAlias,behaviorContextOnlyQuestion,behaviorDirectHumanRequest} from './ai-behavior-language.mjs';
+import {behaviorSpokenKey,behaviorStopRequested,behaviorEndRequested,behaviorSkipRequested,behaviorRepeatRequested,normalizeBehaviorAnswer,matchBehaviorKnowledgeTurn,behaviorFaqContinue,safeBehaviorKnowledgeAlias,safeBehaviorAnswerAlias,safeBehaviorContextAlias,behaviorContextOnlyQuestion,behaviorDirectHumanRequest} from './ai-behavior-language.mjs';
 export const BEHAVIOR_SCHEMA_VERSION=1;
 export const BEHAVIOR_MODES=Object.freeze(['announcement','interactive','hybrid','conditional','conversational']);
 export const ANSWER_TYPES=Object.freeze(['text','yes_no','choice','number','date']);
@@ -195,11 +195,11 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
  if(!Array.isArray(answers)||answers.length>60||answers.some(a=>typeof a!=='string'||!a.trim()||a.length>160||bad.test(a)))fail('fictional_answers');
  let used=0;
  const fields=Object.create(null),transcript=[],effects=[],skipped=[];
- let lastFaq=-1;
+ let lastFaq=[];
  const faqAnswer=s=>{
-  const i=matchBehaviorKnowledge(c.faq,s,lastFaq);
-  lastFaq=i;
-  return i<0?null:c.faq[i].answer;
+  const indices=matchBehaviorKnowledgeTurn(c.faq,s,lastFaq);
+  lastFaq=indices;
+  return indices.length?indices.map(i=>c.faq[i].answer):null;
  };
  const say=(text)=>{if(text)transcript.push({speaker:'draft_ai',text})};
  const hear=()=>{const a=answers[used++].normalize('NFC').trim();transcript.push({speaker:'fictional_customer',text:a});return a};
@@ -222,7 +222,7 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
    if(behaviorStopRequested(response))return optedOut();
    const request=direct(response);if(request)return request;
    if(behaviorEndRequested(response))return finish('declined');
-   if(faq!==null){say(faq);say(q.text);continue}
+   if(faq!==null){faq.forEach(say);say(q.text);continue}
    if(q.optional&&behaviorSkipRequested(response)){skipped.push(q.field);break}
    const parsed=behaviorRepeatRequested(response)||behaviorSkipRequested(response)||behaviorContextOnlyQuestion(c.faq,response)?null:normalizeBehaviorAnswer(q,response),rule=parsed===null?null:q.rules.find(r=>key(r.equals)===key(parsed));
    if(parsed===null||rule?.action==='repeat'){
@@ -252,7 +252,8 @@ export function runBehaviorRehearsal(raw,{answers=[]}={}){
    if(behaviorStopRequested(answer))return optedOut();
    const request=direct(answer);if(request)return request;
    if(behaviorEndRequested(answer)||normalizeBehaviorAnswer({type:'yes_no'},answer)==='no')return finish('completed');
-   if(faq!==null){say(faq);unknownCount=0}
+   if(faq!==null){faq.forEach(say);unknownCount=0}
+   else if(behaviorFaqContinue(answer)){/* The customer is ready to ask another question. */}
    else {say(unknown());unknownCount++;if(unknownCount>=2){effects.push('would_request_human_review');return finish('needs_review')}}
    say(localized(c,'क्या आप और कुछ जानना चाहेंगे?','Is there anything else you would like to know?'));
   }

@@ -218,3 +218,43 @@ test('new reviewed assistance acknowledgement clips match rehearsal and leave hi
  const stop=await advanceBehaviorCall(p,start.state,input(0,'Stop calling. Please call me back.'));
  assert.deepEqual(stop.play,['system_optout']);
 });
+
+test('multiple approved questions and exact repeat preserve field position, audio order and frozen state',async()=>{
+ const raw=config({mode:'conversational',questions:[q('interest','Interested?','yes_no')],faq:[
+  {question:'Where is the showroom?',answer:'City center.'},
+  {question:'What are your hours?',answer:'Ten to six.'},
+  {question:'What is the parking policy?',answer:'Visitors may park outside.'}
+ ]});
+ const p=await pack(raw);let r=await beginBehaviorCall(p);
+ const query='Where is the showroom? And what are your hours?';
+ r=await advanceBehaviorCall(p,r.state,input(0,query));
+ assert.deepEqual(r.play,['faq_1','faq_2','question_1']);assert.deepEqual(r.fields,{});
+ assert.deepEqual(r.state.events[0].value,[0,1]);assert.equal(r.state.events[0].kind,'faq_multi');
+ assert.deepEqual((await inspectBehaviorCall(p,r.state)).play,r.play);
+ r=await advanceBehaviorCall(p,r.state,input(1,'Please repeat the answer','b'));
+ assert.deepEqual(r.play,['faq_1','faq_2','question_1']);assert.equal(r.turn,2);
+ r=await advanceBehaviorCall(p,r.state,input(2,'yes','c'));assert.deepEqual(r.fields,{interest:'yes'});
+ r=await advanceBehaviorCall(p,r.state,input(3,'yes please','d'));assert.deepEqual(r.play,['system_more']);
+ r=await advanceBehaviorCall(p,r.state,input(4,'What are your hours? और Where is the showroom?','e'));
+ assert.deepEqual(r.play,['faq_2','faq_1','system_more']);
+ assert.equal(JSON.stringify(r.state).includes(query),false);
+ const rehearsal=runBehaviorRehearsal(raw,{answers:[query,'Please repeat the answer','yes','yes please']});
+ assert.deepEqual(rehearsal.fields,{interest:'yes'});
+ assert.equal(rehearsal.transcript.filter(x=>x.text==='City center.').length,2);
+ assert.equal(rehearsal.transcript.filter(x=>x.text==='Ten to six.').length,2);
+ assert.ok(!rehearsal.transcript.some(x=>x.text.includes('approved information')));
+ for(const bad of [[0,0],[0,99],[0],[0,1,2,1],['0',1]]){
+  const state={...r.state,events:r.state.events.map((e,i)=>i===0?{...e,value:bad}:e)};
+  await assert.rejects(inspectBehaviorCall(p,state),/behavior_call_progress_invalid/);
+ }
+});
+test('compound questions with unknown, repeated, ambiguous or opt-out clauses never speak a partial answer',async()=>{
+ const p=await pack(config({mode:'conversational',questions:[q('interest','Interested?','yes_no')],faq:[{question:'Where is the showroom?',answer:'City center.'},{question:'What are your hours?',answer:'Ten to six.'}]}));
+ const start=await beginBehaviorCall(p);
+ for(const s of ['Where is the showroom? What is my account balance?','Where is the showroom? And where is the showroom?','Where is the showroom? Can I get a discount?','Where is the showroom? What are your hours? Where is the showroom? What are your hours?']){
+  const r=await advanceBehaviorCall(p,start.state,input(0,s));
+  assert.deepEqual(r.fields,{});assert.ok(!r.play.some(x=>x.startsWith('faq_')),s);
+ }
+ const stop=await advanceBehaviorCall(p,start.state,input(0,'Where is the showroom? Do not call again. Do not call me.'));
+ assert.equal(stop.status,'opted_out');assert.deepEqual(stop.play,['system_optout']);
+});

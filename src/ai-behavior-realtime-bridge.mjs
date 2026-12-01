@@ -277,20 +277,19 @@ export async function createBehaviorRealtimeBridge({pack,callId,accountId,maxSec
      const chars=Number.isSafeInteger(selection.ttsCharacters)&&selection.ttsCharacters>0&&selection.ttsCharacters<=260?selection.ttsCharacters:0;
      if(selection.ttsModel==='bulbul:v4-flash')ttsV4FlashCharacters+=chars;
      else if(selection.ttsModel==='bulbul:v3')ttsV3Characters+=chars;
-     else ttsUsageUnknown++;
-     if(selection.ttsUsageUnknown===1||!chars)ttsUsageUnknown++;
+     if(!['bulbul:v4-flash','bulbul:v3'].includes(selection.ttsModel)||selection.ttsUsageUnknown===1||!chars)ttsUsageUnknown++;
     }
    }
    await authorized();
    const index=Number.isInteger(selection)?selection:selection?.index;
    if(Number.isInteger(index))next=await advanceBehaviorCall(pack,view.state,input,{semanticIndex:index});
-   if(selection?.kind==='answer'&&Number.isInteger(index)&&selection.audioBytes instanceof Uint8Array)groundedAudio=selection.audioBytes;
+   if(selection?.kind==='answer'&&Number.isInteger(index)&&next.state.events.at(-1)?.kind==='faq'&&next.state.events.at(-1).value===index&&selection.audioBytes instanceof Uint8Array)groundedAudio=selection.audioBytes;
   }
   // If the caller interrupted the greeting or a prior answer before the
   // current question even started, never store their generic reply in a
   // field they haven't heard. Approved FAQ/decline control remains useful.
   const kind=next.state.events.at(-1)?.kind;
-  if(!questionStarted&&!['faq','end','optout','human_transfer','callback'].includes(kind)){
+  if(!questionStarted&&!['faq','faq_multi','faq_continue','end','optout','human_transfer','callback'].includes(kind)){
    const question=view.expectedField==='faq'?'system_more':'question_'+(view.index+1);
    playQueue=[question];pendingPlay=null;
    if(clearing){pendingPlay='question';return}

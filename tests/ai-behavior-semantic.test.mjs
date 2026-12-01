@@ -152,3 +152,21 @@ test('grounded voice rejects reordered clauses, numbers, punctuation and changed
   assert.equal(result.kind,'unknown',paraphrase);
  }
 });
+
+test('semantic and grounded model requests reject caller-specific unknown vocabulary and multiple intents',async()=>{
+ for(const transcript of [
+  'Where can someone find the Metro City showroom?',
+  'What can Rahul tell about the showroom?',
+  'What can you tell about the showroom for Priya?',
+  'What can you tell about the showroom at Unknownville?',
+  'What can you tell about the showroom? What about parking?',
+  'What can you tell about the showroom and my family?'
+ ]){
+  assert.equal(semanticRequest(config,transcript),null,transcript);
+  assert.equal(groundedReplyRequest(groundedConfig,transcript),null,transcript);
+  let calls=0;
+  assert.equal(await selectSemanticQuestion({env,config,transcript,scope,now,authorize:async()=>true,claim:async()=>{calls++;return true},fetcher:async()=>{calls++;throw Error('unexpected')}}),null);
+  assert.equal(calls,0);
+ }
+ assert.ok(semanticRequest(config,'What can you tell about the showroom?'));
+});
