@@ -155,6 +155,7 @@ test('grounded voice rejects reordered clauses, numbers, punctuation and changed
 
 test('semantic and grounded model requests reject caller-specific unknown vocabulary and multiple intents',async()=>{
  for(const transcript of [
+  'Where can someone find the Metro City showroom?',
   'What can Rahul tell about the showroom?',
   'What can you tell about the showroom for Priya?',
   'What can you tell about the showroom at Unknownville?',

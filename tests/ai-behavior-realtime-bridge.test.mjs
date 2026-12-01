@@ -151,7 +151,7 @@ test('semantic FAQ request and token usage are retained in live stream cost metr
   index:0,requestCount:1,inputTokens:12,outputTokens:4,usageUnknown:0
  })});
  await f.start();await f.begin();await f.played();await f.played();
- await f.final(0,'Where can someone find the Metro City showroom?');
+ await f.final(0,'Where can you find the showroom?');
  assert.equal(f.commits.length,1);
  assert.equal(f.commits[0].next.events.at(-1).kind,'faq');
  assert.equal(f.bridge.snapshot().metrics.llmRequests,1);
