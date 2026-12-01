@@ -185,7 +185,7 @@ export async function handleIndustryCampaigns(req,env,user,{now=Date.now()}={}){
        ORDER BY x.submitted_at DESC,x.id DESC LIMIT 1)
      AND NOT EXISTS(SELECT 1 FROM lead_consent_claims n WHERE n.tenant_id=c.tenant_id
        AND n.lead_id=c.lead_id AND n.declared_status='no'
-       AND (n.submitted_at>c.submitted_at OR (n.submitted_at=c.submitted_at AND n.id>c.id)))
+       AND n.submitted_at>=c.submitted_at)
     ORDER BY c.reviewed_at DESC,c.id DESC LIMIT 1`)
     .bind(tid,data.leadId,target.mobile_e164,campaign.purpose,iso(now)).first();
    if(!text(claim?.reference,4,160))return fail('first_party_consent_claim_not_approved_for_purpose',409);
