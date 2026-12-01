@@ -245,12 +245,14 @@ test('settlement reconciliation is MFA-only, read-only and matches Razorpay paym
   const result=await request(body);assert.equal(result.status,200,await result.clone().text());
   const data=await result.json();assert.equal(data.amountMatches,true);assert.equal(data.orderMatches,true);assert.equal(data.settlementVerified,true);assert.equal(data.bankCreditConfirmed,false);assert.equal(data.walletChanged,false);
   assert.equal(data.transactions.length,2);assert.equal(data.transactions[0].feePaise,250);assert.equal(data.transactions[0].taxPaise,45);assert.equal(data.transactions[0].settlementUtr,'UTR-SYNTHETIC-123');
-  assert.deepEqual(data.settlementEvidence,{state:'verified',providerStatus:'processed'});assert.equal(detailReads,1);
-  assert.equal(JSON.stringify(data).includes('999999'),false,'merchant-wide amount must not be attributed to the purchase');
+  assert.deepEqual(data.settlementEvidence,{state:'verified',providerStatus:'processed',settlementAmountPaise:999999,settlementFeePaise:1234,settlementTaxPaise:123});assert.equal(detailReads,1);
+  assert.equal(data.amountPaise,12345,'purchase amount remains transaction-specific');
+  assert.equal(data.settlementEvidence.settlementAmountPaise,999999,'batch total is separately labeled and never attributed to the purchase');
   for(const [mode,state,providerStatus] of [['unavailable','detail_unavailable',null],['redirect','detail_unavailable',null],['wrong_id','detail_mismatch',null],['wrong_utr','detail_mismatch','processed'],['blank_utr','detail_mismatch','processed'],['failed','detail_not_processed','failed'],['created','detail_not_processed','created']]){
    detailMode=mode;
    const response=await request(body);assert.equal(response.status,200,mode);
-   const d=await response.json();assert.equal(d.settlementVerified,false,mode);assert.equal(d.bankCreditConfirmed,false);assert.equal(d.walletChanged,false);assert.deepEqual(d.settlementEvidence,{state,providerStatus},mode);
+   const d=await response.json();assert.equal(d.settlementVerified,false,mode);assert.equal(d.bankCreditConfirmed,false);assert.equal(d.walletChanged,false);assert.equal(d.settlementEvidence.state,state,mode);assert.equal(d.settlementEvidence.providerStatus,providerStatus,mode);
+   if(['wrong_utr','blank_utr','failed','created'].includes(mode)){assert.equal(d.settlementEvidence.settlementAmountPaise,999999);assert.equal(d.settlementEvidence.settlementFeePaise,1234);assert.equal(d.settlementEvidence.settlementTaxPaise,123)}else assert.equal(d.settlementEvidence.settlementAmountPaise,null);
    assert.equal(JSON.stringify(d).includes('UTR-OTHER'),false);
   }
   const reads=detailReads;detailMode='verified';

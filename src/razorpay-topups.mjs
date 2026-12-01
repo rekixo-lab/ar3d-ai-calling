@@ -174,20 +174,21 @@ function settlementCollection(data,paymentId){
 // as this tenant's individual payment amount or infer fee arithmetic from it.
 async function settlementDetailEvidence(c,payment,{now,fetcher}){
  if(!payment.settled||payment.onHold||!payment.settlementUtr||payment.settledAt>Math.floor(now/1000))
-  return {state:'report_incomplete',providerStatus:null};
+  return {state:'report_incomplete',providerStatus:null,settlementAmountPaise:null,settlementFeePaise:null,settlementTaxPaise:null};
  let detail;
  try{detail=await vendor(c,'settlements/'+payment.settlementId,{fetcher})}
- catch{return {state:'detail_unavailable',providerStatus:null}}
+ catch{return {state:'detail_unavailable',providerStatus:null,settlementAmountPaise:null,settlementFeePaise:null,settlementTaxPaise:null}}
  try{
   if(detail?.entity!=='settlement'||detail.id!==payment.settlementId||!['created','processed','failed'].includes(detail.status)||
     !moneyWithin(detail.amount,1000000000000)||!moneyWithin(detail.fees,1000000000000)||!moneyWithin(detail.tax,1000000000000)||
     !Number.isSafeInteger(detail.created_at)||detail.created_at<1||detail.created_at>Math.floor(now/1000))
    throw Error('razorpay_settlement_detail_mismatch');
+  const totals={settlementAmountPaise:detail.amount,settlementFeePaise:detail.fees,settlementTaxPaise:detail.tax};
   const utr=settlementUtr(detail.utr);
-  if(detail.status!=='processed')return {state:'detail_not_processed',providerStatus:detail.status};
-  if(!utr||utr!==payment.settlementUtr)return {state:'detail_mismatch',providerStatus:detail.status};
-  return {state:'verified',providerStatus:detail.status};
- }catch{return {state:'detail_mismatch',providerStatus:null}}
+  if(detail.status!=='processed')return {state:'detail_not_processed',providerStatus:detail.status,...totals};
+  if(!utr||utr!==payment.settlementUtr)return {state:'detail_mismatch',providerStatus:detail.status,...totals};
+  return {state:'verified',providerStatus:detail.status,...totals};
+ }catch{return {state:'detail_mismatch',providerStatus:null,settlementAmountPaise:null,settlementFeePaise:null,settlementTaxPaise:null}}
 }
 function settlementDay(value){
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
