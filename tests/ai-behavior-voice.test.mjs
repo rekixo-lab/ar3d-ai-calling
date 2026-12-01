@@ -491,7 +491,7 @@ function streamRequest(f,url,{valid=true,signWss=false}={}){
 async function approvedLivePack(f,recognitionKeyterms=undefined,customConfig=liveConfig){
  const v=await create(f,recognitionKeyterms===undefined?customConfig:{...customConfig,voice:{...customConfig.voice,recognitionKeyterms}}),status=await expect(await call(f,v,'/review','POST',reviewed(v),reviewer),201);
  const intro=status.prompts.find(p=>p.id==='system_consent');
- assert.match(intro.text,/लाइव सर्वम ए आई/);assert.match(intro.text,/जब ए आई बोल रही हो/);
+ assert.match(intro.text,/सर्वम ए आई आपकी लाइव आवाज़ समझेगा/);assert.match(intro.text,/स्वीकृत सार्वजनिक जानकारी/);
  const wav=telephonyAudioPreview(syntheticMulaw),headers={headers:{'x-behavior-digest':v.digest,'content-type':'audio/wav'}};
  for(const p of status.prompts){
   const st=await expect(await call(f,v,'/prompts/'+p.id+'/upload','POST',wav,admin,headers),201);
@@ -506,7 +506,11 @@ async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,custom
  if(selected.maxSeconds===90)assert.equal((await jobReq(f,reviewData(v,pack))).status,409);
  const r=await expect(await jobReq(f,reviewData(v,pack,{maxSeconds})),201),id=r.jobIds[0];
  assert.equal((await jobReq(f,{action:'start',jobIds:[id],confirmDialing:true},clientActor,now+1000)).status,409);
- f.env.AR3D_SARVAM_BUDGET_PULSE_MICROS='306800';
+ Object.assign(f.env,{
+  AR3D_PLIVO_BUDGET_CURRENCY:'INR',AR3D_PLIVO_BUDGET_CEILING_MICROS:'100000000',AR3D_PLIVO_BUDGET_PULSE_MICROS:'224200',
+  AR3D_SARVAM_BUDGET_CURRENCY:'INR',AR3D_SARVAM_BUDGET_CEILING_MICROS:'100000000',
+  AR3D_SARVAM_BUDGET_PULSE_MICROS:customConfig.voice.groundedRepliesVersion===1?'3100000':'306800'
+ });
  await releaseJob(f,id);
  assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
  assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async(url,o)=>{
