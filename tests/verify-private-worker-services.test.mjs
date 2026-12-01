@@ -26,7 +26,7 @@ test('verifies every explicitly enabled private Worker binding before deployment
 test('missing private consent Worker blocks before any migration can run',async()=>{
  await assert.rejects(verifyPrivateWorkerServices({accountId,token,env:{
   AR3D_CONSENT_BINDING_READY:'true'
- },fetcher:async()=>new Response('not found',{status:404})}),/required_private_worker_missing:ar3d-calling-consent/);
+ },fetcher:async()=>new Response('not found',{status:404})}),/required_private_workers_missing:ar3d-calling-consent/);
 });
 
 test('permission and redirect errors fail closed without exposing provider response bodies',async()=>{
