@@ -25,5 +25,6 @@ test('guarded production deployment refuses to migrate or publish an unprotected
  const guard=deploy.indexOf('node scripts/verify-main-protection.mjs');
  const firstRemoteWrite=deploy.indexOf('d1 execute');
  assert.ok(guard>0&&firstRemoteWrite>guard);
+ assert.match(deploy,/inputs\.operation == 'initialize' \|\| inputs\.operation == 'deploy'/);
  assert.match(deploy,/GITHUB_TOKEN:\s*\$\{\{ github\.token \}\}/);
 });

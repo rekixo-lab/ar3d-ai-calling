@@ -75,7 +75,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Require protected main before production migrations and deployment
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.operation == 'initialize' || inputs.operation == 'deploy'))
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
