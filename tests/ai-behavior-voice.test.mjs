@@ -928,7 +928,9 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
    assert.fail('unexpected grounded voice provider request '+url);
   };
   const stream=await liveFixture(f,undefined,{maxSeconds:90,customConfig,fetcherOverride});
-  await stream.next(); // acknowledge the reviewed system_more prompt before sending the answer
+  stream.sendSarvam('vad.speech_start');
+  await until(()=>stream.plivo.sent.at(-1)?.event==='clearAudio','customer interrupts the reviewed FAQ prompt');
+  stream.sendPlivo('clearedAudio');
   const before=stream.checkpoint();
   stream.sendSarvam('transcript.final',{utterance_idx:0,text:'What can you tell about the showroom?'});
   await until(()=>stream.checkpoint()!==before,'grounded generated voice checkpoint');
