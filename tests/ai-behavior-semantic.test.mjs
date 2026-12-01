@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {semanticRequest,selectSemanticQuestion,claimSemanticRequest,semanticFundingConfig} from '../src/ai-behavior-semantic.mjs';
 import {groundedReplyRequest,selectGroundedReply} from '../src/ai-behavior-grounded-reply.mjs';
 const config={mode:'conversational',voice:{semanticVersion:1},faq:[{question:'Where is the showroom located?',answer:'Approved answer only',retrievalVersion:3}]};
-const transcript='What is the showroom location?';
+const transcript='What can you tell about the showroom?';
 const now=Date.parse('2026-11-30T12:00:00Z');
 const env={SARVAM_CONVERSATION_API_KEY:'synthetic-dedicated-model-key',SARVAM_API_KEY:'synthetic-speech-key',AR3D_SEMANTIC_DAILY_MAX:'10',AR3D_SEMANTIC_FUNDING_APPROVAL_REFERENCE:'Synthetic funding approval',AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL:new Date(now+60000).toISOString()};
 const scope={tenantId:'11111111-1111-4111-8111-111111111111',sessionId:'22222222-2222-4222-8222-222222222222',turn:1};
@@ -39,7 +39,7 @@ const groundedConfig={
  voice:{semanticVersion:1,groundedRepliesVersion:1},
  faq:[{question:'Where is the showroom located?',answer:'The showroom is located at 10 Market Road.',retrievalVersion:3}]
 };
-const groundedTranscript='What is the showroom location?';
+const groundedTranscript='What can you tell about the showroom?';
 test('grounded reply request sends only the one approved public FAQ candidate, not tenant or customer records',()=>{
  const r=groundedReplyRequest(groundedConfig,groundedTranscript);
  assert.deepEqual(r?.candidates,[{index:0,question:groundedConfig.faq[0].question,answer:groundedConfig.faq[0].answer}]);
