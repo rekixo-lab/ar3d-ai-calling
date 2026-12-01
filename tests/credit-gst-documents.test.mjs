@@ -81,6 +81,8 @@ test('IRP claim recovers ambiguous submission without duplicate, verifies signed
  assert.equal((await post({tenantId:tid,id:invoice,action:'void',reference:'Synthetic cancellation',confirmed:true})).status,409);
  const recovered=await post(register);assert.equal(recovered.status,200,await recovered.clone().text());assert.equal((await recovered.json()).irp.irn,irn);
  assert.equal(generated,1);
+ const persisted=f.c.db.prepare('SELECT posted_at,registered_at FROM credit_gst_irp_registrations WHERE document_id=?').get(invoice);
+ assert.ok(Date.parse(persisted.registered_at)>=Date.parse(persisted.posted_at));
  assert.equal(payload.ValDtls.TotInvVal,118);
  await assert.rejects(verifyIrpEvidence({...saved,signedQrCode:saved.signedQrCode.replace(/\.[^.]+$/,'.AAAA')},{key,issuer},payload));
  await assert.rejects(verifyIrpEvidence({...saved,signedInvoice:token({...payload,ValDtls:{...payload.ValDtls,OthChrg:1},Irn:irn,AckNo:Number(ackNo),AckDt:ackDate})},{key,issuer},payload));

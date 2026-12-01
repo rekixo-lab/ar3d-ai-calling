@@ -782,7 +782,7 @@ export function checkColumns(columns, binding, tableName) {
   const expected = REQUIRED_COLUMNS[binding]?.[tableName];
   if (!expected || !Array.isArray(columns)) throw Error('Invalid column inspection input.');
   const missing = expected.filter(column => !columns.includes(column));
-  if (missing.length) throw Error(D1_NAME[binding] + '.' + tableName + ' missing columns: ' + missing.join(', '));
+  if (missing.length) throw Error(D1_NAME[binding] + '.' + tableName + ' missing columns: ' + missing.join(', ') + '; existing columns: ' + columns.join(', '));
 }
 
 export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, template }) {
@@ -1093,6 +1093,8 @@ export function configuredPrivateServices(existing=[],env={}) {
     add('INDUSTRY_NOTICE_RECORD_SERVICE','ar3d-calling-notice-record');
     add('INDUSTRY_NOTICE_IDENTITY_SERVICE','ar3d-calling-notice-identity');
   }
+  if(env.AR3D_GST_IRP_BINDING_READY==='true')
+    add('GST_IRP_SERVICE','ar3d-calling-gst-irp');
   const bindings=new Set(),targets=new Set();
   for(const item of services){
     if(!item||typeof item.binding!=='string'||!item.binding||

@@ -149,5 +149,5 @@ export async function handleCreditGstDocuments(req,env,user,{now=Date.now()}={})
   }
   const result=await read();
   return result?.state===(d.action==='issue'?'issued':'void')?json({document:summary(result)}):fail('document changed; refresh',409);
- }catch(e){console.error('GST document register unavailable',String(e?.name||'error'));return fail('GST document operation not confirmed; refresh and review before retrying',503)}
+ }catch(e){const reason=typeof e?.message==='string'&&/^(?:IRP |Invalid IRP |Unsupported IRP |Unexpected signed |Signed IRP |GST snapshot|Unissued numbered)/.test(e.message)?e.message:'unexpected';console.error('GST document register unavailable',String(e?.name||'error'),reason);return fail('GST document operation not confirmed; refresh and review before retrying',503)}
 }

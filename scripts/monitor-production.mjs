@@ -7,8 +7,9 @@ export async function monitor({base=TARGET,fetchFn=fetch}={}){
   // methods, no redirects, expected content types and a 401 auth barrier.
   // The periodic monitor stays GET-only. Only the deploy acceptance smoke
   // uses the safe POST-to-Hangup Plivo Application Answer check.
-  const healthy=await smoke(base,fetchFn,{checkPlivoAnswer:false});
-  return {healthy,service:'ar3d-ai-calling',checkedWithoutSecrets:true};
+  const performanceBudgetMs=4000;
+  const healthy=await smoke(base,fetchFn,{checkPlivoAnswer:false,maxLatencyMs:performanceBudgetMs,timeoutMs:5000});
+  return {healthy,service:'ar3d-ai-calling',checkedWithoutSecrets:true,performanceBudgetMs};
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
   try{

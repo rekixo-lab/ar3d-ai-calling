@@ -17,8 +17,9 @@ export function validateSmokeBase(raw){
   return url.origin;
 }
 
-export async function smoke(base,fetchFn=fetch,{checkPlivoAnswer=true}={}){
+export async function smoke(base,fetchFn=fetch,{checkPlivoAnswer=true,maxLatencyMs=0,timeoutMs=5000}={}){
   const origin=validateSmokeBase(base);
+  if(!Number.isSafeInteger(maxLatencyMs)||maxLatencyMs<0||maxLatencyMs>10000||!Number.isSafeInteger(timeoutMs)||timeoutMs<500||timeoutMs>15000)throw Error('invalid smoke performance budget');
   const checks=[
     ['/',200,'text/html',async r=>(await r.text()).includes('<title>AR3D AI Calling | AI telecalling software</title>')],
     ['/pricing',200,'text/html',async r=>(await r.text()).includes('<title>Pricing | AR3D AI Calling</title>')],
@@ -50,13 +51,16 @@ export async function smoke(base,fetchFn=fetch,{checkPlivoAnswer=true}={}){
   let ok=true;
   for(const [path,status,contentType,check] of checks){
     try{
+      const started=Date.now();
       const response=await fetchFn(new URL(path,origin),{
-        method:'GET',redirect:'error',cache:'no-store'
+        method:'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(timeoutMs)
       });
       const type=(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
       const valid=response.status===status&&type===contentType&&await check(response);
-      console.log(path,'HTTP '+response.status,valid?'PASS':'FAIL');
-      if(!valid)ok=false;
+      const elapsed=Date.now()-started;
+      const withinBudget=maxLatencyMs===0||elapsed<=maxLatencyMs;
+      console.log(path,'HTTP '+response.status,elapsed+'ms',valid&&withinBudget?'PASS':'FAIL');
+      if(!valid||!withinBudget)ok=false;
     }catch{
       // Never print response bodies, internal errors or request metadata.
       console.log(path,'FAIL (network or unexpected response)');
@@ -70,8 +74,9 @@ export async function smoke(base,fetchFn=fetch,{checkPlivoAnswer=true}={}){
   if(checkPlivoAnswer){
    const path='/v1/provider/plivo/inbound-unavailable';
    try{
+    const started=Date.now();
     const response=await fetchFn(new URL(path,origin),{
-      method:'POST',redirect:'error',cache:'no-store',
+      method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(timeoutMs),
       headers:{'Content-Type':'application/x-www-form-urlencoded'},
       body:''
     });
@@ -79,8 +84,10 @@ export async function smoke(base,fetchFn=fetch,{checkPlivoAnswer=true}={}){
     const xml=await response.text();
     const valid=response.status===200&&type==='application/xml'&&
       xml==='<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>';
-    console.log(path,'POST HTTP '+response.status,valid?'PASS':'FAIL');
-    if(!valid)ok=false;
+    const elapsed=Date.now()-started;
+    const withinBudget=maxLatencyMs===0||elapsed<=maxLatencyMs;
+    console.log(path,'POST HTTP '+response.status,elapsed+'ms',valid&&withinBudget?'PASS':'FAIL');
+    if(!valid||!withinBudget)ok=false;
   }catch{
     console.log(path,'POST FAIL (network or unexpected response)');
     ok=false;

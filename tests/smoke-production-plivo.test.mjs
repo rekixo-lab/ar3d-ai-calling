@@ -53,3 +53,14 @@ test('smoke accepts only calling hostname and calling Worker URL',()=>{
   'https://aicalling.ar3dstudio.in?x=true'
  ])assert.throws(()=>validateSmokeBase(url),/isolated Calling Worker|invalid smoke target/);
 });
+
+
+test('read-only production monitor enforces a bounded per-endpoint latency budget',async()=>{
+ const calls=[];
+ const slow=async(url,init)=>{
+  await new Promise(resolve=>setTimeout(resolve,8));
+  return simulated(calls)(url,init);
+ };
+ assert.equal(await smoke(host,slow,{checkPlivoAnswer:false,maxLatencyMs:1,timeoutMs:1000}),false);
+ assert.equal(calls.every(c=>c.method==='GET'),true);
+});
