@@ -1100,6 +1100,9 @@ export function verifiedSchemaState(modes) {
   // These are whole, explicitly reviewed additive groups on the complete
   // prior Calling schema. A completed group can be resumed after a failed
   // deployment; arbitrary partial tables or unrelated upgrades still fail.
+  if(modes?.CONTROL_DB==='control_global_suppressions_upgrade'&&modes?.CRM_DB==='crm_first_party_consent_upgrade')return 'first_party_calling_upgrade';
+  if(modes?.CONTROL_DB==='control_global_suppressions_upgrade'&&modes?.CRM_DB==='ready')return 'control_global_suppressions_upgrade';
+  if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_first_party_consent_upgrade')return 'crm_first_party_consent_upgrade';
   if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'external_crm_connectors_upgrade';
   if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='ready')return 'control_external_crm_connector_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'crm_external_crm_outbox_upgrade';
