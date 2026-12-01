@@ -80,13 +80,9 @@ async function readJson(response){
  try{return JSON.parse(dec.decode(bytes))}catch{throw Error('crm_provider_response_invalid')}
 }
 async function requestWithTimeout(fetcher,url,token,options={}){
- const controller=new AbortController();let timer;
- try{
-  return await Promise.race([
-   fetcher(url,{method:options.method||'GET',redirect:'manual',headers:{Authorization:'Bearer '+token,Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{})},...(options.body?{body:JSON.stringify(options.body)}:{}),signal:controller.signal}),
-   new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('crm_provider_timeout'))},options.timeoutMs||5000)})
-  ]);
- }finally{clearTimeout(timer)}
+ const timeoutMs=options.timeoutMs||5000;
+ const signal=AbortSignal.timeout(timeoutMs);
+ return fetcher(url,{method:options.method||'GET',redirect:'manual',headers:{Authorization:'Bearer '+token,Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{})},...(options.body?{body:JSON.stringify(options.body)}:{}),signal});
 }
 function hubspotPropertyNames(data){
  if(!Array.isArray(data?.results))throw Error('crm_provider_schema_invalid');
@@ -127,8 +123,21 @@ function nameParts(value){
 }
 function mappedLead(provider,config,lead,erased){
  if(erased){
-  return provider==='hubspot'?{ar3d_lead_id:lead.id,ar3d_erased:'true'}:
+  const props=provider==='hubspot'?{ar3d_lead_id:lead.id,ar3d_erased:'true'}:
    {AR3D_Lead_Id__c:lead.id,AR3D_Erased__c:true};
+  // Keep the external tombstone keyed by the stable AR3D ID, but actively
+  // clear every field this connector was authorized to send. A tombstone
+  // alone would leave the previously synchronized PII in the provider CRM.
+  for(const field of config.fields){
+   if(field==='name'){
+    if(provider==='hubspot'){props.firstname='';props.lastname=''}
+    else{props.FirstName='';props.LastName=''}
+   }else{
+    const target=providerFieldMap[provider][field][0];
+    props[target]=provider==='salesforce'&&['budgetMinInr','budgetMaxInr'].includes(field)?null:'';
+   }
+  }
+  return props;
  }
  const props=provider==='hubspot'?{ar3d_lead_id:lead.id,ar3d_erased:'false'}:{AR3D_Lead_Id__c:lead.id,AR3D_Erased__c:false};
  for(const field of config.fields){
@@ -200,8 +209,15 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
    if(!exact(data,['tenantId','action','provider','accessToken','fields','instanceUrl','confirmDataTransfer'])||
     !['hubspot','salesforce'].includes(data.provider)||data.confirmDataTransfer!==true||!clean(data.accessToken,24,4096))
     return error('invalid_crm_connector_configuration');
-   const cfg=settings(data.provider,data.fields,data.instanceUrl),cipher=await encryptToken(env,tenantId,data.accessToken);
-   // Disable the CRM-side trigger before replacing any provider credentials.
+   const cfg=settings(data.provider,data.fields,data.instanceUrl);
+   const existing=await connectorRow(control,tenantId);
+   if(existing){
+    const previous=JSON.parse(existing.settings_json);
+    if(existing.provider!==data.provider||JSON.stringify(previous.fields)!==JSON.stringify(cfg.fields))
+     return error('crm_connector_field_changes_require_external_cleanup',409);
+   }
+   const cipher=await encryptToken(env,tenantId,data.accessToken);
+   // Disable the CRM-side trigger before rotating provider credentials.
    await crm.prepare("INSERT INTO external_crm_sync_settings(tenant_id,enabled,config_version,updated_at) VALUES(?,0,1,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=0,config_version=config_version+1,updated_at=excluded.updated_at").bind(tenantId,at).run();
    await control.batch([
     control.prepare("INSERT INTO external_crm_connectors(tenant_id,provider,state,settings_json,credential_ciphertext,test_state,tested_at,last_success_at,last_error_code,created_by,updated_by,created_at,updated_at) VALUES(?,?,'configured',?,?,'pending',NULL,NULL,NULL,?,?,?,?) ON CONFLICT(tenant_id) DO UPDATE SET provider=excluded.provider,state='configured',settings_json=excluded.settings_json,credential_ciphertext=excluded.credential_ciphertext,test_state='pending',tested_at=NULL,last_success_at=NULL,last_error_code=NULL,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
