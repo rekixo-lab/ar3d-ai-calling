@@ -178,7 +178,7 @@ test('grounded answer streams a one-use generated 8 kHz voice clip and records t
   ttsRequestCount:1,ttsCharacters:Array.from(answer).length,ttsModel:'bulbul:v4-flash',ttsUsageUnknown:0
  })});
  await f.start();await f.begin();await f.played();await f.played();
- await f.final(0,'What is the showroom location?');
+ await f.final(0,'What can you tell about the showroom?');
  assert.equal(f.commits.length,1);assert.equal(f.commits[0].next.events.at(-1).kind,'faq');
  assert.deepEqual(f.clips,['greeting','question_1']);
  assert.ok(f.p.some(x=>x.event==='playAudio'));
@@ -198,7 +198,7 @@ test('grounded answer falls back to the exact approved FAQ audio when dynamic TT
   ttsRequestCount:1,ttsCharacters:32,ttsModel:'bulbul:v4-flash',ttsUsageUnknown:1
  })});
  await f.start();await f.begin();await f.played();await f.played();
- await f.final(0,'What is the showroom location?');
+ await f.final(0,'What can you tell about the showroom?');
  assert.equal(f.commits.length,1);assert.equal(f.clips.at(-1),'faq_1');
  assert.equal(f.bridge.snapshot().metrics.ttsRequests,1);
  assert.equal(f.bridge.snapshot().metrics.ttsUsageUnknown,1);
