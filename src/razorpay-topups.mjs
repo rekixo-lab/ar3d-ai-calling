@@ -146,22 +146,24 @@ function settlementRecord(v){
     !moneyWithin(v.fee,1000000000000)||!moneyWithin(v.tax,1000000000000)||
     typeof v.settled!=='boolean'||typeof v.on_hold!=='boolean'||
     !Number.isSafeInteger(v.created_at)||v.created_at<1)throw Error('razorpay_settlement_record_mismatch');
- const settlementId=v.settlement_id??null,settledAt=v.settled_at??null,paymentId=v.payment_id??null,utr=v.settlement_utr??null;
+ const settlementId=v.settlement_id??null,settledAt=v.settled_at??null,paymentId=v.payment_id??null,orderId=v.order_id??null,utr=v.settlement_utr??null;
  if(settlementId!==null&&!validId(settlementId,'setl_'))throw Error('razorpay_settlement_id_mismatch');
+ if(orderId!==null&&!validId(orderId,'order_'))throw Error('razorpay_settlement_order_id_mismatch');
  if(paymentId!==null&&!validId(paymentId,'pay_'))throw Error('razorpay_settlement_payment_id_mismatch');
- if(utr!==null&&(typeof utr!=='string'||!utr.length||utr.length>80||/[\\u0000-\\u001f\\u007f]/u.test(utr)))throw Error('razorpay_settlement_utr_mismatch');
+ if(utr!==null&&(typeof utr!=='string'||!utr.length||utr.length>80||/[\u0000-\u001f\u007f]/u.test(utr)))throw Error('razorpay_settlement_utr_mismatch');
  if(settledAt!==null&&(!Number.isSafeInteger(settledAt)||settledAt<1))throw Error('razorpay_settlement_date_mismatch');
  if(v.settled&&(!settlementId||!settledAt))throw Error('razorpay_settlement_evidence_incomplete');
  return {id:v.entity_id,type:v.type,amountPaise:v.amount,debitPaise:v.debit,creditPaise:v.credit,
   feePaise:v.fee,taxPaise:v.tax,currency:v.currency,settled:v.settled,onHold:v.on_hold,
-  createdAt:v.created_at,settledAt,settlementId,settlementUtr:utr,paymentId};
+  createdAt:v.created_at,settledAt,settlementId,settlementUtr:utr,paymentId,orderId};
 }
-function settlementCollection(data){
+function settlementCollection(data,paymentId){
  if(data?.entity!=='collection'||!Array.isArray(data.items)||data.count!==data.items.length||data.items.length>SETTLEMENT_PAGE)throw Error('razorpay_settlement_collection_mismatch');
- return data.items.map(settlementRecord);
+ // Filter merchant-wide rows before parsing; never return unrelated transactions.
+ return data.items.filter(x=>(x?.type==='payment'&&x.entity_id===paymentId)||(['refund','transfer'].includes(x?.type)&&x.payment_id===paymentId)).map(settlementRecord);
 }
 function settlementDay(value){
- if(typeof value!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return null;
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
  const [year,month,day]=value.split('-').map(Number),date=new Date(Date.UTC(year,month-1,day));
  if(year<2000||year>2100||month<1||month>12||day<1||day>31||
     date.getUTCFullYear()!==year||date.getUTCMonth()+1!==month||date.getUTCDate()!==day)return null;
@@ -183,25 +185,25 @@ export async function handleRazorpaySettlementRecon(req,env,user,{now=Date.now()
     Object.hasOwn(d,'offset')&&(!Number.isSafeInteger(d.offset)||d.offset<0||d.offset>10000||d.offset%SETTLEMENT_PAGE!==0))return err('invalid settlement reconciliation request');
  try{
   if(user?.globalRole!=='super_admin'||!await currentSuperAdminMfa(db,user,now))return err('current MFA Super Admin required',403);
-  const topup=await db.prepare("SELECT topup_id AS purchase_id,tenant_id,account_id,payment_id,amount_paise,state FROM razorpay_topup_links WHERE topup_id=? AND tenant_id=? AND account_id=? AND state IN('captured','credited')").bind(d.purchaseId,d.tenantId,c.account).first();
-  const recurring=await db.prepare("SELECT c.id AS purchase_id,c.tenant_id,s.account_id,c.payment_id,c.amount_paise,c.state FROM razorpay_subscription_charges c JOIN razorpay_subscriptions s ON s.id=c.subscription_id AND s.tenant_id=c.tenant_id WHERE c.id=? AND c.tenant_id=? AND s.account_id=? AND c.state IN('captured','credited')").bind(d.purchaseId,d.tenantId,c.account).first();
+  const topup=await db.prepare("SELECT topup_id AS purchase_id,tenant_id,account_id,payment_id,order_id,amount_paise,state FROM razorpay_topup_links WHERE topup_id=? AND tenant_id=? AND account_id=? AND state IN('captured','credited')").bind(d.purchaseId,d.tenantId,c.account).first();
+  const recurring=await db.prepare("SELECT c.id AS purchase_id,c.tenant_id,s.account_id,c.payment_id,c.order_id,c.amount_paise,c.state FROM razorpay_subscription_charges c JOIN razorpay_subscriptions s ON s.id=c.subscription_id AND s.tenant_id=c.tenant_id WHERE c.id=? AND c.tenant_id=? AND s.account_id=? AND c.state IN('captured','credited')").bind(d.purchaseId,d.tenantId,c.account).first();
   if(topup&&recurring)throw Error('razorpay_settlement_purchase_identity_conflict');
   const purchase=topup||recurring;
   if(!purchase)return err('verified Razorpay purchase not found',404);
-  if(!validId(purchase.payment_id,'pay_')||!Number.isSafeInteger(purchase.amount_paise)||purchase.amount_paise<1)return err('verified Razorpay payment identity unavailable',409);
+  if(!validId(purchase.payment_id,'pay_')||!validId(purchase.order_id,'order_')||!Number.isSafeInteger(purchase.amount_paise)||purchase.amount_paise<1)return err('verified Razorpay payment identity unavailable',409);
   const day=settlementDay(d.settlementDate),offset=d.offset??0;
-  const query=new URLSearchParams({year:String(day.year),month:String(day.month),day:String(day.day),count:String(SETTLEMENT_PAGE),skip:String(offset)});
+  const query=new URLSearchParams({year:String(day.year),month:String(day.month).padStart(2,'0'),day:String(day.day).padStart(2,'0'),count:String(SETTLEMENT_PAGE),skip:String(offset)});
   const report=await vendor(c,'settlements/recon/combined?'+query.toString(),{fetcher});
-  const rows=settlementCollection(report);
-  const transactions=rows.filter(x=>(x.type==='payment'&&x.id===purchase.payment_id)||
-    (['refund','transfer'].includes(x.type)&&x.paymentId===purchase.payment_id));
+  const transactions=settlementCollection(report,purchase.payment_id);
+  if(new Set(transactions.map(x=>x.id)).size!==transactions.length||transactions.some(x=>x.orderId!==null&&x.orderId!==purchase.order_id))throw Error('razorpay_settlement_scope_mismatch');
   const paymentRows=transactions.filter(x=>x.type==='payment');
   const payment=paymentRows.length===1?paymentRows[0]:null;
   const amountMatches=!!payment&&payment.amountPaise===purchase.amount_paise;
+  const orderMatches=!!payment&&payment.orderId===purchase.order_id;
   return json({tenantId:d.tenantId,purchaseId:d.purchaseId,paymentId:purchase.payment_id,purchaseState:purchase.state,
    amountPaise:purchase.amount_paise,settlementDate:d.settlementDate,transactions:transactions.map(x=>({...x,amountMatches:x.type==='payment'?x.amountPaise===purchase.amount_paise:null})),
-   providerPage:{offset,limit:SETTLEMENT_PAGE,scanned:rows.length,hasMore:rows.length===SETTLEMENT_PAGE},
-   amountMatches,settlementVerified:amountMatches&&payment.settled===true,bankCreditConfirmed:false,walletChanged:false,checkedAt:iso(now),
+   providerPage:{offset,limit:SETTLEMENT_PAGE,scanned:report.items.length,hasMore:report.items.length===SETTLEMENT_PAGE},
+   amountMatches,orderMatches,settlementVerified:amountMatches&&orderMatches&&payment.settled===true&&!payment.onHold&&!!payment.settlementUtr,bankCreditConfirmed:false,walletChanged:false,checkedAt:iso(now),
    notice:'Razorpay-reported settlement evidence only. Match the settlement UTR against the bank statement separately; no wallet balance changed.'});
  }catch(e){
   console.error('Razorpay settlement reconciliation unavailable',String(e?.name||'error'));
