@@ -15,11 +15,12 @@ test('inventory identifies exact missing items, invalid backup key and invalid p
 });
 test('remote inspection always checks exact private groups and never emits provider errors or asserts live acceptance',async()=>{
  const flags=[];
- const rows=await readinessReport(valid,{inspect:async opts=>{assert.equal(opts.mode,'preflight');return {modes:{CONTROL_DB:'ready',CRM_DB:'ready'}}},verify:async opts=>{flags.push(Object.keys(opts.env));if(opts.env.AR3D_DND_BINDING_READY)throw Error('PRIVATE_PROVIDER_BODY')}});
+ const rows=await readinessReport(valid,{auditRoutes:async()=>({complete:true,checkedZones:1,exposed:[]}),inspect:async opts=>{assert.equal(opts.mode,'preflight');return {modes:{CONTROL_DB:'ready',CRM_DB:'ready'}}},verify:async opts=>{flags.push(Object.keys(opts.env));if(opts.env.AR3D_DND_BINDING_READY)throw Error('PRIVATE_PROVIDER_BODY')}});
  assert.equal(flags.length,4);assert.ok(flags.every(x=>x.length===1));
  const by=Object.fromEntries(rows.map(r=>[r.name,r.status]));
  assert.equal(by['Production database and R2 identity/schema'],'verified');
  assert.equal(by['AR3D_DND_BINDING_READY private Worker presence'],'not verified');
+ assert.equal(by['Private Worker routes in token-visible zones'],'no matching routes in visible zones');
  assert.equal(by['Live human handoff, both call legs and opt-out'],'external acceptance required');
  assert.ok(!renderReadiness(rows).includes('PRIVATE_PROVIDER_BODY'));
 });
@@ -41,4 +42,19 @@ test('backup credential reuse is detected even with incomplete configuration and
  assert.ok(!renderReadiness(rows).includes('synthetic-id'));
  assert.equal(backupKeyValid(Buffer.alloc(32,1).toString('base64')),true);
  assert.equal(backupKeyValid('invalid'),false);
+});
+
+test('partial authority configuration detects duplicate credentials without exposing them',()=>{
+ const token='synthetic-shared-authority-token-123456';
+ const raw=JSON.stringify({AUTHORITY_TOKEN:token,AUTHORITY_URL:'https://consent.example.com/v1/check',AUTHORITY_APPROVAL_REF:'Synthetic authority review'});
+ const rows=configurationInventory({...valid,AR3D_PRIVATE_CONSENT_SECRETS_JSON:raw,AR3D_PRIVATE_DND_SECRETS_JSON:raw});
+ assert.equal(rows.find(x=>x.name==='Independent authority credential set').status,'invalid or reused');
+ assert.equal(rows.find(x=>x.name==='AR3D_PRIVATE_GST_IRP_SECRETS_JSON').status,'missing');
+ assert.ok(!renderReadiness(rows).includes(token));
+});
+test('readiness distinguishes public exposure from a partial or inaccessible zone audit',async()=>{
+ for(const [audit,status] of [[{complete:true,checkedZones:1,exposed:[]},'no matching routes in visible zones'],[{complete:false,checkedZones:1,exposed:[]},'not verified'],[{complete:false,checkedZones:1,exposed:['ar3d-calling-consent']},'public route detected']]){
+  const rows=await readinessReport(valid,{inspect:async()=>({modes:{CONTROL_DB:'ready',CRM_DB:'ready'}}),verify:async()=>({verified:[]}),auditRoutes:async()=>audit});
+  assert.equal(rows.find(x=>x.name==='Private Worker routes in token-visible zones').status,status);
+ }
 });
