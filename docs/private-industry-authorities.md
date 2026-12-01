@@ -17,7 +17,7 @@ Each shard is a JSON array with these fields per tenant:
 | approvalRef | Independently reviewed provider authorization reference |
 | approvalUntil | Canonical UTC ISO authorization expiry |
 
-Do not copy credentials or signing keys between tenants or roles. Each secret value must fit the Cloudflare 5 KiB per-variable limit. The legacy single-shard setting is supported; additional shards are validated together. Main Worker `AR3D_NOTICE_ISSUER_KEYS_JSON` and optional numbered shards contain only tenantId, identityKeyHex and recordKeyHex, matching their respective issuer keys. Keep all secret values outside Git, logs and chat.
+Do not copy credentials or signing keys between tenants or roles. Each secret value must fit the Cloudflare 5 KiB per-variable limit. The legacy single-shard setting is supported; additional shards are validated together. The deployment workflow generates an explicit NOTICE_AUTHORITIES_ACTIVE_SHARDS manifest so old secrets preserved by Wrangler cannot silently remain active after being omitted. For the main Worker, use AR3D_NOTICE_ISSUER_KEYS_ACTIVE_SHARDS (JSON array of the exact active key-shard names) when rotating or removing shards, and explicitly remove obsolete secrets from the dashboard. Main Worker `AR3D_NOTICE_ISSUER_KEYS_JSON` and optional numbered shards contain only tenantId, identityKeyHex and recordKeyHex, matching their respective issuer keys. Keep all secret values outside Git, logs and chat.
 
 ## Upstream contracts
 

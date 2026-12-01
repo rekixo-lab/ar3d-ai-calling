@@ -30,6 +30,11 @@ export function privateDeploymentSecrets(kind,raw,now=Date.now()){
   }
  }
  if(!ok)throw Error('private_service_credentials_invalid:'+kind);
+ if(kind.startsWith('notice-')){
+  // Deployment secrets omitted from Wrangler's --secrets-file survive a
+  // redeploy. Set an explicit new active-shard manifest on every deployment.
+  v.NOTICE_AUTHORITIES_ACTIVE_SHARDS=JSON.stringify(Object.keys(v).sort());
+ }
  return v;
 }
 export function privateDeploymentPlan(group,env=process.env,now=Date.now()){

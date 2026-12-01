@@ -96,3 +96,17 @@ test('production deployment plan validates all selected credentials and isolated
  for(const text of ['workflow_dispatch:',"github.ref == 'refs/heads/main'","environment: production",'authority_reviewed','--secrets-file','prepare-private-worker-deploy.mjs','if: always()'])assert.ok(workflow.includes(text));
  for(const text of ['pull_request:','d1 execute','--temporary','AR3D_CONSENT_BINDING_READY=true'])assert.equal(workflow.includes(text),false);
 });
+
+test('new notice deployments pin active shards and ignore removed secrets preserved by the platform',()=>{
+ const primary=roleEnv('record');
+ const next={...row('record',other),keyHex:'e'.repeat(64),token:'synthetic-other-tenant-credential'};
+ const prepared=privateDeploymentSecrets('notice-record',JSON.stringify(primary),now);
+ assert.deepEqual(JSON.parse(prepared.NOTICE_AUTHORITIES_ACTIVE_SHARDS),['NOTICE_AUTHORITIES_JSON']);
+ const preserved={...prepared,NOTICE_AUTHORITIES_JSON_01:JSON.stringify([next])};
+ assert.equal(noticeAuthorityRegistry(preserved).size,1);
+ assert.equal(noticeAuthorityRegistry(preserved).has(other),false);
+ assert.equal(noticeAuthorityRegistry({...preserved,NOTICE_AUTHORITIES_ACTIVE_SHARDS:'["NOTICE_AUTHORITIES_JSON_02"]'}),null);
+ const main={...mainEnv,AR3D_NOTICE_ISSUER_KEYS_JSON_01:JSON.stringify([{tenantId:other,recordKeyHex:recordKeyHex,identityKeyHex:'f'.repeat(64)}])};
+ assert.equal(noticeIssuerRegistryConfigured(main),false);
+ assert.equal(noticeIssuerRegistryConfigured({...main,AR3D_NOTICE_ISSUER_KEYS_ACTIVE_SHARDS:'["AR3D_NOTICE_ISSUER_KEYS_JSON"]'}),true);
+});

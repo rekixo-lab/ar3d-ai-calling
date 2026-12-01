@@ -6,9 +6,20 @@ export const registryNames=base=>[base,...Array.from({length:16},(_,i)=>base+'_'
 export function readRegistryRows(env,base){
  const rows=[];
  try{
-  for(const name of registryNames(base)){
+  const names=registryNames(base),selector=base.replace(/_JSON$/,'_ACTIVE_SHARDS');
+  const rawSelection=env?.[selector];
+  let selected=names,explicit=false;
+  if(rawSelection!==undefined&&rawSelection!==null){
+   if(typeof rawSelection!=='string'||enc.encode(rawSelection).length>5120)return null;
+   selected=JSON.parse(rawSelection);explicit=true;
+   if(!Array.isArray(selected)||!selected.length||selected.length>names.length||
+    new Set(selected).size!==selected.length||selected.some(x=>!names.includes(x)))return null;
+  }
+  // Wrangler preserves omitted secrets on deploy. An explicit active-shard
+  // manifest prevents removed tenant credentials from remaining active.
+  for(const name of selected){
    const raw=env?.[name];
-   if(raw===undefined||raw===null||raw==='')continue;
+   if(raw===undefined||raw===null||raw===''){if(explicit)return null;continue}
    if(typeof raw!=='string'||enc.encode(raw).length>5120)return null;
    const part=JSON.parse(raw);
    if(!Array.isArray(part)||!part.length||rows.length+part.length>200)return null;
