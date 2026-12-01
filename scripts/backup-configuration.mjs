@@ -7,6 +7,9 @@ export const backupKeyValid=v=>typeof v==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(
 export function backupCredentialsComplete(env){
  return roles.every(role=>present(env[role+'_ACCESS_KEY_ID'])&&present(env[role+'_SECRET_ACCESS_KEY']));
 }
+export function backupRestoreCredentialsComplete(env){
+ return present(env.AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID)&&present(env.AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY);
+}
 export function backupCredentialReuse(env){
  for(const suffix of ['_ACCESS_KEY_ID','_SECRET_ACCESS_KEY']){
   const seen=new Set();
@@ -21,8 +24,9 @@ export function backupCredentialReuse(env){
  return false;
 }
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
- if(!backupCredentialsComplete(process.env)){
-  console.error('::error::All three independent R2 credential pairs must be configured for backup and restore.');
+ const restoreOnly=process.argv[2]==='--restore-only';
+ if(restoreOnly?!backupRestoreCredentialsComplete(process.env):!backupCredentialsComplete(process.env)){
+  console.error(restoreOnly?'::error::The isolated restore-reader R2 credential pair is incomplete.':'::error::All three independent R2 credential pairs must be configured before creating a backup.');
   process.exitCode=1;
  }
  if(!backupKeyValid(process.env.AR3D_BACKUP_ENCRYPTION_KEY_B64)){
