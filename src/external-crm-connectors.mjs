@@ -300,6 +300,9 @@ async function processExternalCrmEvent(env,{now,fetcher}){
   .bind(lease,now+LEASE_MS,due.tenant_id,due.id,now,now).first();
  if(!event)return {processed:0};
  const control=env.CONTROL_DB,connector=await connectorRow(control,event.tenant_id),syncSettings=await db.prepare('SELECT enabled FROM external_crm_sync_settings WHERE tenant_id=?').bind(event.tenant_id).first();
+ // Enable is a two-database operation: preserve a pending event during the
+ // brief marker-first window instead of dropping it as suppressed.
+ if(connector?.state==='configured'&&syncSettings?.enabled===1)return {processed:0};
  if(!connector||connector.state!=='enabled'||connector.test_state!=='verified'||syncSettings?.enabled!==1){
   await markOutbox(db,event,'suppressed',{now,code:'connector_not_enabled'});
   return {processed:1,suppressed:1};
