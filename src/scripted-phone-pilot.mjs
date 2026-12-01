@@ -1,6 +1,6 @@
 import {verifiedPlivoGet} from './plivo-signature.mjs';
-import {providerAllowsCall} from './provider-dnd.mjs';
-import {providerAllowsConsent} from './provider-consent.mjs';
+import {providerDndExpiry} from './provider-dnd.mjs';
+import {providerConsentExpiry} from './provider-consent.mjs';
 // Shared phone questionnaire with a separately approved internal pilot and customer campaigns.
 import {signalProviderThrottle} from './capacity-signals.mjs';
 import {isSchoolVoiceSession,serveSchoolVoiceAudio,handleSchoolVoiceCallback} from './industry-school-voice-callback.mjs';
@@ -413,13 +413,20 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
  // ring_timeout stops unanswered ringing; hangup_on_ring schedules a hangup
  // from the start of ringing even if the recipient has answered (6000).
  try{
-  const permitted=!commercial||(dnd&&await providerAllowsConsent(dnd.consentBinding,{tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference})&&await providerAllowsCall(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination}));
+  // Keep the expiry, not just a boolean: a proof can expire during the
+  // final durable job authorization. Never POST with a stale proof.
+  let consentUntil=null,dndUntil=null;
+  if(commercial&&dnd){
+   consentUntil=await providerConsentExpiry(dnd.consentBinding,{tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference});
+   if(consentUntil!==null)dndUntil=await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
+  }
+  const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(dndUntil)&&Math.min(consentUntil,dndUntil)>Date.now());
   const gate=commercial?await campaignDispatchInterlock(control):{paused:false,providerBlocked:false};
   if(gate.providerBlocked){
    const stopped=await control.prepare("UPDATE scripted_phone_pilots SET phase='rejected' WHERE id=? AND phase='requested' AND provider_request_id IS NULL AND provider_call_id IS NULL").bind(id).run();
    return stopped.meta.changes===1?'rejected':'unknown';
   }
-  if(!permitted||gate.paused||(commercial&&(!beforeSubmit||!await beforeSubmit()))){
+  if(!permitted()||gate.paused||(commercial&&(!beforeSubmit||!await beforeSubmit()))||!permitted()){
    // No carrier POST has been attempted. Release only an untouched session.
    const stopped=await control.prepare("UPDATE scripted_phone_pilots SET phase='rejected',survey_json=json_set(survey_json,'$.phoneMeta.preSubmissionBlocked',1) WHERE id=? AND phase='requested' AND provider_request_id IS NULL AND provider_call_id IS NULL").bind(id).run();
    return stopped.meta.changes===1?'cancelled':'unknown';

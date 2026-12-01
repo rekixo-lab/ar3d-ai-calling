@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {providerAllowsConsent} from '../src/provider-consent.mjs';
+import {providerAllowsConsent,providerConsentExpiry} from '../src/provider-consent.mjs';
 const scope={tenantId:'11111111-1111-4111-8111-111111111111',leadId:'33333333-3333-4333-8333-333333333333',destination:'+919000000001',purpose:'property_information',consentReference:'signed-consent-record-123'};
 const service=change=>({async fetch(req){
  const body=await req.json();
@@ -41,4 +41,10 @@ test('redirected successful response is not independent consent evidence',async(
   return response;
  }};
  assert.equal(await providerAllowsConsent(binding,scope),false);
+});
+
+test('verified consent exposes only its bounded expiry for the final dial check',async()=>{
+ const expiry=Date.now()+30000;
+ assert.equal(await providerConsentExpiry(service({expiresAt:expiry}),scope),expiry);
+ assert.equal(await providerConsentExpiry(service({decision:'denied'}),scope),null);
 });
