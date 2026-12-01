@@ -14,6 +14,7 @@ test('production requires reusable acceptance for the event commit without dupli
 test('guarded production deployment embeds and verifies the actual checkout',()=>{
  const deploy=readFileSync(new URL('../.github/workflows/deploy-production.yml',import.meta.url),'utf8');
  const readiness=readFileSync(new URL('../.github/workflows/production-readiness.yml',import.meta.url),'utf8');
+ const privateDeploy=readFileSync(new URL('../.github/workflows/deploy-private-authorities.yml',import.meta.url),'utf8');
  assert.ok(deploy.indexOf('node scripts/stamp-production-release.mjs')>=0);
  assert.ok(deploy.indexOf('node scripts/stamp-production-release.mjs')<deploy.indexOf('deploy --keep-vars'));
  assert.equal(deploy.split('AR3D_EXPECTED_RELEASE_COMMIT: ${{ github.sha }}').length-1,2);
@@ -27,4 +28,6 @@ test('guarded production deployment refuses to migrate or publish an unprotected
  assert.ok(guard>0&&firstRemoteWrite>guard);
  assert.match(deploy,/inputs\.operation == 'initialize' \|\| inputs\.operation == 'deploy'/);
  assert.match(deploy,/GITHUB_TOKEN:\s*\$\{\{ github\.token \}\}/);
+ assert.ok(privateDeploy.indexOf('node scripts/verify-main-protection.mjs')>privateDeploy.indexOf('actions/setup-node'));
+ assert.match(privateDeploy,/GITHUB_TOKEN:\s*\$\{\{ github\.token \}\}/);
 });

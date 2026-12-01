@@ -44,6 +44,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+      - name: Require protected main before private production Worker deployment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/verify-main-protection.mjs
       - name: Validate every selected private Worker configuration and secret
         env:
           SELECTED_GROUP: ${{ inputs.services }}
