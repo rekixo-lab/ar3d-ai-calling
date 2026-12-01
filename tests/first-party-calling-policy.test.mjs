@@ -16,6 +16,7 @@ function crm({consent=claim(),local={mobile:destination,consentStatus:'unknown',
    if(args[0]!==tenantId||args[1]!==leadId||args[2]!==destination||args[3]!==destination||
       args[4]!==scope.purpose||args[5]!==scope.consentReference||
       consent.purpose!==args[4]||consent.superseded)return null;
+   if(consent?.newerNo)return null;
    return consent;
   }
   if(sql.includes('FROM leads l'))return local;
@@ -39,6 +40,7 @@ test('first-party Consent API allows only reviewed, purpose-bound, current-numbe
  assert.equal(await firstPartyConsentExpiry(crm({consent:claim({optedOut:1})}),scope,{now}),null);
  assert.equal(await firstPartyConsentExpiry(crm({consent:claim({erased:1})}),scope,{now}),null);
  assert.equal(await firstPartyConsentExpiry(crm({consent:claim({consentStatus:'denied'})}),scope,{now}),null);
+ assert.equal(await firstPartyConsentExpiry(crm({consent:claim({newerNo:true})}),scope,{now}),null);
 });
 
 test('first-party DND API checks tenant opt-out, erasure and platform-wide suppression',async()=>{
