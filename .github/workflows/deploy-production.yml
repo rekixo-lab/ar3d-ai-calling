@@ -92,6 +92,12 @@ jobs:
           else
             echo "::error::Unsupported operation"; exit 1
           fi
+      - name: Install tenant-encrypted external CRM connector registry
+        if: github.event_name == 'push' && contains(fromJSON('["control_external_crm_connector_upgrade","external_crm_connectors_upgrade"]'), steps.schema.outputs.schema_state)
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0056_external_crm_connectors.sql
+      - name: Install consent-scoped external CRM outbox and erasure triggers
+        if: github.event_name == 'push' && contains(fromJSON('["crm_external_crm_outbox_upgrade","external_crm_connectors_upgrade"]'), steps.schema.outputs.schema_state)
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0035_external_crm_outbox.sql
       - name: Install bounded semantic model request allowance (no provider activation)
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && contains(fromJSON('["control_semantic_claim_upgrade","control_semantic_irp_upgrade"]'), steps.schema.outputs.schema_state)
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0054_ai_semantic_request_claims.sql

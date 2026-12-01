@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../src/index.mjs';
+import {fixture,tid,at} from './helpers/calling-fixture.mjs';
+import {newSession,COOKIE} from '../src/human-auth.mjs';
+import {runExternalCrmSync} from '../src/external-crm-connectors.mjs';
+
+const base='https://app.example.invalid';
+const endpoint='/v1/human/crm-connectors';
+const send=(f,token,method,data)=>worker.fetch(new Request(base+endpoint+(method==='GET'?'?tenantId='+tid:''),{
+ method,headers:{cookie:COOKIE+'='+token,...(method==='POST'?{origin:base,'content-type':'application/json'}:{})},
+ ...(method==='POST'?{body:JSON.stringify({...data,tenantId:tid})}:{})
+}),f.env);
+const hubspotProperties=['ar3d_lead_id','ar3d_erased','firstname','lastname','ar3d_interest_status','ar3d_consent_status','ar3d_dnd_status']
+ .map(name=>({name,hasUniqueValue:name==='ar3d_lead_id',archived:false}));
+const config={action:'configure',provider:'hubspot',accessToken:'synthetic-hubspot-private-app-token-123456',fields:['name','interestStatus','consentStatus','dndStatus'],instanceUrl:'',confirmDataTransfer:true};
+async function json(response,status){assert.equal(response.status,status,await response.clone().text());return response.json()}
+
+test('HubSpot connector encrypts credentials, requires schema test and explicit enable, and syncs only selected fields',async()=>{
+ const f=fixture();
+ const originalFetch=globalThis.fetch;
+ try{
+  f.env.MFA_ENCRYPTION_KEY='synthetic-mfa-encryption-key-with-sufficient-length';
+  const client=await newSession(f.env.CONTROL_DB,'client');
+  const viewer=await newSession(f.env.CONTROL_DB,'viewer');
+  assert.equal((await send(f,viewer,'POST',{...config})).status,403);
+  const configured=await json(await send(f,client,'POST',config),201);
+  assert.equal(configured.connector.state,'configured');
+  const stored=f.c.db.prepare('SELECT credential_ciphertext,state,test_state,settings_json FROM external_crm_connectors WHERE tenant_id=?').get(tid);
+  assert.equal(stored.state,'configured');assert.equal(stored.test_state,'pending');
+  assert.equal(stored.credential_ciphertext.includes(config.accessToken),false);
+  assert.equal((await send(f,client,'POST',{action:'enable',confirmDataTransfer:true})).status,409);
+  assert.equal(f.r.db.prepare('SELECT enabled FROM external_crm_sync_settings WHERE tenant_id=?').get(tid).enabled,0);
+
+  globalThis.fetch=async(url,init)=>{
+   assert.equal(new URL(url).hostname,'api.hubapi.com');
+   assert.equal(init.redirect,'manual');
+   assert.match(init.headers.Authorization,/^Bearer synthetic-hubspot/);
+   return Response.json({results:hubspotProperties});
+  };
+  const tested=await json(await send(f,client,'POST',{action:'test'}),200);
+  assert.equal(tested.verified,true);
+  globalThis.fetch=originalFetch;
+  const enabled=await json(await send(f,client,'POST',{action:'enable',confirmDataTransfer:true}),200);
+  assert.equal(enabled.connector.state,'enabled');
+  assert.equal(f.r.db.prepare('SELECT enabled FROM external_crm_sync_settings WHERE tenant_id=?').get(tid).enabled,1);
+
+  const queued=await json(await send(f,client,'POST',{action:'backfill',confirmDataTransfer:true,limit:50}),200);
+  assert.equal(queued.queued,1);
+  const event=f.r.db.prepare("SELECT * FROM external_crm_outbox WHERE tenant_id=? AND event_type='lead.upsert'").get(tid);
+  assert.ok(event);
+  let outbound;
+  const sent=await runExternalCrmSync(f.env,{now:Date.now()+1000,fetcher:async(url,init)=>{
+   outbound={url,init,body:JSON.parse(init.body)};
+   return Response.json({results:[{id:'90001'}]});
+  }});
+  assert.equal(sent.delivered,1);
+  assert.equal(outbound.url,'https://api.hubapi.com/crm/v3/objects/contacts/batch/upsert');
+  const props=outbound.body.inputs[0].properties;
+  assert.equal(props.ar3d_lead_id,tid===event.tenant_id?f.r.db.prepare('SELECT id FROM leads WHERE tenant_id=?').get(tid).id:'');
+  assert.equal(props.firstname,'Fictional');assert.equal(props.lastname,'buyer');
+  assert.equal(props.ar3d_consent_status,'unknown');assert.equal(props.ar3d_dnd_status,'unknown');
+  assert.equal(Object.hasOwn(props,'phone'),false);
+  assert.equal(JSON.stringify(outbound.body).includes('+919000000001'),false);
+  assert.equal(f.r.db.prepare('SELECT state FROM external_crm_outbox WHERE tenant_id=? AND id=?').get(tid,event.id).state,'delivered');
+
+  f.r.db.prepare("UPDATE leads SET interest_status='interested',updated_at=? WHERE tenant_id=? AND id=?")
+   .run(new Date(Date.parse(at)+2000).toISOString(),tid,f.r.db.prepare('SELECT id FROM leads WHERE tenant_id=?').get(tid).id);
+  assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM external_crm_outbox WHERE tenant_id=? AND state='pending'").get(tid).n,1);
+  await json(await send(f,client,'POST',{action:'disable'}),200);
+  assert.equal(f.r.db.prepare('SELECT enabled FROM external_crm_sync_settings WHERE tenant_id=?').get(tid).enabled,0);
+ }finally{globalThis.fetch=originalFetch;f.close()}
+});
+
+test('Salesforce instance URL is allowlisted and unique External ID schema is required',async()=>{
+ const f=fixture();const originalFetch=globalThis.fetch;
+ try{
+  f.env.MFA_ENCRYPTION_KEY='synthetic-mfa-encryption-key-with-sufficient-length';
+  const client=await newSession(f.env.CONTROL_DB,'client');
+  const bad=await send(f,client,'POST',{action:'configure',provider:'salesforce',accessToken:'synthetic-salesforce-access-token-123456',
+   fields:['name'],instanceUrl:'https://127.0.0.1',confirmDataTransfer:true});
+  assert.equal(bad.status,400);
+  const configured=await json(await send(f,client,'POST',{action:'configure',provider:'salesforce',accessToken:'synthetic-salesforce-access-token-123456',
+   fields:['name','mobile'],instanceUrl:'https://example.my.salesforce.com',confirmDataTransfer:true}),201);
+  assert.equal(configured.connector.provider,'salesforce');
+  globalThis.fetch=async(url,init)=>{
+   assert.equal(url,'https://example.my.salesforce.com/services/data/v60.0/sobjects/Contact/describe');
+   return Response.json({fields:[
+    {name:'AR3D_Lead_Id__c',externalId:true,unique:true,createable:true},
+    {name:'AR3D_Erased__c',createable:true},
+    {name:'FirstName',createable:true},{name:'LastName',createable:true},{name:'MobilePhone',createable:true}
+   ]});
+  };
+  const tested=await json(await send(f,client,'POST',{action:'test'}),200);
+  assert.equal(tested.verified,true);
+ }finally{globalThis.fetch=originalFetch;f.close()}
+});
+
+test('erasure outbox retains only a tombstone event and never re-exports erased customer data',async()=>{
+ const f=fixture();const originalFetch=globalThis.fetch;
+ try{
+  f.env.MFA_ENCRYPTION_KEY='synthetic-mfa-encryption-key-with-sufficient-length';
+  const client=await newSession(f.env.CONTROL_DB,'client');
+  await json(await send(f,client,'POST',config),201);
+  globalThis.fetch=async()=>Response.json({results:hubspotProperties});
+  await json(await send(f,client,'POST',{action:'test'}),200);
+  globalThis.fetch=originalFetch;
+  await json(await send(f,client,'POST',{action:'enable',confirmDataTransfer:true}),200);
+  const lead=f.r.db.prepare('SELECT id,mobile_e164 FROM leads WHERE tenant_id=?').get(tid);
+  f.r.db.prepare("DELETE FROM call_campaign_candidates WHERE tenant_id=? AND lead_id=?").run(tid,lead.id);
+  f.r.db.prepare("INSERT INTO customer_erasure_receipts(tenant_id,lead_id,mobile_e164,case_ref,actor,erased_at) VALUES(?,?,?,'case-erase-test','admin',?)")
+   .run(tid,lead.id,lead.mobile_e164,new Date(Date.parse(at)+1000).toISOString());
+  const event=f.r.db.prepare("SELECT * FROM external_crm_outbox WHERE tenant_id=? AND event_type='lead.erased'").get(tid);
+  assert.ok(event);assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE tenant_id=? AND id=?').get(tid,lead.id).n,0);
+  let sentBody;
+  const result=await runExternalCrmSync(f.env,{now:Date.now()+2000,fetcher:async(url,init)=>{
+   sentBody=JSON.parse(init.body);return Response.json({results:[{id:'90002'}]});
+  }});
+  assert.equal(result.erased,1);
+  const props=sentBody.inputs[0].properties;
+  assert.equal(props.ar3d_lead_id,lead.id);assert.equal(props.ar3d_erased,'true');
+  assert.equal(JSON.stringify(props).includes(lead.mobile_e164),false);
+  assert.equal(JSON.stringify(props).includes('Fictional buyer'),false);
+ }finally{globalThis.fetch=originalFetch;f.close()}
+});

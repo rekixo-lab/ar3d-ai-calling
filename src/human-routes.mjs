@@ -13,6 +13,7 @@ import {handleWhatsAppRequest} from './whatsapp-routes.mjs';
 import {handleCompanyChangeRequests} from './company-change-requests.mjs';
 import {handleCallingScripts} from './calling-script-routes.mjs';
 import {handleCrmRequest} from './crm-routes.mjs';
+import {handleExternalCrmConnectorRequest} from './external-crm-connectors.mjs';
 import {handlePropertyQualificationRequest} from './property-qualification-routes.mjs';
 import {handleFixedVoicePreviewRequest} from './fixed-voice-preview-routes.mjs';
 import {handleAiTestCrmRequest} from './ai-test-crm-routes.mjs';
@@ -432,6 +433,8 @@ export async function handleHumanRequest(req,env){
     if(aiTestCrmResponse)return aiTestCrmResponse;
     const qualificationResponse=await handlePropertyQualificationRequest(req,env,user);
     if(qualificationResponse)return qualificationResponse;
+    const externalCrm=await handleExternalCrmConnectorRequest(req,env,user);
+    if(externalCrm)return externalCrm;
     const crmResponse=await handleCrmRequest(req,env,user);
     if(crmResponse)return crmResponse;
     const simulationResponse=await handleConversationRequest(req,env,user);

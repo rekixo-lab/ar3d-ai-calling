@@ -4,6 +4,7 @@ import {aiBehaviorJs} from './ai-behavior-ui.mjs';
 import {aiBehaviorVoiceJs} from './ai-behavior-voice-ui.mjs';
 import {behaviorCallJobsJs} from './ai-behavior-jobs-ui.mjs';
 import {industryCampaignJs} from './industry-campaign-ui.mjs';
+import {externalCrmJs} from './external-crm-ui.mjs';
 export const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#171717"><title>AR3D AI Calling</title><link rel="stylesheet" href="/app/assets/style.css"></head><body><div id="app" role="main"><p>Loading AR3D AI Calling…</p></div><script src="/app/assets/app.js" defer></script></body></html>`;
 export {css} from './dashboard-styles.mjs';
 export const js=String.raw`'use strict';
@@ -3292,6 +3293,7 @@ async function usageAndExport(tenantId,content,role){
 // CRM workflows: CSV/XLSX Preview/Import, statuses, notes and requested site visits.
 async function crmWorkflow(tenantId,content,role,refreshContent=content){
   const editable=role==='client_admin';
+  externalCrmConnectorPanel(tenantId,content,role);
   const workflow=div('card',title('Customer list'));workflow.id='customer-workflow';
   if(editable){
     const upload=div('card import-card',title('Upload customer file'),
@@ -3910,4 +3912,5 @@ ${industryAgentJs}
 ${aiBehaviorJs}
 ${aiBehaviorVoiceJs}
 ${behaviorCallJobsJs}
+${externalCrmJs}
 load();`;

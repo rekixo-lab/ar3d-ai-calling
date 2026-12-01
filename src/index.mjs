@@ -9,6 +9,7 @@ import {handleWhatsAppWebhook} from './whatsapp-routes.mjs';
 import {handleRazorpayWebhook} from './razorpay-topups.mjs';
 import {enqueueWhatsAppTick,handleWhatsAppQueue} from './whatsapp-queue.mjs';
 import {BEHAVIOR_TICK_QUEUE,handleBehaviorQueue,enqueueRazorpayRecoveryTick} from './ai-behavior-queue.mjs';
+import {runExternalCrmSync} from './external-crm-connectors.mjs';
 import {
   checkSlug,checkName,checkStorageMode,normalizeIndianPhone,
   resolveCrmDb,newApiKey,sha256hex,parseJsonBody,SOURCES
@@ -241,7 +242,8 @@ export default {
   async scheduled(controller,env,ctx){
     // Reuse the existing minute trigger without spending another cron slot.
     // Enqueueing has no SQL work; the queue consumer gets its own invocation.
-    const tick=Promise.all([enqueueWhatsAppTick(controller,env),enqueueRazorpayRecoveryTick(controller,env)]);
+    const tick=Promise.all([enqueueWhatsAppTick(controller,env),enqueueRazorpayRecoveryTick(controller,env),
+      runExternalCrmSync(env,{now:Number.isSafeInteger(controller?.scheduledTime)?controller.scheduledTime:Date.now(),limit:3}).catch(()=>({processed:0}))]);
     if(typeof ctx?.waitUntil==='function'){
       ctx.waitUntil(tick);
       return handleCallingCron(controller,env);
