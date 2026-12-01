@@ -48,14 +48,24 @@ export function privateDeploymentPlan(group,env=process.env,now=Date.now()){
    throw Error('unsafe_private_service_config:'+kind);
   return {kind,secrets:privateDeploymentSecrets(kind,env[secretName(kind)],now)};
  });
- // Independent authority credentials must not accidentally be copied from
- // one service to another, including tenant-specific HMAC signing keys.
+ // A deployment of a subset must also compare the other configured groups.
+ // Valid-shaped expired credentials may still be accepted by an upstream
+ // service; inspect their identity for reuse without activating them.
+ const selected=new Set(result.map(item=>item.kind));
+ const candidates=[...result];
+ for(const kind of privateGroups.all){
+  if(selected.has(kind))continue;
+  try{candidates.push({kind,secrets:privateDeploymentSecrets(kind,env[secretName(kind)],0)})}catch{}
+ }
+ assertIndependentAuthorityCredentials(candidates);
+ return result;
+}
+export function assertIndependentAuthorityCredentials(items){
  const used=new Set();
- for(const {kind,secrets} of result){
+ for(const {kind,secrets} of items){
   const values=kind.startsWith('notice-')?[...noticeAuthorityRegistry(secrets).values()].flatMap(x=>[x.keyHex,x.token]):[secrets.AUTHORITY_TOKEN];
   for(const value of values){if(used.has(value))throw Error('private_service_credential_reuse');used.add(value)}
  }
- return result;
 }
 function cli(){
  const [group,directory]=process.argv.slice(2);

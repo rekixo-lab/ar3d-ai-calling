@@ -110,3 +110,18 @@ test('new notice deployments pin active shards and ignore removed secrets preser
  assert.equal(noticeIssuerRegistryConfigured(main),false);
  assert.equal(noticeIssuerRegistryConfigured({...main,AR3D_NOTICE_ISSUER_KEYS_ACTIVE_SHARDS:'["AR3D_NOTICE_ISSUER_KEYS_JSON"]'}),true);
 });
+
+test('partial private deployment also detects reuse of credentials in another configured group',()=>{
+ const token='synthetic-shared-upstream-token-123456';
+ const consent={AUTHORITY_URL:'https://consent.example.com/v1/check',AUTHORITY_TOKEN:token,AUTHORITY_APPROVAL_REF:'reviewed-provider-contract'};
+ const dnd={AUTHORITY_URL:'https://dnd.example.com/v1/check',AUTHORITY_TOKEN:'synthetic-dnd-token-123456',AUTHORITY_APPROVAL_REF:'reviewed-provider-contract'};
+ const env={AR3D_PRIVATE_CONSENT_SECRETS_JSON:JSON.stringify(consent),AR3D_PRIVATE_DND_SECRETS_JSON:JSON.stringify(dnd)};
+ assert.equal(privateDeploymentPlan('calling-authorities',env,now).length,2);
+ const reused={...env,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:JSON.stringify({...gstEnv,AUTHORITY_TOKEN:token,AUTHORITY_APPROVAL_UNTIL:stamp})};
+ assert.throws(()=>privateDeploymentPlan('calling-authorities',reused,now),/private_service_credential_reuse/);
+ const current={...reused,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:JSON.stringify({...gstEnv,AUTHORITY_TOKEN:token})};
+ assert.throws(()=>privateDeploymentPlan('gst-irp',current,now),/private_service_credential_reuse/);
+ // Missing or malformed inactive config is still independently pending; it
+ // must not prevent commissioning an unrelated correctly configured group.
+ assert.equal(privateDeploymentPlan('calling-authorities',{...env,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:'not-configured'},now).length,2);
+});
