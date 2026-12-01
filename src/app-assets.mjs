@@ -3630,9 +3630,9 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
       .catch(asError);
 
     const evidenceCard=div('card',title('Consent evidence / अनुमति का रिकॉर्ड','h3'),
-      node('p',{class:'note',text:'Evidence references are PENDING REVIEW only. No consent is granted and no DND check has been made.'}));
+      node('p',{class:'note',text:'Consent evidence is saved as a PENDING first-party claim. It is not calling permission until Super Admin review and official telecom DND checks.'}));
     const evidenceHistory=div('');evidenceCard.append(evidenceHistory);details.append(evidenceCard);
-    const evidenceUrl='/v1/human/leads/'+lead.id+'/consent-evidence';
+    const evidenceUrl='/v1/human/leads/'+lead.id+'/consent-claims';
     const reloadEvidence=async()=>{const out=await api(evidenceUrl+'?tenantId='+encodeURIComponent(tenantId));
       evidenceHistory.replaceChildren(table(['Source','Purpose','Reference','Review'],
         out.items.map(item=>[item.source,item.purpose,item.reference,item.reviewStatus])))};
@@ -3652,7 +3652,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         if(!evidenceAt.value)throw Error('Choose capture date/time');
         await api(evidenceUrl,'POST',{tenantId,source:evidenceSource.value,purpose:evidencePurpose.value,
           reference:evidenceRef.value,capturedAt:new Date(evidenceAt.value).toISOString()});
-        notice('Evidence reference saved as pending; calling is still blocked.');
+        notice('Consent claim saved as pending review; calling remains blocked.');
         evidenceRef.value='';await reloadEvidence();
       }catch(err){asError(err)}});
       evidenceCard.insertBefore(f,evidenceHistory);
