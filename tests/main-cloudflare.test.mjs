@@ -920,7 +920,7 @@ test('grounded voice migration is applied before every post-migration ready chec
  const postInit=workflow.indexOf('Verify post-initialization schema before proceeding');
  const recheck=workflow.indexOf('Recheck complete safety triggers, columns and identities before deploy');
  assert.ok(migration>=0&&postInit>migration&&recheck>migration);
- assert.ok(workflow.includes('--file migrations/control/0056_ai_grounded_voice_replies.sql'));
+ assert.ok(workflow.includes('--file migrations/control/0058_ai_grounded_voice_replies.sql'));
  const deployPlan=workflow.indexOf('elif [ "$MANUAL_OPERATION" = deploy ]; then');
  assert.ok(deployPlan>=0&&workflow.slice(deployPlan,deployPlan+500).includes('node scripts/main-cloudflare.mjs preflight'));
  assert.ok(workflow.includes("inputs.operation == 'deploy'"));
