@@ -68,3 +68,13 @@ test('R2 archive tag rejects symlinked objects',async()=>{
   await assert.rejects(()=>r2ArchiveTag(f.objects,f.key),/backup_symlink_rejected/);
  }finally{f.cleanup()}
 });
+
+
+test('daily restore drill restores encrypted D1 and R2 into isolated runner storage without production write credentials',()=>{
+ const workflow=readFileSync('.github/workflows/restore-drill.yml','utf8');
+ for(const value of ['cron: \\'47 4 * * *\\'','environment: production','AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID',
+  'AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY','backup-production.mjs verify','backup-r2-local.py',
+  '--restore-from','older than 36 hours','isolated runner storage'])assert.ok(workflow.includes(value),value);
+ for(const forbidden of ['CLOUDFLARE_API_TOKEN','AR3D_MAIN_CONTROL_DB_ID','AR3D_MAIN_CRM_DB_ID',
+  'wrangler deploy','d1 execute','wrangler secret put'])assert.equal(workflow.includes(forbidden),false,forbidden);
+});
