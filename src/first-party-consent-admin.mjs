@@ -45,8 +45,8 @@ async function reviewClaim(req,env,user,claimId,now){
    EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=c.tenant_id
      AND (e.lead_id=c.lead_id OR e.mobile_e164=c.destination)) AS erased,
    EXISTS(SELECT 1 FROM lead_consent_claims n WHERE n.tenant_id=c.tenant_id AND n.lead_id=c.lead_id
-     AND ((n.purpose_code=c.purpose_code AND (n.submitted_at>c.submitted_at OR (n.submitted_at=c.submitted_at AND n.id>c.id)))
-       OR (n.declared_status='no' AND (n.submitted_at>c.submitted_at OR (n.submitted_at=c.submitted_at AND n.id>c.id))))) AS superseded
+     AND ((n.purpose_code=c.purpose_code AND n.submitted_at>=c.submitted_at)
+       OR (n.declared_status='no' AND n.submitted_at>=c.submitted_at))) AS superseded
   FROM lead_consent_claims c JOIN leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id
   WHERE c.tenant_id=? AND c.id=? LIMIT 1\`).bind(tid,claimId).first();
  if(!claim)return fail('consent claim not found',404);
