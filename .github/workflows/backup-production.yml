@@ -47,18 +47,18 @@ jobs:
             AR3D_CALLING_R2_SECRET_ACCESS_KEY AR3D_BACKUP_R2_ACCESS_KEY_ID \
             AR3D_BACKUP_R2_SECRET_ACCESS_KEY AR3D_BACKUP_R2_BUCKET; do
             if [ -z "${!name:-}" ]; then
-              echo "::notice::Production backup is awaiting the required private vault configuration: $name"
+              echo "::error::Production backup is missing the required private vault configuration: $name"
               missing=1
             fi
           done
-          if [ "$missing" -eq 0 ] && [[ "$AR3D_BACKUP_R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            if [ "$missing" -eq 0 ]; then
-              echo "::notice::AR3D_BACKUP_R2_BUCKET must be a valid private R2 bucket name."
-            fi
-            echo "ready=false" >> "$GITHUB_OUTPUT"
+          if [ "$missing" -ne 0 ]; then
+            exit 1
           fi
+          if ! [[ "$AR3D_BACKUP_R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] || [ "$AR3D_BACKUP_R2_BUCKET" = ar3d-calling-recordings ]; then
+            echo "::error::AR3D_BACKUP_R2_BUCKET must identify a separate private R2 vault."
+            exit 1
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Install pinned rclone
         if: steps.config.outputs.ready == 'true'
         shell: bash

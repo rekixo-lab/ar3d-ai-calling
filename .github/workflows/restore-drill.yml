@@ -42,7 +42,7 @@ jobs:
               exit 1
             fi
           done
-          if ! [[ "$AR3D_BACKUP_R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]]; then
+          if ! [[ "$AR3D_BACKUP_R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] || [ "$AR3D_BACKUP_R2_BUCKET" = ar3d-calling-recordings ]; then
             echo "::error::Invalid private backup bucket name."
             exit 1
           fi
@@ -90,12 +90,12 @@ jobs:
           fi
           STAMP_EPOCH="$(date -u -d "${LATEST:0:8} ${LATEST:9:2}:${LATEST:11:2}:${LATEST:13:2} UTC" +%s)"
           NOW_EPOCH="$(date -u +%s)"
-          if [ "$STAMP_EPOCH" -lt "$((NOW_EPOCH - 129600))" ]; then
+          if [ "$STAMP_EPOCH" -lt "$((NOW_EPOCH - 129600))" ] || [ "$STAMP_EPOCH" -gt "$NOW_EPOCH" ]; then
             echo "::error::Latest encrypted backup is older than 36 hours; restore drill refused."
             exit 1
           fi
           rclone copy "$REMOTE/$LATEST" "$WORK_DIR/latest" --checkers 4 --transfers 4 --log-level ERROR
-          node scripts/backup-production.mjs verify "$WORK_DIR/latest" "$KEY_FILE" >/dev/null
+          node scripts/backup-production.mjs verify-fresh "$WORK_DIR/latest" "$KEY_FILE" >/dev/null
           R2_DIR="$(node -e "const m=JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8'));process.stdout.write(m.r2.directory)" "$WORK_DIR/latest/backup-manifest.json")"
           if ! [[ "$R2_DIR" =~ ^r2-[a-f0-9]{32}$ ]]; then
             echo "::error::Backup manifest contains an invalid R2 snapshot directory."

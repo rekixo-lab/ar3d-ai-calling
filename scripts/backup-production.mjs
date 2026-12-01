@@ -161,15 +161,22 @@ export async function verifyBackupBundle({bundleDirectory,key,verifyPair=verifyC
  if(JSON.stringify(restore)!==JSON.stringify(manifest.restoreEvidence))throw Error('backup_restore_evidence_mismatch');
  return {createdAt:manifest.createdAt,d1ArchiveBytes:archive.length,r2Objects:manifest.r2.objectCount,restoreVerified:true};
 }
+// Freshness must be checked against the authenticated manifest, not the vault prefix.
+export function requireFreshBackup(result,now=Date.now()){
+ const created=Date.parse(result?.createdAt);
+ if(!Number.isSafeInteger(now)||!Number.isFinite(created)||created>now||now-created>36*60*60*1000)
+  throw Error('backup_manifest_stale_or_future');
+ return result;
+}
 function cli(){
  const [action,...args]=process.argv.slice(2);
- if(!['create','verify'].includes(action)||action==='create'&&args.length!==3||action==='verify'&&args.length!==2)throw Error('usage');
+ if(!['create','verify','verify-fresh'].includes(action)||action==='create'&&args.length!==3||action!=='create'&&args.length!==2)throw Error('usage');
  const [work,bundleOrKey,keyPath]=args;
  const resolvedKeyPath=action==='create'?keyPath:bundleOrKey;
  const key=readFileSync(privateFile(resolvedKeyPath,32));
  if(key.length!==32)throw Error('backup_key_invalid');
  const task=action==='create'?createBackupBundle({workDirectory:work,bundleDirectory:bundleOrKey,key}):verifyBackupBundle({bundleDirectory:work,key});
- return task.then(result=>console.log(JSON.stringify(result))).finally(()=>key.fill(0));
+ return task.then(result=>console.log(JSON.stringify(action==='verify-fresh'?requireFreshBackup(result):result))).finally(()=>key.fill(0));
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  cli().catch(()=>{console.error('Production backup bundle failed. Check private paths, key, paired restore, R2 snapshot and remote identity.');process.exitCode=1});

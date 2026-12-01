@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,chmodSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createBackupBundle,verifyBackupBundle,r2ArchiveTag} from '../scripts/backup-production.mjs';
+import {createBackupBundle,verifyBackupBundle,r2ArchiveTag,requireFreshBackup} from '../scripts/backup-production.mjs';
 
 const evidence=()=>({passed:true,control:{passed:true,requiredObjects:10},crm:{passed:true,requiredObjects:20},paired:{
  passed:true,sharedScopeMismatches:0,settledHoldsChecked:2,mismatchedReceipts:0,
@@ -87,4 +87,22 @@ test('daily restore drill restores encrypted D1 and R2 into isolated runner stor
   "--restore-from","older than 36 hours","isolated runner storage"])assert.ok(workflow.includes(value),value);
  for(const forbidden of ['CLOUDFLARE_API_TOKEN','AR3D_MAIN_CONTROL_DB_ID','AR3D_MAIN_CRM_DB_ID',
   'wrangler deploy','d1 execute','wrangler secret put'])assert.equal(workflow.includes(forbidden),false,forbidden);
+});
+
+test('restore freshness checks the authenticated creation timestamp rather than the storage directory name',()=>{
+ const now=Date.UTC(2026,11,1);
+ const recent={createdAt:new Date(now-36*3600000).toISOString()};
+ assert.equal(requireFreshBackup(recent,now),recent);
+ for(const createdAt of [new Date(now-36*3600000-1).toISOString(),new Date(now+1).toISOString(),'invalid'])
+  assert.throws(()=>requireFreshBackup({createdAt},now),/backup_manifest_stale_or_future/);
+ const workflow=readFileSync('.github/workflows/restore-drill.yml','utf8');
+ assert.ok(workflow.includes('backup-production.mjs verify-fresh'));
+});
+test('missing backup configuration fails visibly and both workflows reject the live source bucket as a vault',()=>{
+ const backup=readFileSync('.github/workflows/backup-production.yml','utf8');
+ const restore=readFileSync('.github/workflows/restore-drill.yml','utf8');
+ assert.ok(backup.includes('if [ "$missing" -ne 0 ]; then'));
+ assert.ok(backup.includes('::error::Production backup is missing'));
+ assert.ok(!backup.includes('ready=false'));
+ for(const workflow of [backup,restore])assert.ok(workflow.includes('[ "$AR3D_BACKUP_R2_BUCKET" = ar3d-calling-recordings ]'));
 });
