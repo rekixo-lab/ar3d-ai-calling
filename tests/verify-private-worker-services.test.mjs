@@ -26,7 +26,7 @@ test('verifies every explicitly enabled private Worker binding before deployment
 test('missing private consent Worker blocks before any migration can run',async()=>{
  await assert.rejects(verifyPrivateWorkerServices({accountId,token,env:{
   AR3D_CONSENT_BINDING_READY:'true'
- },fetcher:async()=>new Response('not found',{status:404})}),/required_private_worker_missing:ar3d-calling-consent/);
+ },fetcher:async()=>new Response('not found',{status:404})}),/required_private_workers_missing:ar3d-calling-consent/);
 });
 
 test('permission and redirect errors fail closed without exposing provider response bodies',async()=>{
@@ -47,4 +47,16 @@ test('no optional private service is requested unless its readiness flag is expl
 test('invalid Cloudflare inspection credentials fail closed',async()=>{
  await assert.rejects(verifyPrivateWorkerServices({accountId:'invalid',token,env:{}}),/credentials_missing/);
  await assert.rejects(verifyPrivateWorkerServices({accountId,token:'short',env:{}}),/credentials_missing/);
+});
+
+
+test('reports all missing private Workers in one read-only preflight',async()=>{
+ const missing=[];
+ await assert.rejects(verifyPrivateWorkerServices({accountId,token,env:{
+  AR3D_CONSENT_BINDING_READY:'true',AR3D_DND_BINDING_READY:'true'
+ },fetcher:async url=>{
+  const service=url.split('/').at(-1);missing.push(service);
+  return new Response('not found',{status:404});
+ }}),/required_private_workers_missing:ar3d-calling-consent,ar3d-calling-dnd/);
+ assert.deepEqual(missing,['ar3d-calling-consent','ar3d-calling-dnd']);
 });
