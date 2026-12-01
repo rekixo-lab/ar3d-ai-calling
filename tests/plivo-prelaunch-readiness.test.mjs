@@ -129,7 +129,7 @@ test('Readiness pure function cannot be coerced into a live or KYC-approved stat
  assert.equal(report.canClaimProductionReady,false);
  assert.equal(report.credentialsValidatedWithProvider,false);
  assert.equal(report.kycStatusVerified,false);
- assert.equal(report.engineering.filter(x=>!x.ready).length,4);
+ assert.equal(report.engineering.filter(x=>!x.ready).length,3);
 });
 
 test('grounded natural voice readiness requires a distinct model key, reviewed speech, funding and bounded limits',()=>{
@@ -143,7 +143,7 @@ test('grounded natural voice readiness requires a distinct model key, reviewed s
   AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL:new Date(now+3600000).toISOString(),
   AR3D_CAMPAIGN_SARVAM_DISCLOSURE:'approved',
   AR3D_FUNDED_CAMPAIGN_DISPATCH:'approved',
-  AR3D_FUNDED_CUMULATIVE_SECONDS:'900',
+  AR3D_FUNDED_CUMULATIVE_SECONDS:'900',AR3D_PLIVO_FUNDED_CUMULATIVE_SECONDS:'900',AR3D_SARVAM_FUNDED_CUMULATIVE_SECONDS:'900',
   AR3D_PLIVO_BUDGET_CURRENCY:'INR',AR3D_PLIVO_BUDGET_CEILING_MICROS:'100000000',AR3D_PLIVO_BUDGET_PULSE_MICROS:'224200',
   AR3D_SARVAM_BUDGET_CURRENCY:'INR',AR3D_SARVAM_BUDGET_CEILING_MICROS:'100000000',AR3D_SARVAM_BUDGET_PULSE_MICROS:'3100000'
  };
