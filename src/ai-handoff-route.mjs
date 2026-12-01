@@ -52,11 +52,11 @@ export async function handleHandoffRoute(req,env,user,{now=Date.now()}={}){
   if(!revision(data?.expectedRevision)||data.expectedRevision!==(prior?.revision??0))return err('handoff_route_changed',409);
   let state,staff,number,consent,provider=null,expiry=null;
   if(action==='propose'){
-   if(!exact(data,['tenantId','action','expectedRevision','staffUserId','staffNumber','consentReference'])||!memberId(data.staffUserId)||!mobile(data.staffNumber)||!reference(data.consentReference)||data.staffNumber===env.AR3D_PLIVO_CALLER_NUMBER||/^client-declared:/i.test(data.consentReference))return err('invalid_handoff_proposal');
+   if(!exact(data,['tenantId','action','expectedRevision','staffUserId','staffNumber','consentReference'])||!memberId(data.staffUserId)||!mobile(data.staffNumber)||!reference(data.consentReference)||data.staffNumber===env.AR3D_PLIVO_CALLER_NUMBER||/^client-declared:/i.test(data.consentReference.trim()))return err('invalid_handoff_proposal');
    state='proposed';staff=data.staffUserId;number=data.staffNumber;consent=data.consentReference.trim();
   }else if(action==='approve'){
    if(!admin)return err('super_admin_required',403);
-   if(!exact(data,['tenantId','action','expectedRevision','providerReference','expiresAt','confirmReviewed'])||data.confirmReviewed!==true||!reference(data.providerReference,10)||/^client-declared:/i.test(data.providerReference)||prior?.state!=='proposed'||!Number.isSafeInteger(data.expiresAt)||data.expiresAt<=clock()+60000||data.expiresAt>clock()+2592000000)return err('invalid_handoff_approval');
+   if(!exact(data,['tenantId','action','expectedRevision','providerReference','expiresAt','confirmReviewed'])||data.confirmReviewed!==true||!reference(data.providerReference,10)||/^client-declared:/i.test(data.providerReference.trim())||prior?.state!=='proposed'||!Number.isSafeInteger(data.expiresAt)||data.expiresAt<=clock()+60000||data.expiresAt>clock()+2592000000)return err('invalid_handoff_approval');
    state='approved';staff=prior.staff_user_id;number=prior.staff_number;consent=prior.consent_ref;provider=data.providerReference.trim();expiry=data.expiresAt;
   }else if(action==='revoke'){
    if(!exact(data,['tenantId','action','expectedRevision'])||!['approved','proposed'].includes(prior?.state))return err('invalid_handoff_revoke');

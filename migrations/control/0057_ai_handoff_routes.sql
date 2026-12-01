@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS ai_handoff_routes (
  created_at INTEGER NOT NULL CHECK(typeof(created_at)='integer' AND created_at>=0),
  PRIMARY KEY(tenant_id,revision),
  CHECK((state='proposed' AND provider_ref IS NULL AND expires_at IS NULL) OR
- (state='approved' AND provider_ref IS NOT NULL AND expires_at>created_at AND expires_at<=created_at+2592000000) OR
+ (state='approved' AND provider_ref IS NOT NULL AND expires_at IS NOT NULL AND expires_at>created_at AND expires_at<=created_at+2592000000) OR
  (state='revoked' AND provider_ref IS NULL AND expires_at IS NULL))
 );
 CREATE TRIGGER IF NOT EXISTS trg_handoff_route_insert BEFORE INSERT ON ai_handoff_routes

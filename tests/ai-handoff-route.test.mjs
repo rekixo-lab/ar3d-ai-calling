@@ -35,7 +35,7 @@ test('staff route denies forged actors, cross-tenant access, invalid number and 
  assert.equal((await get(f,user,'99999999-9999-4999-8999-999999999999')).status,403);
  assert.equal((await post(f,propose,{...user,token_hash:'f'.repeat(64)})).status,403);
  assert.equal((await post(f,propose,user,'https://evil.invalid')).status,400);
- for(const bad of [{...propose,staffUserId:'other-staff'},{...propose,staffNumber:'+14155551234'},{...propose,staffNumber:'+919000000002,919000000003'},{...propose,consentReference:'client-declared:fake'}])assert.ok((await post(f,bad)).status>=400);
+ for(const bad of [{...propose,staffUserId:'other-staff'},{...propose,staffNumber:'+14155551234'},{...propose,staffNumber:'+919000000002,919000000003'},{...propose,consentReference:'client-declared:fake'},{...propose,consentReference:' client-declared:fake'}])assert.ok((await post(f,bad)).status>=400);
  assert.equal((await post(f,propose)).status,201);
  assert.equal((await post(f,{...approve,confirmReviewed:false},admin)).status,400);
  assert.equal((await post(f,approve,admin)).status,201);
@@ -43,7 +43,7 @@ test('staff route denies forged actors, cross-tenant access, invalid number and 
  assert.equal(await currentApprovedHandoffRoute(f.env.CONTROL_DB,tid,now+1000),null);
  assert.equal((await post(f,approve,admin)).status,409);
  assert.equal((await post(f,{...approve,expectedRevision:3},admin)).status,201);
- f.c.db.prepare("UPDATE tenant_memberships SET status='revoked' WHERE tenant_id=? AND user_id='viewer'").run(tid);
+ f.c.db.prepare("UPDATE tenant_memberships SET status='disabled' WHERE tenant_id=? AND user_id='viewer'").run(tid);
  assert.equal(await currentApprovedHandoffRoute(f.env.CONTROL_DB,tid,now+1000),null);
  }finally{f.close()}
 });
