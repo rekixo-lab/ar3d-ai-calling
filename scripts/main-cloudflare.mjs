@@ -31,12 +31,12 @@ export const REQUIRED_TABLES = Object.freeze({
     ...CONTROL_WHATSAPP_TABLES,...INDUSTRY_DRAFT_TABLES,...INDUSTRY_SNAPSHOT_TABLES,'ai_behavior_versions','ai_behavior_reviews','ai_behavior_audio_assets','industry_launch_requests','calling_dispatch_pause_events','school_audio_preparations','whatsapp_platform',
     'tenants','tenant_keys','project_links','tenant_numbers','tenant_audit_events',
     'human_users','tenant_memberships','human_sessions','human_invitations',
-    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','tenant_credit_topups','razorpay_topup_links','razorpay_adjustment_events','razorpay_monthly_plans','razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries','credit_gst_documents','razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries','razorpay_chargeback_adjustments','ai_semantic_request_claims','credit_gst_irp_registrations','credit_packages','credit_package_orders','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control'
+    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','tenant_credit_topups','razorpay_topup_links','razorpay_adjustment_events','razorpay_monthly_plans','razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries','credit_gst_documents','razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries','razorpay_chargeback_adjustments','ai_semantic_request_claims','credit_gst_irp_registrations','credit_packages','credit_package_orders','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control','external_crm_connectors'
   ]),
   CRM_DB: Object.freeze([
     ...PROPERTY_TABLES,...WHATSAPP_TABLES,...INDUSTRY_CAMPAIGN_TABLES,'industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','ai_behavior_call_jobs','ai_behavior_followups',
     'leads','agents','calls','site_visits','crm_audit_events',
-    'lead_notes','conversation_simulations','lead_opt_out_events','lead_consent_evidence','call_campaign_drafts','call_campaign_candidates','call_intent_proposals','calling_policies','calling_clearances','calling_runs','calling_jobs','scripted_call_results','lead_staff_assignments','verified_provider_call_costs',
+    'lead_notes','conversation_simulations','lead_opt_out_events','lead_consent_evidence','call_campaign_drafts','call_campaign_candidates','call_intent_proposals','calling_policies','calling_clearances','calling_runs','calling_jobs','scripted_call_results','lead_staff_assignments','verified_provider_call_costs','external_crm_sync_settings','external_crm_outbox',
   ]),
 });
 export const REQUIRED_COLUMNS = Object.freeze({
@@ -103,6 +103,7 @@ export const REQUIRED_COLUMNS = Object.freeze({
     provider_balance_snapshots: Object.freeze(['sequence','id','provider','currency','balance_micros','actor','created_at']),
     provider_balance_covered_calls: Object.freeze(['provider','tenant_id','job_id','snapshot_sequence']),
     provider_manual_funding_control: Object.freeze(['id','enabled','revision','updated_by','updated_at']),
+    external_crm_connectors: Object.freeze(['tenant_id','provider','state','settings_json','credential_ciphertext','test_state','tested_at','last_success_at','last_error_code','created_by','updated_by','created_at','updated_at']),
   }),
   CRM_DB: Object.freeze({
     ai_behavior_followups:Object.freeze(['tenant_id','job_id','lead_id','kind','state','created_at','closed_at','closed_by','resolution']),
@@ -143,6 +144,8 @@ export const REQUIRED_COLUMNS = Object.freeze({
     call_intent_proposals: Object.freeze(['tenant_id','id','campaign_id','lead_id','purpose','state','created_by','created_at']),
     lead_staff_assignments: Object.freeze(['tenant_id','lead_id','user_id','assigned_by','assigned_at']),
     verified_provider_call_costs: Object.freeze(['tenant_id','job_id','provider_call_uuid','reported_amount','billed_seconds','call_seconds','currency_status','verified_by','verified_at']),
+    external_crm_sync_settings: Object.freeze(['tenant_id','enabled','config_version','updated_at']),
+    external_crm_outbox: Object.freeze(['tenant_id','id','lead_id','event_type','source_updated_at','state','attempts','due_ms','lease_id','lease_until','last_http_status','last_error_code','created_at','delivered_at']),
   }),
 });
 const accountPattern = /^[a-f0-9]{32}$/i;
@@ -234,6 +237,20 @@ export const REQUIRED_SAFETY_TRIGGERS = Object.freeze({
   trg_call_intent_proposal_immutable: ['before update on call_intent_proposals','raise(abort'],
   trg_call_intent_proposal_no_provider: ['before insert on call_intent_proposals','raise(abort'],
 });
+
+export const REQUIRED_EXTERNAL_CRM_TRIGGERS=Object.freeze({
+ trg_external_crm_outbox_lead_insert:Object.freeze(['after insert on leads','external_crm_sync_settings','enabled=1','insert into external_crm_outbox','lead.upsert']),
+ trg_external_crm_outbox_lead_update:Object.freeze(['after update of name,mobile_e164','on leads','external_crm_sync_settings','enabled=1','insert into external_crm_outbox','lead.upsert']),
+ trg_external_crm_outbox_erasure:Object.freeze(['after insert on customer_erasure_receipts','external_crm_sync_settings','enabled=1','insert into external_crm_outbox','lead.erased'])
+});
+export function checkExternalCrmTriggers(records){
+ if(!Array.isArray(records))throw Error('Invalid external CRM trigger inspection.');
+ const rows=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\s+/g,' ').trim()]));
+ for(const [name,parts] of Object.entries(REQUIRED_EXTERNAL_CRM_TRIGGERS)){
+  if(parts.some(part=>!rows.get(name)?.includes(part)))throw Error('External CRM outbox trigger missing or invalid: '+name);
+ }
+}
+
 export const REQUIRED_MINUTE_LEDGER_TRIGGERS=Object.freeze({
  trg_minute_ledger_no_update:['before update on tenant_minute_ledger','raise(abort'],
  trg_minute_ledger_no_delete:['before delete on tenant_minute_ledger','raise(abort'],
@@ -677,6 +694,8 @@ export function checkTables(tables, binding, mode) {
   const missing = expected.filter(name => !present.has(name));
   if(mode==='preflight'){
     const exact=names=>missing.length===names.length&&names.every(name=>missing.includes(name));
+    if(binding==='CONTROL_DB'&&exact(['external_crm_connectors']))return 'control_external_crm_connector_upgrade';
+    if(binding==='CRM_DB'&&exact(['external_crm_sync_settings','external_crm_outbox']))return 'crm_external_crm_outbox_upgrade';
     if(binding==='CONTROL_DB'&&exact(['ai_semantic_request_claims','credit_gst_irp_registrations']))return 'control_semantic_irp_upgrade';
     if(binding==='CONTROL_DB'&&exact(['credit_gst_irp_registrations']))return 'control_gst_irp_upgrade';
     if(binding==='CONTROL_DB'&&exact(['ai_semantic_request_claims']))return 'control_semantic_claim_upgrade';
@@ -795,7 +814,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
     modes[binding] = state;
     if ([...messagingUpgradeStates,'control_semantic_irp_upgrade','control_gst_irp_upgrade','control_semantic_claim_upgrade','control_chargeback_adjustment_upgrade','control_billing_reconcile_upgrade','control_gst_document_upgrade','control_razorpay_subscriptions_upgrade','control_razorpay_monthly_upgrade','control_razorpay_adjustment_upgrade','control_credit_packages_upgrade','control_razorpay_upgrade','control_credit_topup_upgrade','control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
          'control_script_upgrade','crm_dispatch_upgrade','ready','crm_call_intent_upgrade',
-         'crm_scripted_results_upgrade','crm_industry_campaign_upgrade','crm_industry_jobs_upgrade','crm_industry_admission_upgrade','crm_industry_cdr_upgrade','crm_industry_terminal_upgrade','crm_industry_dispatch_upgrade','crm_notice_jobs_upgrade','crm_behavior_call_upgrade','crm_behavior_followup_upgrade','control_company_change_upgrade',
+         'crm_scripted_results_upgrade','crm_industry_campaign_upgrade','crm_industry_jobs_upgrade','crm_industry_admission_upgrade','crm_industry_cdr_upgrade','crm_industry_terminal_upgrade','crm_industry_dispatch_upgrade','crm_notice_jobs_upgrade','crm_behavior_call_upgrade','crm_behavior_followup_upgrade','control_company_change_upgrade','control_external_crm_connector_upgrade','crm_external_crm_outbox_upgrade','external_crm_connectors_upgrade',
          'control_scripted_pilot_upgrade','control_dispatch_settings_upgrade','control_funding_settings_upgrade','control_manual_balances_upgrade','control_credit_upgrade','control_minute_ledger_upgrade','control_minute_holds_upgrade','control_provider_journal_upgrade','control_credit_purchase_upgrade','control_provider_safety_upgrade','control_provider_reserve_upgrade','control_provider_reconcile_upgrade','crm_staff_upgrade','crm_cdr_upgrade','crm_staff_cdr_upgrade'].includes(state)) {
       if (binding === 'CRM_DB') {
         const triggers = await query(id, "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_%'");
@@ -809,6 +828,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         if(names.includes('industry_notice_jobs'))checkNoticeJobTriggers(triggers);
         if(names.includes('ai_behavior_call_jobs'))checkBehaviorCallJobTriggers(triggers);
         if(names.includes('ai_behavior_followups'))checkBehaviorFollowupTriggers(triggers);
+        if(names.includes('external_crm_outbox'))checkExternalCrmTriggers(await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_external_crm_outbox_%'"));
       }
       if(binding==='CONTROL_DB'&&presentMinuteLedger(names)){
         const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_minute_ledger_%'");
@@ -984,6 +1004,9 @@ export function verifiedSchemaState(modes) {
   // These are whole, explicitly reviewed additive groups on the complete
   // prior Calling schema. A completed group can be resumed after a failed
   // deployment; arbitrary partial tables or unrelated upgrades still fail.
+  if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'external_crm_connectors_upgrade';
+  if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='ready')return 'control_external_crm_connector_upgrade';
+  if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'crm_external_crm_outbox_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_followup_upgrade')return 'crm_behavior_followup_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_call_upgrade')return 'crm_behavior_call_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_notice_jobs_upgrade')return 'crm_notice_jobs_upgrade';
