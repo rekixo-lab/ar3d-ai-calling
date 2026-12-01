@@ -889,3 +889,14 @@ test('production config retains consent, DND and both industry issuer bindings t
  }),/Conflicting private service binding/);
  assert.throws(()=>configuredPrivateServices([{binding:'A',service:'same'},{binding:'B',service:'same'}],{}),/Unsafe duplicate/);
 });
+
+test('production publish stops before remote writes when independent consent or carrier DND is not ready',()=>{
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
+ const guard=workflow.indexOf('Require verified consent and carrier DND bindings before production publish');
+ const plan=workflow.indexOf('Plan isolated main operation; verify both D1 and R2 identities');
+ assert.ok(guard>=0&&plan>guard,'safety gate must run before Cloudflare preflight and remote writes');
+ assert.match(workflow,/AR3D_CONSENT_BINDING_READY:\s*\$\{\{ vars\.AR3D_CONSENT_BINDING_READY \}\}/);
+ assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
+ assert.match(workflow,/\[ "\$\{AR3D_CONSENT_BINDING_READY:-\}" \] != "true"/);
+ assert.match(workflow,/\[ "\$\{AR3D_DND_BINDING_READY:-\}" \] != "true"/);
+});
