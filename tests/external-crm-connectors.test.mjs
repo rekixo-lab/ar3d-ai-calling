@@ -119,6 +119,8 @@ test('erasure outbox retains only a tombstone event and never re-exports erased 
   assert.equal(result.erased,1);
   const props=sentBody.inputs[0].properties;
   assert.equal(props.ar3d_lead_id,lead.id);assert.equal(props.ar3d_erased,'true');
+  assert.equal(props.firstname,'');assert.equal(props.lastname,'');
+  assert.equal(props.ar3d_interest_status,'');assert.equal(props.ar3d_consent_status,'');assert.equal(props.ar3d_dnd_status,'');
   assert.equal(JSON.stringify(props).includes(lead.mobile_e164),false);
   assert.equal(JSON.stringify(props).includes('Fictional buyer'),false);
  }finally{globalThis.fetch=originalFetch;f.close()}
