@@ -15,7 +15,15 @@ Start with one consenting Hindi property-enquiry client on the provider-approved
 | Recovery and privacy | Encrypted snapshots, key recovery, deletion and opt-out register, billing reconciliation after restore | Isolated restore only. Confirm every class of data before re-enabling dispatch |
 | Incident handling | Owner for stalled queue, unknown outcome, late CDR, provider fault, wrong-recipient report, or unexplained debit | Pause affected dispatch. Preserve evidence, reconcile records and have operator review before resumption |
 
+## Commercial calling consent policy
+
+Owner activation defaults companies to `reviewed` consent mode. The legacy `client_declared` mode is rejected for new policy changes and blocks campaign start for existing tenants until they are migrated to reviewed evidence. Legacy `client-declared:` references are excluded from dispatch and rejected by the final submission gate. A client checkbox or historical enquiry is not evidence of permission to place a call.
+
+The production deployment workflow refuses to publish a new Worker until both the independent consent verifier and carrier DND bindings are explicitly marked ready in the `production` environment. This prevents a green code merge from silently deploying a Worker that cannot safely authorize calls.
+
 ## Private service bindings
+
+* `AR3D_CONSENT_BINDING_READY` binds `CALLING_CONSENT_SERVICE` to the separately deployed private Worker `ar3d-calling-consent`. Deploy and verify that Worker and its authoritative consent-source integration before setting this environment variable to `true`. The independent issuer must resolve the exact tenant, lead, destination, calling purpose and consent reference; it must reject `client-declared:` references and never trust a client checkbox or arbitrary reference. It must return an exact nonce-bound JSON proof with audience `ar3d_calling_consent`, a SHA-256 evidence digest, `consentRecordedAt` and `expiresAt` as Unix epoch milliseconds, a recorded-at timestamp no later than the request time, and an expiry no more than 60 seconds ahead. Unknown, expired, revoked, mismatched, opted-out, or unavailable consent must deny the call.
 
 The deploy workflow accepts two GitHub environment variables set to the literal value `true` after the named Workers exist in the Calling account. Configure the services without public routes. Secrets belong to the service that needs them.
 

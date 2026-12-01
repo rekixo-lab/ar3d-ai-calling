@@ -1042,19 +1042,43 @@ export function verifiedSchemaState(modes) {
   return modes.CONTROL_DB;
 }
 
+export function configuredPrivateServices(existing=[],env={}) {
+  if(!Array.isArray(existing))throw Error('Invalid private service binding list.');
+  const services=existing.map(item=>({...item}));
+  const add=(binding,service)=>{
+    const current=services.find(item=>item?.binding===binding||item?.service===service);
+    if(current){
+      if(current.binding===binding&&current.service===service)return;
+      throw Error('Conflicting private service binding.');
+    }
+    services.push({binding,service});
+  };
+  if(env.AR3D_CONSENT_BINDING_READY==='true')
+    add('CALLING_CONSENT_SERVICE','ar3d-calling-consent');
+  if(env.AR3D_DND_BINDING_READY==='true')
+    add('CALLING_DND_SERVICE','ar3d-calling-dnd');
+  if(env.AR3D_NOTICE_BINDINGS_READY==='true'){
+    add('INDUSTRY_NOTICE_RECORD_SERVICE','ar3d-calling-notice-record');
+    add('INDUSTRY_NOTICE_IDENTITY_SERVICE','ar3d-calling-notice-identity');
+  }
+  const bindings=new Set(),targets=new Set();
+  for(const item of services){
+    if(!item||typeof item.binding!=='string'||!item.binding||
+       typeof item.service!=='string'||!item.service||
+       bindings.has(item.binding)||targets.has(item.service))
+      throw Error('Unsafe duplicate private service binding.');
+    bindings.add(item.binding);targets.add(item.service);
+  }
+  return services;
+}
+
 async function run() {
   const mode = process.argv[2] || 'preflight';
   const credentials = getCredentials(process.env);
   const template = JSON.parse(readFileSync('wrangler.example.jsonc', 'utf8'));
   const { config, modes } = await inspectCloudflare({ credentials, mode, template });
-  if(process.env.AR3D_DND_BINDING_READY==='true'){
-    config.services=[{binding:'CALLING_DND_SERVICE',service:'ar3d-calling-dnd'}];
-  }
-  if(process.env.AR3D_NOTICE_BINDINGS_READY==='true'){
-    config.services=[...(config.services||[]),
-      {binding:'INDUSTRY_NOTICE_RECORD_SERVICE',service:'ar3d-calling-notice-record'},
-      {binding:'INDUSTRY_NOTICE_IDENTITY_SERVICE',service:'ar3d-calling-notice-identity'}];
-  }
+  const privateServices=configuredPrivateServices(config.services||[],process.env);
+  if(privateServices.length)config.services=privateServices;
   const state = verifiedSchemaState(modes);
   writeFileSync('wrangler.jsonc', JSON.stringify(config, null, 2));
   // Safe output for GitHub Actions step conditions: state only, never any

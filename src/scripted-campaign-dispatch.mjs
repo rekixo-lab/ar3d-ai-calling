@@ -194,7 +194,7 @@ async function stillEligibleForSubmission(env,db,job,policy,needed,reservedAt,no
  WHERE j.tenant_id=? AND j.id=? AND j.state='reserved' AND j.reserved_at=? AND j.flow_id=?
  AND j.destination=? AND r.state='running' AND c.purpose=? AND c.language_mode=?
  AND p.enabled=1 AND p.flow_id=j.flow_id AND p.updated_at=? AND p.expires_at>? AND p.max_seconds>=?
- AND v.reviewed_at=? AND v.reviewed_at>=p.updated_at AND v.expires_at>?
+ AND v.reviewed_at=? AND v.reviewed_at>=p.updated_at AND v.expires_at>? AND v.consent_reference NOT LIKE 'client-declared:%'
  AND l.id=? AND l.mobile_e164=j.destination AND l.updated_at=? AND l.consent_status!='denied' AND l.dnd_status!='blocked'
  AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)`)
  .bind(job.tenant_id,job.id,reservedAt,SCRIPTED_CALLING_POLICY,job.destination,job.purpose,job.language,policy.updated_at,at,needed,job.clearance_reviewed_at,at,job.lead_id,job.lead_updated_at).first();
@@ -208,13 +208,13 @@ export async function dialNextForTenant(env,db,tid,config,{apiFetch=fetch,now=Da
  const policy=pre.policy;
  // Choose the next eligible job, so an earlier unapproved lead cannot stall approved customers.
  const job=await db.prepare(`SELECT j.id,j.tenant_id,j.lead_id,l.mobile_e164 AS destination,l.updated_at AS lead_updated_at,
-  c.purpose,c.language_mode AS language,r.created_by,v.reviewed_at AS clearance_reviewed_at
+  c.purpose,c.language_mode AS language,r.created_by,v.reviewed_at AS clearance_reviewed_at,v.consent_reference
   FROM calling_jobs j JOIN calling_runs r ON r.tenant_id=j.tenant_id AND r.id=j.run_id
   JOIN call_campaign_drafts c ON c.tenant_id=r.tenant_id AND c.id=r.campaign_id
   JOIN leads l ON l.tenant_id=j.tenant_id AND l.id=j.lead_id
   JOIN calling_clearances v ON v.tenant_id=j.tenant_id AND v.lead_id=j.lead_id AND v.purpose=c.purpose
   WHERE j.tenant_id=? AND j.state='queued' AND j.flow_id=? AND r.state='running'
-  AND v.expires_at>? AND v.reviewed_at>=?
+  AND v.expires_at>? AND v.reviewed_at>=? AND v.consent_reference NOT LIKE 'client-declared:%'
   AND v.reviewed_at>COALESCE((SELECT MAX(h.reserved_at) FROM calling_jobs h WHERE h.tenant_id=j.tenant_id AND h.lead_id=j.lead_id),'')
   AND NOT EXISTS(SELECT 1 FROM industry_funded_admissions a WHERE a.tenant_id=j.tenant_id AND a.lead_id=j.lead_id AND ${industryOccupiedFor('a')}) AND NOT EXISTS(SELECT 1 FROM industry_notice_jobs WHERE tenant_id=j.tenant_id AND lead_id=j.lead_id AND ${noticeOccupied}) AND NOT EXISTS(SELECT 1 FROM ai_behavior_call_jobs WHERE tenant_id=j.tenant_id AND lead_id=j.lead_id AND ${behaviorCallOccupied})
   ORDER BY j.created_at,j.id LIMIT 1`).bind(tid,SCRIPTED_CALLING_POLICY,at,policy.updated_at).first();
@@ -243,7 +243,7 @@ export async function dialNextForTenant(env,db,tid,config,{apiFetch=fetch,now=Da
  // Prepaid minutes and provider ceilings (below) are the only volume limits.
  let reserved;
  try{
-  reserved=await db.prepare("UPDATE calling_jobs SET state='reserved',reserved_at=?,updated_at=?,account_sid=?,caller_id=?,flow_id=?,destination=? WHERE tenant_id=? AND id=? AND state='queued' AND EXISTS(SELECT 1 FROM calling_runs r WHERE r.tenant_id=calling_jobs.tenant_id AND r.id=calling_jobs.run_id AND r.state='running') AND EXISTS(SELECT 1 FROM calling_policies p WHERE p.tenant_id=? AND p.enabled=1 AND p.expires_at>? AND p.updated_at=? AND p.flow_id=?) AND EXISTS(SELECT 1 FROM calling_clearances v JOIN leads l ON l.tenant_id=v.tenant_id AND l.id=v.lead_id WHERE v.tenant_id=? AND v.lead_id=? AND v.purpose=? AND v.expires_at>? AND v.reviewed_at>=? AND v.reviewed_at>COALESCE((SELECT MAX(h.reserved_at) FROM calling_jobs h WHERE h.tenant_id=v.tenant_id AND h.lead_id=v.lead_id),'') AND l.consent_status!='denied' AND l.dnd_status!='blocked' AND l.mobile_e164=? AND l.updated_at=? AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)) AND NOT EXISTS(SELECT 1 FROM industry_funded_admissions a WHERE a.tenant_id=calling_jobs.tenant_id AND a.lead_id=calling_jobs.lead_id AND "+industryOccupiedFor('a')+") AND NOT EXISTS(SELECT 1 FROM industry_notice_jobs WHERE tenant_id=calling_jobs.tenant_id AND lead_id=calling_jobs.lead_id AND "+noticeOccupied+") AND NOT EXISTS(SELECT 1 FROM ai_behavior_call_jobs WHERE tenant_id=calling_jobs.tenant_id AND lead_id=calling_jobs.lead_id AND "+behaviorCallOccupied+") AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<? AND "+sharedCapacityCount+"<?")
+  reserved=await db.prepare("UPDATE calling_jobs SET state='reserved',reserved_at=?,updated_at=?,account_sid=?,caller_id=?,flow_id=?,destination=? WHERE tenant_id=? AND id=? AND state='queued' AND EXISTS(SELECT 1 FROM calling_runs r WHERE r.tenant_id=calling_jobs.tenant_id AND r.id=calling_jobs.run_id AND r.state='running') AND EXISTS(SELECT 1 FROM calling_policies p WHERE p.tenant_id=? AND p.enabled=1 AND p.expires_at>? AND p.updated_at=? AND p.flow_id=?) AND EXISTS(SELECT 1 FROM calling_clearances v JOIN leads l ON l.tenant_id=v.tenant_id AND l.id=v.lead_id WHERE v.tenant_id=? AND v.lead_id=? AND v.purpose=? AND v.expires_at>? AND v.reviewed_at>=? AND v.consent_reference NOT LIKE 'client-declared:%' AND v.reviewed_at>COALESCE((SELECT MAX(h.reserved_at) FROM calling_jobs h WHERE h.tenant_id=v.tenant_id AND h.lead_id=v.lead_id),'') AND l.consent_status!='denied' AND l.dnd_status!='blocked' AND l.mobile_e164=? AND l.updated_at=? AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)) AND NOT EXISTS(SELECT 1 FROM industry_funded_admissions a WHERE a.tenant_id=calling_jobs.tenant_id AND a.lead_id=calling_jobs.lead_id AND "+industryOccupiedFor('a')+") AND NOT EXISTS(SELECT 1 FROM industry_notice_jobs WHERE tenant_id=calling_jobs.tenant_id AND lead_id=calling_jobs.lead_id AND "+noticeOccupied+") AND NOT EXISTS(SELECT 1 FROM ai_behavior_call_jobs WHERE tenant_id=calling_jobs.tenant_id AND lead_id=calling_jobs.lead_id AND "+behaviorCallOccupied+") AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<? AND "+sharedCapacityCount+"<?")
   .bind(at,at,config.authId,config.caller,policy.flow_id,job.destination,tid,job.id,tid,at,policy.updated_at,SCRIPTED_CALLING_POLICY,tid,job.lead_id,job.purpose,at,policy.updated_at,job.destination,job.lead_updated_at,tid,tid,maxPerCompany,maxGlobalConcurrent).run();
  }catch{return {state:'quota_or_concurrent_change'}} // e.g. a legacy one-call-per-company index
  if(Number(reserved.meta?.changes)!==1)return {state:'quota_or_concurrent_change'};
@@ -260,7 +260,7 @@ export async function dialNextForTenant(env,db,tid,config,{apiFetch=fetch,now=Da
    return {state:'locked'};
   }
   const id=await reserveCampaignQuestionnaire(env.CONTROL_DB,{...config,promptMode},job,now);
-  const outcome=await submitScriptedPhone(env.CONTROL_DB,config,id,job.destination,needed,apiFetch,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,tenantId:tid,purpose:job.purpose},beforeSubmit:()=>stillEligibleForSubmission(env,db,job,policy,needed,at,now+Math.max(0,Date.now()-started))});
+  const outcome=await submitScriptedPhone(env.CONTROL_DB,config,id,job.destination,needed,apiFetch,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,consentBinding:env.CALLING_CONSENT_SERVICE,tenantId:tid,leadId:job.lead_id,purpose:job.purpose,consentReference:job.consent_reference},beforeSubmit:()=>stillEligibleForSubmission(env,db,job,policy,needed,at,now+Math.max(0,Date.now()-started))});
   if(outcome==='rejected'||outcome==='cancelled'){
    const rejected=await env.CONTROL_DB.prepare('SELECT id,phase,provider_call_id,provider_request_id,survey_json FROM scripted_phone_pilots WHERE tenant_id=? AND job_id=? AND id=?').bind(tid,job.id,id).first();
    await releaseRejectedHold(env,job,rejected,now);

@@ -144,7 +144,7 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
   }
   if(action==='policy'&&req.method==='GET')return json({consentMode:await consentMode(env,tid),policy:await db.prepare('SELECT enabled,approval_reference AS approvalReference,expires_at AS expiresAt,daily_limit AS dailyLimit,max_seconds AS maxSeconds FROM calling_policies WHERE tenant_id=? AND flow_id=?').bind(tid,SCRIPTED_CALLING_POLICY).first(),configuration:await scriptedCampaignConfiguration(env)});
   if(action==='policy'){
-   if(Object.keys(d).some(k=>!['tenantId','enabled','approvalReference','expiresAt','dailyLimit','maxSeconds','consentMode'].includes(k))||(d.consentMode!==undefined&&!['reviewed','client_declared'].includes(d.consentMode))||
+   if(Object.keys(d).some(k=>!['tenantId','enabled','approvalReference','expiresAt','dailyLimit','maxSeconds','consentMode'].includes(k))||(d.consentMode!==undefined&&d.consentMode!=='reviewed')||
     typeof d.enabled!=='boolean'||!reference(d.approvalReference)||!expiry(d.expiresAt,now)||
     (d.dailyLimit!==undefined&&(!Number.isInteger(d.dailyLimit)||d.dailyLimit<1||d.dailyLimit>100))||!Number.isInteger(d.maxSeconds)||d.maxSeconds<180||d.maxSeconds>300)return fail('invalid_policy');
    if(d.enabled&&!(await scriptedCampaignConfiguration(env)).ready)return fail('scripted_campaign_setup_required',409);
@@ -328,7 +328,7 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
   const policy=await db.prepare('SELECT tenant_id,flow_id,enabled,max_seconds AS maxSeconds,expires_at AS expiresAt FROM calling_policies WHERE tenant_id=? AND enabled=1 AND expires_at>? AND flow_id=?').bind(tid,at,SCRIPTED_CALLING_POLICY).first();
   if(!policy)return fail('super_admin_calling_approval_required',409);
   const mode=await consentMode(env,tid);
-  if(mode==='client_declared'&&!d.consent)return fail('consent_declaration_required',409);
+  if(mode==='client_declared')return fail('independent_consent_verification_required',409);
   const credits=await creditPreflight(env,tid,policy,configuration);
   if(!credits.ready)return fail(credits.reason,409);
   const draft=await db.prepare('SELECT language_mode FROM call_campaign_drafts WHERE tenant_id=? AND id=?').bind(tid,d.campaignId).first();
@@ -340,23 +340,6 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
   if(existing)return fail('create_a_new_campaign_after_provider_cutover',409);
   const count=await db.prepare('SELECT COUNT(*) AS n FROM call_campaign_candidates WHERE tenant_id=? AND campaign_id=?').bind(tid,d.campaignId).first();
   if(!count||count.n<1||count.n>2000)return fail('campaign_requires_1_to_2000_customers',409);
-  if(mode==='client_declared'){
-   // Client Admin declares, once per start, where these customers' consent came from.
-   // Each eligible customer gets a clearance tied to this declaration; opted-out,
-   // denied and DND-blocked customers are never cleared.
-   const draftPurpose=await db.prepare('SELECT purpose FROM call_campaign_drafts WHERE tenant_id=? AND id=?').bind(tid,d.campaignId).first();
-   const ref='client-declared:'+d.consent.source+':'+at;
-   await db.batch([
-    db.prepare(`INSERT INTO calling_clearances(tenant_id,lead_id,purpose,consent_reference,dnd_reference,expires_at,reviewed_by,reviewed_at)
-     SELECT l.tenant_id,l.id,?,?,'client-declared',?,?,? FROM call_campaign_candidates cc JOIN leads l ON l.tenant_id=cc.tenant_id AND l.id=cc.lead_id
-     WHERE cc.tenant_id=? AND cc.campaign_id=? AND l.consent_status!='denied' AND l.dnd_status!='blocked'
-     AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)
-     ON CONFLICT(tenant_id,lead_id,purpose) DO UPDATE SET consent_reference=excluded.consent_reference,dnd_reference=excluded.dnd_reference,
-      expires_at=excluded.expires_at,reviewed_by=excluded.reviewed_by,reviewed_at=excluded.reviewed_at`)
-     .bind(draftPurpose?.purpose||'property_information',ref,policy.expiresAt,'client:'+user.id,at,tid,d.campaignId),
-    db.prepare("INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at) VALUES(?,?,'human:'||?,'calling.consent_declared',?,?)").bind(tid,crypto.randomUUID(),user.id,d.campaignId,at)
-   ]);
-  }
   const id=crypto.randomUUID();
   // Retry-safe run creation + bounded snapshot of the existing tenant campaign.
   // A completed campaign cannot be restarted accidentally; create a new campaign.

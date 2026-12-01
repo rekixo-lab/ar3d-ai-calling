@@ -1,6 +1,7 @@
 // A current-MFA owner's explicit dashboard action enables company calling.
-// This records operator authorization only; it neither asserts carrier approval
-// nor creates customer consent, campaign runs, jobs, credits or provider calls.
+// This records operator authorization only and defaults every company to
+// independently reviewed consent. It never asserts customer consent, carrier
+// approval, campaign runs, jobs, credits or provider calls.
 import {resolveCrmDb} from './core.mjs';
 import {SCRIPTED_CALLING_POLICY} from './scripted-phone-pilot.mjs';
 
@@ -44,7 +45,7 @@ export async function enableClientCalling(env,{reference,actor,now=Date.now()}={
      p.approval_reference!==reference||p.expires_at<=at||p.max_seconds!==180;
    });
    const changedPolicyIds=new Set(policyChanges.map(t=>t.tenant_id));
-   const changes=companies.filter(t=>changedPolicyIds.has(t.tenant_id)||t.status==='trial'||t.consent_mode!=='client_declared');
+   const changes=companies.filter(t=>changedPolicyIds.has(t.tenant_id)||t.status==='trial'||t.consent_mode!=='reviewed');
    if(policyChanges.length){
     const changed=JSON.stringify(policyChanges.map(t=>t.tenant_id));
     await db.batch([
@@ -64,16 +65,16 @@ export async function enableClientCalling(env,{reference,actor,now=Date.now()}={
     const changed=JSON.stringify(changes.map(t=>t.tenant_id));
     await env.CONTROL_DB.batch([
      env.CONTROL_DB.prepare(`INSERT INTO calling_company_settings(tenant_id,consent_mode,updated_by,updated_at)
-      SELECT value,'client_declared',?,? FROM json_each(?) WHERE true
+      SELECT value,'reviewed',?,? FROM json_each(?) WHERE true
       ON CONFLICT(tenant_id) DO UPDATE SET consent_mode=excluded.consent_mode,
        updated_by=excluded.updated_by,updated_at=excluded.updated_at
-      WHERE calling_company_settings.consent_mode!='client_declared'`).bind(actor,at,changed),
+      WHERE calling_company_settings.consent_mode!='reviewed'`).bind(actor,at,changed),
      env.CONTROL_DB.prepare(`UPDATE tenants SET status='active',updated_at=?
       WHERE status='trial' AND id IN(SELECT value FROM json_each(?))`).bind(at,changed),
      env.CONTROL_DB.prepare(`INSERT INTO tenant_audit_events(id,tenant_id,actor,action,target_id,detail_json,created_at)
       SELECT lower(hex(randomblob(16))),value,?,'tenant.calling_activated',value,?,?
       FROM json_each(?)`).bind(actor,JSON.stringify({authorization:'owner',reference,
-       consentMode:'client_declared',maxSeconds:180}),at,changed)
+       consentMode:'reviewed',maxSeconds:180}),at,changed)
     ]);
    }
    const changedIds=new Set(changes.map(t=>t.tenant_id));
