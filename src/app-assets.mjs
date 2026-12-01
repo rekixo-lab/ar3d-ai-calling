@@ -3113,13 +3113,12 @@ async function callingAdminPanel(main,client=null){
    }
   }catch(e){if(generation===requestGeneration)status.append(node('p',{class:'err',text:e.message+' — use a current Super Admin MFA login.'}))}
  }
- // Optional central-operator evidence queue. It is collapsed and never
- // shown in the client's one-click campaign workflow. This view cannot approve
- // evidence, clear DND or start calls.
+ // Central operator review queue for first-party consent claims. Approval
+ // is purpose-specific and does not replace carrier DND scrubbing.
  const queuePanel=node('details',{class:'card'},
-  node('summary',{text:'Pending customer consent references (operator only)'}));
+  node('summary',{text:'Customer consent evidence review (Super Admin)'}));
  const queueContent=div('stack',
-  node('p',{class:'muted',text:'For AR3D review only. These references are not verified permissions; customer calling remains blocked until external approvals.'}));
+  node('p',{class:'muted',text:'Client-uploaded consent is a claim, not automatic permission. Review the evidence reference and customer relationship before approving. Official telecom DND remains a separate final gate.'}));
  const queueData=div('stack'),queueControls=div('formrow');
  let queueOffset=0,queueRequest=0;
  const prevQueue=btn('Previous',()=>{queueOffset=Math.max(0,queueOffset-25);loadQueue().catch(asError)},true);
@@ -3140,14 +3139,44 @@ async function callingAdminPanel(main,client=null){
    const data=await api('/v1/human/consent-review-queue?'+params);
    if(generation!==queueRequest||tenantId!==company.value)return;
    queueData.append(node('p',{class:'note',
-    text:String(data.total)+' reference(s) pending review — 0 approved by this screen.'}));
-   if(data.items.length)queueData.append(
+    text:String(data.claimsTotal||0)+' consent claim(s) pending review; '+String(data.total||0)+' legacy evidence reference(s) pending. No claim is approved by upload.'}));
+   if(data.claims?.length){
+    queueData.append(title('Imported consent claims','h3'));
+    for(const claim of data.claims){
+     const item=div('card stack');
+     item.append(node('strong',{text:(claim.leadName||claim.leadId.slice(0,8))+' · ending '+claim.destinationLast4}),
+      node('p',{class:'muted',text:'Declared: '+claim.declaredStatus+' · Type: '+(claim.consentType||'—')+' · Purpose: '+claim.purpose+' · Channel: '+(claim.channel||'—')}),
+      node('p',{class:'muted',text:'Evidence: '+(claim.evidenceReference||'—')+' · Captured: '+(claim.capturedAt||'—')+' · Expires: '+(claim.expiresAt||'No recorded expiry')}),
+      node('p',{class:'muted',text:'Source: '+(claim.sourceName||'—')+' · Source reference: '+(claim.sourceReference||'—')}));
+     const actions=div('formrow');
+     const approve=btn('Approve consent evidence',async()=>{
+      if(claim.optedOut)return notice('Opted-out customer cannot be approved.',true);
+      if(!window.confirm('Approve this purpose-specific consent claim after checking the real evidence? This does not clear telecom DND or start calls.'))return;
+      approve.disabled=true;reject.disabled=true;
+      try{await api('/v1/human/consent-claims/'+claim.id+'/review','POST',{tenantId,decision:'approve'});
+       notice('Consent evidence approved. Telecom DND and campaign checks remain required.');await loadQueue();await refresh();
+      }catch(err){asError(err)}finally{approve.disabled=false;reject.disabled=false}
+     },true);
+     const reject=btn('Reject claim',async()=>{
+      const reason=window.prompt('Reason for rejecting this consent evidence (4-500 characters):');
+      if(reason===null)return;
+      if(reason.trim().length<4||reason.length>500)return notice('Enter a rejection reason between 4 and 500 characters.',true);
+      approve.disabled=true;reject.disabled=true;
+      try{await api('/v1/human/consent-claims/'+claim.id+'/review','POST',{tenantId,decision:'reject',reason});
+       notice('Consent claim rejected.');await loadQueue();
+      }catch(err){asError(err)}finally{approve.disabled=false;reject.disabled=false}
+     },true);
+     if(claim.optedOut){approve.disabled=true;item.append(node('p',{class:'err',text:'Customer has opted out; this claim cannot be approved.'}))}
+     actions.append(approve,reject);item.append(actions);queueData.append(item);
+    }
+   }
+   if(data.items.length)queueData.append(title('Legacy evidence references (not approval-ready)','h3'),
     table(['Customer','Purpose','Reference','Captured','Lead status'],
      data.items.map(row=>[row.leadName||row.leadId.slice(0,8),row.purpose,
       row.reference,row.capturedAt,
       row.optedOut?'Do Not Call':row.consentStatus+' / '+row.dndStatus])));
    prevQueue.disabled=queueOffset===0;
-   nextQueue.disabled=queueOffset+data.items.length>=data.total;
+   nextQueue.disabled=queueOffset+Math.max(data.items.length,(data.claims||[]).length)>=Math.max(data.total||0,data.claimsTotal||0);
   }catch(err){
    if(generation===queueRequest)queueData.append(node('p',{class:'err',
     text:'Pending references unavailable. Current Super Admin MFA is required.'}));
@@ -3155,6 +3184,27 @@ async function callingAdminPanel(main,client=null){
   }finally{if(generation===queueRequest)refreshQueue.disabled=false}
  }
  queuePanel.addEventListener('toggle',()=>{if(queuePanel.open)loadQueue().catch(asError)});
+ const globalDndMobile=input('globalDndMobile','tel','Customer mobile, e.g. +919876543210');
+ const globalDndReason=input('globalDndReason','text','Reason (optional)');
+ const globalDndStatus=node('p',{class:'muted',role:'status',text:'Global suppression status has not been checked.'});
+ const checkGlobalDnd=btn('Check global DND',async()=>{
+  try{if(!/^\\+91[6-9]\\d{9}$/.test(globalDndMobile.value.trim()))throw Error('Enter a valid +91 mobile number');
+   const result=await api('/v1/human/global-dnd?mobile='+encodeURIComponent(globalDndMobile.value.trim()));
+   globalDndStatus.textContent=result.blocked?'Blocked across all AR3D clients since '+result.createdAt:'No platform-wide block record found. Client-level and telecom DND checks still apply.';
+  }catch(err){asError(err)}
+ },true);
+ const addGlobalDnd=btn('Block across all AR3D clients',async()=>{
+  try{if(!/^\\+91[6-9]\\d{9}$/.test(globalDndMobile.value.trim()))throw Error('Enter a valid +91 mobile number');
+   if(!window.confirm('Permanently block this number from all AR3D client calling campaigns? This cannot be undone here.'))return;
+   const result=await api('/v1/human/global-dnd','POST',{mobile:globalDndMobile.value.trim(),reason:globalDndReason.value});
+   globalDndStatus.textContent=result.created?'Number added to global Do Not Call.':'Number was already globally blocked.';
+   notice('Global Do Not Call suppression saved.');
+  }catch(err){asError(err)}
+ },true);
+ const globalDndCard=div('card stack',title('Platform-wide Do Not Call','h3'),
+  node('p',{class:'muted',text:'Use only when the customer asks AR3D to stop calls from every client. A client-only opt-out stays in that client CRM.'}),
+  lab('Customer mobile',globalDndMobile),lab('Reason',globalDndReason),div('formrow',checkGlobalDnd,addGlobalDnd),globalDndStatus);
+ queueContent.append(globalDndCard);
  company.addEventListener('change',()=>{
   queueOffset=0;
   if(queuePanel.open)loadQueue().catch(asError);
