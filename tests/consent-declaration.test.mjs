@@ -30,6 +30,20 @@ test('client-declared consent mode is rejected and legacy declarations cannot st
  }finally{f.close()}
 });
 
+test('legacy queued client-declared clearance is skipped before funding or carrier submission',async()=>{
+ const f=fixture();
+ try{
+  await setup(f);
+  f.r.db.prepare("UPDATE calling_clearances SET consent_reference='client-declared:website_enquiry:legacy' WHERE tenant_id=? AND lead_id=?").run(tid,lead);
+  const config=await approvedCampaignPhone(f.env);let posts=0;
+  const result=await tickScriptedTenant(f.env,f.r.wrap,tid,config,{now:now+1000,apiFetch:async()=>{posts++;return accepted()}});
+  assert.equal(result.state,'idle_or_clearance_required');
+  assert.equal(posts,0);
+  assert.equal(f.r.db.prepare('SELECT state FROM calling_jobs WHERE tenant_id=? AND lead_id=?').get(tid,lead).state,'queued');
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM tenant_minute_holds').get().n,0);
+ }finally{f.close()}
+});
+
 test('reviewed mode keeps per-customer Super Admin clearance; declaration is ignored',async()=>{
  const f=fixture();
  try{
