@@ -62,7 +62,8 @@ export async function handleHandoffRoute(req,env,user,{now=Date.now()}={}){
    if(!exact(data,['tenantId','action','expectedRevision'])||!['approved','proposed'].includes(prior?.state))return err('invalid_handoff_revoke');
    state='revoked';staff=prior.staff_user_id;number=prior.staff_number;consent=prior.consent_ref;
   }else return err('invalid_handoff_action');
-  const stamp=clock();
+  const observed=clock(),stamp=Math.max(observed,prior?.created_at??0);
+  if(stamp-observed>1000)return err('handoff_route_clock_conflict',409);
   if(!await currentIndustryDispatchAuthorizer(db,user,tid,stamp))return err('forbidden',403);
   const next=await db.prepare("INSERT INTO ai_handoff_routes(tenant_id,revision,state,staff_user_id,staff_number,consent_ref,provider_ref,expires_at,actor_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE "+activeTenant+" AND "+sessionGuard+" AND (?='revoked' OR "+activeStaff+") AND COALESCE((SELECT MAX(revision) FROM ai_handoff_routes WHERE tenant_id=?),0)=? RETURNING revision").bind(tid,data.expectedRevision+1,state,staff,number,consent,provider,expiry,user.id,stamp,tid,user.id,user.token_hash,stamp,state,tid,state,tid,staff,tid,data.expectedRevision).first();
   return next?.revision===data.expectedRevision+1?reply({saved:true,revision:next.revision,state,callsStarted:0,liveTransferImplemented:false},201):err('handoff_route_changed_or_unavailable',409);
