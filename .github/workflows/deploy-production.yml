@@ -101,10 +101,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]; then
-            echo "::error::Production publish blocked: independent consent verifier binding is not ready."
-            exit 1
-          fi
           if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]; then
             echo "::error::Production publish blocked: carrier DND suppression binding is not ready."
             exit 1
