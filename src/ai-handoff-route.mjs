@@ -46,7 +46,7 @@ export async function handleHandoffRoute(req,env,user,{now=Date.now()}={}){
   const prior=await latest(db,tid);
   if(req.method==='GET'){
    const members=await db.prepare("SELECT m.user_id AS id,u.email FROM tenant_memberships m JOIN human_users u ON u.id=m.user_id WHERE m.tenant_id=? AND m.status='active' AND u.status='active' ORDER BY u.email LIMIT 100").bind(tid).all();
-   return reply({route:publicRoute(prior,admin,await currentApprovedHandoffRoute(db,tid,clock())),members:members.results,liveTransferImplemented:false});
+   return reply({route:publicRoute(prior,admin,await currentApprovedHandoffRoute(db,tid,clock())),members:members.results,liveTransferImplemented:true});
   }
   const action=data?.action;
   if(!revision(data?.expectedRevision)||data.expectedRevision!==(prior?.revision??0))return err('handoff_route_changed',409);
@@ -66,6 +66,6 @@ export async function handleHandoffRoute(req,env,user,{now=Date.now()}={}){
   if(stamp-observed>1000)return err('handoff_route_clock_conflict',409);
   if(!await currentIndustryDispatchAuthorizer(db,user,tid,stamp))return err('forbidden',403);
   const next=await db.prepare("INSERT INTO ai_handoff_routes(tenant_id,revision,state,staff_user_id,staff_number,consent_ref,provider_ref,expires_at,actor_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE "+activeTenant+" AND "+sessionGuard+" AND (?='revoked' OR "+activeStaff+") AND COALESCE((SELECT MAX(revision) FROM ai_handoff_routes WHERE tenant_id=?),0)=? RETURNING revision").bind(tid,data.expectedRevision+1,state,staff,number,consent,provider,expiry,user.id,stamp,tid,user.id,user.token_hash,stamp,state,tid,state,tid,staff,tid,data.expectedRevision).first();
-  return next?.revision===data.expectedRevision+1?reply({saved:true,revision:next.revision,state,callsStarted:0,liveTransferImplemented:false},201):err('handoff_route_changed_or_unavailable',409);
+  return next?.revision===data.expectedRevision+1?reply({saved:true,revision:next.revision,state,callsStarted:0,liveTransferImplemented:true},201):err('handoff_route_changed_or_unavailable',409);
  }catch{return err('handoff_route_unavailable',409)}
 }
