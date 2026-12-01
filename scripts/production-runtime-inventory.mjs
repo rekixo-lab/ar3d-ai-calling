@@ -4,6 +4,7 @@ import {appendFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {getCredentials} from './main-cloudflare.mjs';
 import {readBoundedBytes} from '../src/scripted-speech.mjs';
+import {registryNames} from '../src/private-secret-registry.mjs';
 
 const secretNames=['PLIVO_AUTH_ID','PLIVO_AUTH_TOKEN','SARVAM_API_KEY','SARVAM_CONVERSATION_API_KEY','MFA_ENCRYPTION_KEY','AR3D_RAZORPAY_KEY_SECRET','AR3D_RAZORPAY_WEBHOOK_SECRET'];
 const switches={
@@ -54,9 +55,24 @@ export function inspectRuntimeBindings(bindings,credentials,now=Date.now()){
   const b=by.get(name);
   add(name,!b?'missing':b.type==='secret_text'?'secret present; value unverified':b.type==='plain_text'?'unsafe plaintext credential':'wrong binding type');
  }
- const issuerNames=['AR3D_NOTICE_ISSUER_KEYS_JSON',...Array.from({length:16},(_,i)=>'AR3D_NOTICE_ISSUER_KEYS_JSON_'+String(i+1).padStart(2,'0'))];
- const issuer=issuerNames.map(n=>by.get(n)).filter(Boolean);
- add('AR3D_NOTICE_ISSUER_KEYS_JSON (or configured shards)',!issuer.length?'missing':issuer.some(b=>b.type!=='secret_text')?'unsafe or invalid issuer binding':'secret present; value unverified');
+ const issuerNames=registryNames('AR3D_NOTICE_ISSUER_KEYS_JSON');
+ const active=by.get('AR3D_NOTICE_ISSUER_KEYS_ACTIVE_SHARDS');
+ let selected=issuerNames,selectorStatus='not configured; all present shards are active',invalid=false,unverified=false;
+ if(active){
+  if(active.type==='secret_text'){selectorStatus='secret present; value unverified';unverified=true}
+  else if(active.type!=='plain_text'){selectorStatus='wrong binding type';invalid=true}
+  else try{
+   if(typeof active.text!=='string'||Buffer.byteLength(active.text,'utf8')>5120)throw Error('invalid');
+   const parsed=JSON.parse(active.text);
+   if(!Array.isArray(parsed)||!parsed.length||parsed.length>issuerNames.length||new Set(parsed).size!==parsed.length||parsed.some(n=>!issuerNames.includes(n)))throw Error('invalid');
+   selected=parsed;
+   selectorStatus=selected.every(n=>by.get(n)?.type==='secret_text')?'configured; selected secret bindings present':'selected issuer binding missing or invalid';
+   if(!selected.every(n=>by.get(n)?.type==='secret_text'))invalid=true;
+  }catch{selectorStatus='invalid active shard manifest';invalid=true}
+ }
+ const issuer=selected.map(n=>by.get(n)).filter(Boolean);
+ add('AR3D_NOTICE_ISSUER_KEYS_ACTIVE_SHARDS',selectorStatus);
+ add('AR3D_NOTICE_ISSUER_KEYS_JSON (or configured shards)',invalid||issuer.some(b=>b.type!=='secret_text')?'unsafe or invalid issuer binding':!issuer.length?'missing':unverified?'secret present; value unverified':'secret present; value unverified');
  for(const [name,wanted] of Object.entries(switches)){
   const b=by.get(name);
   add(name,!b?'missing':b.type==='secret_text'?'secret present; value unverified':b.type!=='plain_text'?'wrong binding type':b.text===wanted?'configured':'not configured');
@@ -98,7 +114,7 @@ if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
   const report=renderRuntimeInventory(rows);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,report+'\n');
   console.log(report);
-  if(rows.some(r=>['missing','wrong binding type','target mismatch','unsafe plaintext credential','unsafe or invalid issuer binding','not configured','expired or invalid'].includes(r.status)))process.exitCode=1;
+  if(rows.some(r=>['missing','wrong binding type','target mismatch','unsafe plaintext credential','unsafe or invalid issuer binding','selected issuer binding missing or invalid','invalid active shard manifest','not configured','expired or invalid'].includes(r.status)))process.exitCode=1;
  }catch{
   const msg='Deployed Worker settings could not be verified. Inspect Cloudflare read permissions and deployment.';
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,'\n## Deployed production Worker configuration\n\n'+msg+'\n');

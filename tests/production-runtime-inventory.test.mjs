@@ -56,3 +56,21 @@ test('metadata request is fixed GET without redirects; errors never disclose pro
   async()=>{throw Error('private-provider-error')}
  ])await assert.rejects(()=>readRuntimeInventory(credentials,{fetcher}),e=>e.message.startsWith('Deployed Worker settings could not be verified')&&!e.message.includes('private-provider-error'));
 });
+
+test('active issuer shard metadata distinguishes missing, invalid and intentionally excluded shards without leaking values',()=>{
+ const base='AR3D_NOTICE_ISSUER_KEYS_JSON',selector='AR3D_NOTICE_ISSUER_KEYS_ACTIVE_SHARDS';
+ const read=(text,extras=[])=>Object.fromEntries(inspectRuntimeBindings([
+  {name:base+'_01',type:'secret_text'},{name:selector,type:'plain_text',text},...extras
+ ],credentials,now).map(r=>[r.name,r.status]));
+ const active=read(JSON.stringify([base+'_01']),[{name:base+'_02',type:'plain_text',text:'excluded-secret-value'}]);
+ assert.equal(active[selector],'configured; selected secret bindings present');
+ assert.equal(active[base+' (or configured shards)'],'secret present; value unverified');
+ const missing=read(JSON.stringify([base+'_02']));
+ assert.equal(missing[selector],'selected issuer binding missing or invalid');
+ assert.equal(missing[base+' (or configured shards)'],'unsafe or invalid issuer binding');
+ for(const raw of ['not-json',JSON.stringify([base+'_01',base+'_01']),JSON.stringify(['UNKNOWN_PRIVATE_SELECTOR'])]){
+  const rows=inspectRuntimeBindings([{name:selector,type:'plain_text',text:raw}],credentials,now);
+  assert.equal(rows.find(r=>r.name===selector).status,'invalid active shard manifest');
+  assert.ok(!renderRuntimeInventory(rows).includes('UNKNOWN_PRIVATE_SELECTOR'));
+ }
+});
