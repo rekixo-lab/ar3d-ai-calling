@@ -79,6 +79,46 @@ jobs:
           unzip -q /tmp/rclone.zip -d /tmp/rclone-install
           install -m 0755 /tmp/rclone-install/rclone-v1.69.1-linux-amd64/rclone /usr/local/bin/rclone
           rclone version | head -n 1
+      - name: Verify all three scoped R2 credentials with read-only listings
+        if: steps.config.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AR3D_CALLING_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_CALLING_R2_ACCESS_KEY_ID }}
+          AR3D_CALLING_R2_SECRET_ACCESS_KEY: ${{ secrets.AR3D_CALLING_R2_SECRET_ACCESS_KEY }}
+          AR3D_BACKUP_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_BACKUP_R2_ACCESS_KEY_ID }}
+          AR3D_BACKUP_R2_SECRET_ACCESS_KEY: ${{ secrets.AR3D_BACKUP_R2_SECRET_ACCESS_KEY }}
+          AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID: ${{ secrets.AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID }}
+          AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY: ${{ secrets.AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY }}
+          AR3D_BACKUP_R2_BUCKET: ${{ vars.AR3D_BACKUP_R2_BUCKET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for role in CALLINGR2 BACKUPWRITER BACKUPREADER; do
+            case "$role" in
+              CALLINGR2)
+                export RCLONE_CONFIG_CALLINGR2_TYPE=s3 RCLONE_CONFIG_CALLINGR2_PROVIDER=Cloudflare
+                export RCLONE_CONFIG_CALLINGR2_ACCESS_KEY_ID="$AR3D_CALLING_R2_ACCESS_KEY_ID"
+                export RCLONE_CONFIG_CALLINGR2_SECRET_ACCESS_KEY="$AR3D_CALLING_R2_SECRET_ACCESS_KEY"
+                ;;
+              BACKUPWRITER)
+                export RCLONE_CONFIG_BACKUPWRITER_TYPE=s3 RCLONE_CONFIG_BACKUPWRITER_PROVIDER=Cloudflare
+                export RCLONE_CONFIG_BACKUPWRITER_ACCESS_KEY_ID="$AR3D_BACKUP_R2_ACCESS_KEY_ID"
+                export RCLONE_CONFIG_BACKUPWRITER_SECRET_ACCESS_KEY="$AR3D_BACKUP_R2_SECRET_ACCESS_KEY"
+                ;;
+              BACKUPREADER)
+                export RCLONE_CONFIG_BACKUPREADER_TYPE=s3 RCLONE_CONFIG_BACKUPREADER_PROVIDER=Cloudflare
+                export RCLONE_CONFIG_BACKUPREADER_ACCESS_KEY_ID="$AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID"
+                export RCLONE_CONFIG_BACKUPREADER_SECRET_ACCESS_KEY="$AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY"
+                ;;
+            esac
+            export "RCLONE_CONFIG_${role}_ENDPOINT=https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
+            export "RCLONE_CONFIG_${role}_REGION=auto"
+            export "RCLONE_CONFIG_${role}_ENV_AUTH=false"
+          done
+          rclone lsf callingr2:ar3d-calling-recordings --max-depth 1 --log-level ERROR >/dev/null
+          rclone lsf "backupwriter:$AR3D_BACKUP_R2_BUCKET" --max-depth 1 --log-level ERROR >/dev/null
+          rclone lsf "backupreader:$AR3D_BACKUP_R2_BUCKET" --max-depth 1 --log-level ERROR >/dev/null
+          echo "All three scoped R2 credential pairs passed read/list access checks. No R2 object was written or deleted." >> "$GITHUB_STEP_SUMMARY"
       - name: Verify exact production D1 and recordings R2 identities
         id: schema
         if: steps.config.outputs.ready == 'true'
@@ -86,8 +126,15 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/main-cloudflare.mjs preflight
-          if ! grep -qx 'schema_state=ready' "$GITHUB_OUTPUT"; then
-            echo "::error::Production backup requires both exact Calling D1 databases to be fully migrated."
+          state="$(sed -n 's/^schema_state=//p' "$GITHUB_OUTPUT" | tail -n 1)"
+          pending="$(sed -n 's/^needs_\\([^=]*\\)=true$/\\1/p' "$GITHUB_OUTPUT" | paste -sd ', ' -)"
+          {
+            echo "### Production D1 schema preflight"
+            echo "- Schema state: \`$state\`"
+            if [ -n "$pending" ]; then echo "- Pending reviewed additive migration groups: \`$pending\`"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$state" != ready ]; then
+            echo "::error::Production backup requires both exact Calling D1 databases to be fully migrated (current schema state: $state)."
             exit 1
           fi
       - name: Export the two verified production D1 databases and create encrypted backup
