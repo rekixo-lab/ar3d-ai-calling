@@ -367,13 +367,22 @@ export function checkGstIrpTriggers(records){
  for(const [name,parts] of Object.entries(REQUIRED_GST_IRP_TRIGGERS))if(parts.some(part=>!map.get(name)?.includes(part)))throw Error('GST IRP safety trigger missing: '+name);
 }
 export const REQUIRED_SEMANTIC_CLAIM_TRIGGERS=Object.freeze({
- trg_ai_semantic_claim_insert:['before insert on ai_semantic_request_claims','new.tenant_id','new.session_id','new.turn','>=1000','>=2','raise(abort'],
+ trg_ai_semantic_claim_insert:['before insert on ai_semantic_request_claims','new.tenant_id','new.session_id','new.turn','>=1000','>=20','>=40',
+  "json_extract(s.survey_json,'$.phonemeta.mode')='ai_behavior_call_v1'",
+  "json_extract(s.survey_json,'$.phonemeta.streamstate')='claimed'","s.phase='question'",'raise(abort'],
  trg_ai_semantic_claim_update:['before update on ai_semantic_request_claims','raise(abort'],
  trg_ai_semantic_claim_delete:['before delete on ai_semantic_request_claims','raise(abort']
 });
-export function checkSemanticClaimTriggers(records){
- const map=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\s+/g,' ')]));
- for(const [name,parts] of Object.entries(REQUIRED_SEMANTIC_CLAIM_TRIGGERS))if(parts.some(part=>!map.get(name)?.includes(part)))throw Error('Semantic claim guard missing: '+name);
+export function checkSemanticClaimTriggers(records,{requireGrounded=false}={}){
+ const map=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\\s+/g,' ')]));
+ for(const name of ['trg_ai_semantic_claim_update','trg_ai_semantic_claim_delete'])
+  if(REQUIRED_SEMANTIC_CLAIM_TRIGGERS[name].some(part=>!map.get(name)?.includes(part)))throw Error('Semantic claim guard missing: '+name);
+ const insert=map.get('trg_ai_semantic_claim_insert')||'';
+ const grounded=REQUIRED_SEMANTIC_CLAIM_TRIGGERS.trg_ai_semantic_claim_insert.every(part=>insert.includes(part));
+ if(grounded)return true;
+ const legacy=['before insert on ai_semantic_request_claims','new.tenant_id','new.session_id','new.turn','>=1000','>=2','raise(abort'].every(part=>insert.includes(part));
+ if(!requireGrounded&&legacy)return false;
+ throw Error('Grounded semantic claim guard missing: trg_ai_semantic_claim_insert');
 }
 export function checkChargebackAdjustmentTriggers(records){
  const map=new Map(records.map(r=>[r?.name,String(r?.sql||'').toLowerCase().replace(/\s+/g,' ')]));
@@ -845,7 +854,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_gst_irp_%'");checkGstIrpTriggers(triggers);
       }
       if(binding==='CONTROL_DB'&&names.includes('ai_semantic_request_claims')){
-        const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_ai_semantic_claim_%'");checkSemanticClaimTriggers(triggers);
+        const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_ai_semantic_claim_%'");checkSemanticClaimTriggers(triggers,{requireGrounded:mode==='ready'});
       }
       if(binding==='CONTROL_DB'&&names.includes('razorpay_reconcile_jobs')){
         const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_razorpay_%'");
