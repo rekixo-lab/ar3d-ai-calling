@@ -126,3 +126,18 @@ test('downloaded authenticated empty R2 snapshot can be restored without accepti
   await assert.rejects(()=>verifyBackupBundle({bundleDirectory:g.bundle,key:g.key,verifyPair:evidence,materializeEmptyObjects:true}),/r2_snapshot_layout_invalid/);
  }finally{g.cleanup()}
 });
+
+test('production backup validates all three R2 credential scopes with read-only bucket listings before D1 export',()=>{
+ const workflow=readFileSync('.github/workflows/backup-production.yml','utf8');
+ const probe=workflow.indexOf('Verify all three scoped R2 credentials with read-only listings');
+ const d1=workflow.indexOf('Verify exact production D1 and recordings R2 identities');
+ const exportStep=workflow.indexOf('Export the two verified production D1 databases');
+ assert.ok(probe>0&&d1>probe&&exportStep>d1);
+ for(const value of [
+  'rclone lsf callingr2:ar3d-calling-recordings',
+  'rclone lsf "backupwriter:$AR3D_BACKUP_R2_BUCKET"',
+  'rclone lsf "backupreader:$AR3D_BACKUP_R2_BUCKET"',
+  'No R2 object was written or deleted.',
+  'Pending reviewed additive migration groups'
+ ])assert.ok(workflow.includes(value),value);
+});
