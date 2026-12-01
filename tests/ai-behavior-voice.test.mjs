@@ -917,7 +917,7 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
    if(url==='https://api.sarvam.ai/v1/chat/completions'){
     modelRequests++;assert.equal(options.headers['api-subscription-key'],f.env.SARVAM_CONVERSATION_API_KEY);
     const body=JSON.parse(options.body);
-    assert.ok(body.messages[1].content.includes('showroom directions'));
+    assert.ok(body.messages[1].content.includes('showroom address'));
     assert.ok(body.messages[1].content.includes('The showroom is at 10 Market Road.'));
     assert.ok(!options.body.includes(tid));
     return Response.json({model:'sarvam-105b-conversations',usage:{prompt_tokens:44,completion_tokens:13,total_tokens:57},
@@ -933,7 +933,7 @@ test('funded grounded conversation generates one approved-FAQ paraphrase, synthe
   };
   const stream=await liveFixture(f,undefined,{maxSeconds:90,customConfig,fetcherOverride});
   const before=stream.checkpoint();
-  stream.sendSarvam('transcript.final',{utterance_idx:0,text:'Can you explain the showroom directions?'});
+  stream.sendSarvam('transcript.final',{utterance_idx:0,text:'What is the showroom address?'});
   await until(()=>stream.checkpoint()!==before,'grounded generated voice checkpoint');
   assert.equal(modelRequests,1);assert.equal(ttsRequests,1);
   const generated=stream.plivo.sent.filter(x=>x.event==='playAudio');
