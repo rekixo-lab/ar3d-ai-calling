@@ -86,6 +86,9 @@ jobs:
             echo "::error::Production publish blocked: carrier DND suppression binding is not ready."
             exit 1
           fi
+      - name: Verify required private Worker services exist before production migrations
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        run: node scripts/verify-private-worker-services.mjs
       - name: Plan isolated main operation; verify both D1 and R2 identities
         id: schema
         env:
