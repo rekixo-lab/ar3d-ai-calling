@@ -74,7 +74,7 @@ Only set these GitHub production environment variables after the services are de
 - `AR3D_CONSENT_BINDING_READY=true`
 - `AR3D_DND_BINDING_READY=true`
 
-The workflow then verifies that the named Workers exist before proceeding. A missing Worker, inaccessible script, redirect, or Cloudflare API error blocks deployment. This check does not prove the upstream registrar integration is correct; the service owner must run the provider acceptance tests.
+The workflow then verifies that the named Workers exist before proceeding. A missing Worker, inaccessible script, redirect, or Cloudflare API error blocks deployment. This check does not prove the upstream registrar integration is correct; the service owner must run the provider acceptance tests. The production `CLOUDFLARE_API_TOKEN` also needs the Cloudflare `Workers Scripts Read` permission for this preflight in addition to the existing D1 and deployment permissions; a 403 is treated as a blocker, not as proof that the service exists.
 
 ## Provider boundary
 
