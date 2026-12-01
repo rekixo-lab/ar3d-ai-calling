@@ -20,7 +20,7 @@ test('missing, unavailable, malformed, redirected or oversized consent service f
 });
 test('invalid or expanded scope never contacts consent issuer',async()=>{
  let calls=0;const binding={fetch:async()=>{calls++;return Response.json({})}};
- for(const invalid of [null,{}, {...scope,leadId:'bad'}, {...scope,destination:'+915000000001'}, {...scope,purpose:'Property_Information'}, {...scope,consentReference:' '},{...scope,unexpected:true}])
+ for(const invalid of [null,{}, {...scope,leadId:'bad'}, {...scope,destination:'+915000000001'}, {...scope,purpose:'Property_Information'}, {...scope,consentReference:' '},{...scope,consentReference:'client-declared:website_enquiry:fake'},{...scope,unexpected:true}])
   assert.equal(await providerAllowsConsent(binding,invalid),false);
  assert.equal(calls,0);
 });
