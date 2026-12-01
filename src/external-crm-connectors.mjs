@@ -38,7 +38,7 @@ function salesforceUrl(value){
  if(!clean(value,20,180))throw Error('invalid_salesforce_instance_url');
  let u;try{u=new URL(value)}catch{throw Error('invalid_salesforce_instance_url')}
  if(u.protocol!=='https:'||u.username||u.password||u.port||u.pathname!=='/'||u.search||u.hash||
-  !/^[a-z0-9-]+(?:\.sandbox)?\.my\.salesforce\.com$/i.test(u.hostname))throw Error('invalid_salesforce_instance_url');
+  !/^[a-z0-9-]+(?:\.sandbox)?\.(?:my\.)?salesforce\.com$/i.test(u.hostname))throw Error('invalid_salesforce_instance_url');
  return u.origin;
 }
 function settings(provider,fields,instanceUrl){
@@ -79,15 +79,6 @@ async function readJson(response){
  const bytes=await readBoundedBytes(response,MAX_RESPONSE);
  try{return JSON.parse(dec.decode(bytes))}catch{throw Error('crm_provider_response_invalid')}
 }
-async function providerFetch(fetcher,url,token,{method='GET',body,timeoutMs=5000}={}){
- const controller=new AbortController();let timer;
- try{
-  return await fetcher(url,{method,redirect:'manual',headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:controller.signal});
- }finally{
-  // The caller owns response consumption; abort is only used on timeout.
-  if(timer)clearTimeout(timer);
- }
-}
 async function requestWithTimeout(fetcher,url,token,options={}){
  const controller=new AbortController();let timer;
  try{
@@ -95,7 +86,7 @@ async function requestWithTimeout(fetcher,url,token,options={}){
    fetcher(url,{method:options.method||'GET',redirect:'manual',headers:{Authorization:'Bearer '+token,Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{})},...(options.body?{body:JSON.stringify(options.body)}:{}),signal:controller.signal}),
    new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('crm_provider_timeout'))},options.timeoutMs||5000)})
   ]);
- }finally{clearTimeout(timer);controller.abort()}
+ }finally{clearTimeout(timer)}
 }
 function hubspotPropertyNames(data){
  if(!Array.isArray(data?.results))throw Error('crm_provider_schema_invalid');
@@ -108,8 +99,9 @@ function salesforceFieldMap(data){
 async function testProvider(provider,config,token,fetcher){
  if(provider==='hubspot'){
   const response=await requestWithTimeout(fetcher,'https://api.hubapi.com/crm/v3/properties/contacts?archived=false',token);
-  const data=await readJson(response),fields=hubspotPropertyNames(data),key=fields.get('ar3d_lead_id');
+  const data=await readJson(response),fields=hubspotPropertyNames(data),key=fields.get('ar3d_lead_id'),erased=fields.get('ar3d_erased');
   if(!key||key.hasUniqueValue!==true||key.archived===true)throw Error('hubspot_unique_lead_id_property_required');
+  if(!erased||erased.archived===true)throw Error('hubspot_erasure_property_required');
   for(const field of config.fields)for(const name of providerFieldMap.hubspot[field]||[]){
    const p=fields.get(name);if(!p||p.archived===true)throw Error('hubspot_property_missing');
   }
@@ -117,8 +109,9 @@ async function testProvider(provider,config,token,fetcher){
  }
  if(provider==='salesforce'){
   const response=await requestWithTimeout(fetcher,config.instanceUrl+'/services/data/v60.0/sobjects/Contact/describe',token);
-  const data=await readJson(response),fields=salesforceFieldMap(data),key=fields.get('AR3D_Lead_Id__c');
+  const data=await readJson(response),fields=salesforceFieldMap(data),key=fields.get('AR3D_Lead_Id__c'),erased=fields.get('AR3D_Erased__c');
   if(!key||key.externalId!==true||key.unique!==true||key.createable!==true)throw Error('salesforce_unique_external_id_field_required');
+  if(!erased||erased.createable!==true)throw Error('salesforce_erasure_field_required');
   for(const field of config.fields)for(const name of providerFieldMap.salesforce[field]||[]){
    const p=fields.get(name);if(!p||p.createable!==true)throw Error('salesforce_contact_field_unavailable');
   }
@@ -155,13 +148,6 @@ function mappedLead(provider,config,lead,erased){
   }
  }
  return props;
-}
-function providerTarget(provider,config,leadId){
- if(provider==='hubspot')return {url:'https://api.hubapi.com/crm/v3/objects/contacts/batch/upsert',method:'POST',
-  body:{inputs:[{id:leadId,idProperty:'ar3d_lead_id',properties:mappedLead(provider,config,{id:leadId},true)}]}};
- if(provider==='salesforce')return {url:config.instanceUrl+'/services/data/v60.0/sobjects/Contact/AR3D_Lead_Id__c/'+encodeURIComponent(leadId),method:'PATCH',
-  body:{AR3D_Lead_Id__c:leadId}};
- throw Error('unsupported_crm_provider');
 }
 function upsertTarget(provider,config,lead,erased){
  if(provider==='hubspot')return {url:'https://api.hubapi.com/crm/v3/objects/contacts/batch/upsert',method:'POST',
@@ -218,8 +204,8 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
    // Disable the CRM-side trigger before replacing any provider credentials.
    await crm.prepare("INSERT INTO external_crm_sync_settings(tenant_id,enabled,config_version,updated_at) VALUES(?,0,1,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=0,config_version=config_version+1,updated_at=excluded.updated_at").bind(tenantId,at).run();
    await control.batch([
-    control.prepare("INSERT INTO external_crm_connectors(tenant_id,provider,state,settings_json,credential_ciphertext,test_state,tested_at,last_success_at,last_error_code,created_by,updated_by,created_at,updated_at) VALUES(?,?,'configured',?,?,?,'pending',NULL,NULL,NULL,?,?,?,?) ON CONFLICT(tenant_id) DO UPDATE SET provider=excluded.provider,state='configured',settings_json=excluded.settings_json,credential_ciphertext=excluded.credential_ciphertext,test_state='pending',tested_at=NULL,last_error_code=NULL,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
-     .bind(tenantId,data.provider,JSON.stringify(cfg),cipher,'pending',user.id,user.id,at,at),
+    control.prepare("INSERT INTO external_crm_connectors(tenant_id,provider,state,settings_json,credential_ciphertext,test_state,tested_at,last_success_at,last_error_code,created_by,updated_by,created_at,updated_at) VALUES(?,?,'configured',?,?,'pending',NULL,NULL,NULL,?,?,?,?) ON CONFLICT(tenant_id) DO UPDATE SET provider=excluded.provider,state='configured',settings_json=excluded.settings_json,credential_ciphertext=excluded.credential_ciphertext,test_state='pending',tested_at=NULL,last_error_code=NULL,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
+     .bind(tenantId,data.provider,JSON.stringify(cfg),cipher,user.id,user.id,at,at),
     control.prepare("INSERT INTO tenant_audit_events(id,tenant_id,actor,action,target_id,detail_json,created_at) VALUES(?,?,?,'crm_connector.configured',?,?,?)")
      .bind(crypto.randomUUID(),tenantId,'human:'+user.id,tenantId,JSON.stringify({provider:data.provider,fields:cfg.fields}),at)
    ]);
@@ -228,6 +214,7 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
   if(data.action==='test'){
    if(!exact(data,['tenantId','action']))return error('invalid_crm_connector_action');
    const row=await connectorRow(control,tenantId);if(!row)return error('crm_connector_not_configured',404);
+   await crm.prepare('UPDATE external_crm_sync_settings SET enabled=0,updated_at=? WHERE tenant_id=?').bind(at,tenantId).run();
    const cfg=JSON.parse(row.settings_json),token=await decryptToken(env,tenantId,row.credential_ciphertext);
    try{
     const result=await testProvider(row.provider,cfg,token,fetcher);
@@ -259,6 +246,16 @@ export async function handleExternalCrmConnectorRequest(req,env,user,{now=Date.n
    }
    await audit(control,tenantId,user,'enabled',row.provider,at);
    return json({enabled:true,connector:viewConnector({...row,state:'enabled'})});
+  }
+  if(data.action==='backfill'){
+   if(!exact(data,['tenantId','action','confirmDataTransfer','limit'])||data.confirmDataTransfer!==true||
+    !Number.isSafeInteger(data.limit)||data.limit<1||data.limit>50)return error('explicit_bounded_backfill_confirmation_required');
+   const row=await connectorRow(control,tenantId);
+   if(!row||row.state!=='enabled'||row.test_state!=='verified')return error('enabled_verified_crm_connector_required',409);
+   const result=await crm.prepare("INSERT INTO external_crm_outbox(tenant_id,id,lead_id,event_type,source_updated_at,state,attempts,due_ms,created_at) SELECT l.tenant_id,lower(hex(randomblob(16))),l.id,'lead.upsert',l.updated_at,'pending',0,?,? FROM leads l WHERE l.tenant_id=? AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND e.lead_id=l.id) ORDER BY l.updated_at,l.id LIMIT ? ON CONFLICT(tenant_id,lead_id,event_type,source_updated_at) DO UPDATE SET state='pending',attempts=0,due_ms=excluded.due_ms,last_http_status=NULL,last_error_code=NULL,delivered_at=NULL WHERE external_crm_outbox.state IN('failed','suppressed')")
+    .bind(now,at,tenantId,data.limit).run();
+   await audit(control,tenantId,user,'backfill_queued',row.provider,at);
+   return json({queued:Number(result.meta?.changes)||0,limit:data.limit,notice:'Backfill contains only the explicitly selected CRM fields. It does not place calls.'});
   }
   if(data.action==='disable'){
    if(!exact(data,['tenantId','action']))return error('invalid_crm_connector_action');
