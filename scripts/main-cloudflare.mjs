@@ -760,6 +760,8 @@ export function checkTables(tables, binding, mode) {
   const missing = expected.filter(name => !present.has(name));
   if(mode==='preflight'){
     const exact=names=>missing.length===names.length&&names.every(name=>missing.includes(name));
+    if(binding==='CONTROL_DB'&&exact(['global_call_suppressions']))return 'control_global_suppressions_upgrade';
+    if(binding==='CRM_DB'&&exact(['lead_consent_claims']))return 'crm_first_party_consent_upgrade';
     if(binding==='CONTROL_DB'&&exact(['external_crm_connectors']))return 'control_external_crm_connector_upgrade';
     if(binding==='CRM_DB'&&exact(['external_crm_sync_settings','external_crm_outbox']))return 'crm_external_crm_outbox_upgrade';
     if(binding==='CRM_DB'&&recentReleasePlan(missing,binding)?.includes('handoff_attempts'))return 'crm_recent_release_upgrade';
