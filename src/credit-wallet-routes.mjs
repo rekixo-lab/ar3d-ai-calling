@@ -17,7 +17,7 @@ import {readPlivoBalance} from './provider-balance.mjs';
 import {readManualBalances,syncManualBalance,validManualBalanceSync,setManualFundingEnabled} from './manual-provider-balances.mjs';
 import {MANUAL_CALLING_COSTS} from './manual-calling-costs.mjs';
 import {handleCreditTopups} from './credit-topup-routes.mjs';
-import {handleRazorpayTopup,handleRazorpayMonthlyPlans,handleRazorpaySubscriptions,handleRazorpayRefundRecovery,handleRazorpayPurchaseAdjustments,handleRazorpayChargebackRecovery,handleRazorpayRecoveryStatus} from './razorpay-topups.mjs';
+import {handleRazorpayTopup,handleRazorpayMonthlyPlans,handleRazorpaySubscriptions,handleRazorpayRefundRecovery,handleRazorpayPurchaseAdjustments,handleRazorpayChargebackRecovery,handleRazorpayRecoveryStatus,handleRazorpaySettlementRecon} from './razorpay-topups.mjs';
 import {handleCreditPackages} from './credit-packages.mjs';
 import {handleCreditReceipt} from './credit-receipts.mjs';
 import {handleCreditGstDraft} from './credit-gst-drafts.mjs';
@@ -311,7 +311,7 @@ export async function handleCreditWalletRequest(req,env,user,{fetcher=fetch}={})
  const url=new URL(req.url);
  if(!url.pathname.startsWith(base+'/'))return null;
  if(url.pathname===base+'/topups')return handleCreditTopups(req,env,user);
- if(url.pathname===base+'/billing-recovery')return handleRazorpayRecoveryStatus(req,env,user);
+ if(url.pathname===base+'/billing-recovery')return handleRazorpayRecoveryStatus(req,env,user);\n if(url.pathname===base+'/settlement-recon')return handleRazorpaySettlementRecon(req,env,user,{fetcher});
  if(url.pathname===base+'/chargeback-recovery')return handleRazorpayChargebackRecovery(req,env,user,{fetcher});
  if(url.pathname===base+'/payment-adjustments')return handleRazorpayPurchaseAdjustments(req,env,user,{fetcher});
  if(url.pathname===base+'/refund-recovery')return handleRazorpayRefundRecovery(req,env,user,{fetcher});
