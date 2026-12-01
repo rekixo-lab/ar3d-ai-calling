@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify exact custom domain, login barrier and immutable UI assets
+      - name: Verify exact custom domain, login barrier, immutable assets and four-second response budget
         shell: bash
         run: |
           set -euo pipefail

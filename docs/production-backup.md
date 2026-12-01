@@ -46,6 +46,21 @@ openssl rand -base64 32
 
 Store the result directly as the GitHub secret and keep the offline recovery copy in an approved password/key vault. Never commit it, paste it into chat, or put it in a workflow file. Loss of this key makes the encrypted backups unrecoverable.
 
+## Independent daily restore drill
+
+The separate workflow \`.github/workflows/restore-drill.yml\` runs daily at 04:47 UTC and can be started manually. It reads the newest timestamped encrypted bundle from the private backup bucket, refuses a backup older than 36 hours, verifies the paired D1 archive with the repository's isolated SQLite restore invariants, and decrypts/restores the recordings R2 snapshot into temporary runner storage.
+
+For least privilege, add these additional **production environment** secrets for the restore drill:
+
+| Secret | Purpose |
+|---|---|
+| \`AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID\` | Read-only access scoped to the separate backup bucket |
+| \`AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY\` | Secret for that read-only backup-bucket credential |
+
+The restore drill does not receive a Cloudflare API token, production D1 database IDs, or source recordings-bucket credentials. It cannot deploy, migrate, or write to production. Temporary plaintext restore data and the key file are removed in an always-run cleanup step.
+
+A green restore-drill run means the latest encrypted D1 pair and R2 snapshot were actually decrypted and restored into isolated runner storage and passed the integrity checks. It is not a live production restore.
+
 ## Verification and recovery boundary
 
 A green scheduled run means the two encrypted D1 exports passed the isolated paired restore checks, the R2 snapshot HMAC matched, the uploaded objects were downloaded and rechecked, and the encrypted R2 snapshot was decrypted into a temporary isolated directory.
