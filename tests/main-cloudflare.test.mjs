@@ -962,3 +962,37 @@ test('approved GST IRP cannot publish without its private service readiness decl
  const source=readFileSync('scripts/main-cloudflare.mjs','utf8');
  assert.ok(source.includes("add('GST_IRP_SERVICE','ar3d-calling-gst-irp')"));
 });
+
+test('a blocked release can safely catch up complete recent migration groups without accepting arbitrary partial schema',async()=>{
+ const missing=['credit_gst_documents','razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries','razorpay_chargeback_adjustments','ai_semantic_request_claims','credit_gst_irp_registrations','external_crm_connectors'];
+ const controls=REQUIRED_TABLES.CONTROL_DB.filter(x=>!missing.includes(x));
+ const crms=REQUIRED_TABLES.CRM_DB.filter(x=>!['external_crm_sync_settings','external_crm_outbox'].includes(x));
+ assert.equal(checkTables(controls,'CONTROL_DB','preflight'),'control_recent_release_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_recent_release_upgrade',CRM_DB:'crm_external_crm_outbox_upgrade'}),'recent_release_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_semantic_irp_upgrade',CRM_DB:'crm_external_crm_outbox_upgrade'}),'recent_release_upgrade');
+ const r=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,apiFetch:cloudflareMock({controlTables:controls,crmTables:crms})});
+ assert.deepEqual(r.pendingRelease,['gst_documents','billing_reconcile','chargeback_adjustments','semantic_claims','gst_irp','external_crm_control','external_crm_outbox']);
+ assert.throws(()=>checkTables([...controls,'razorpay_reconcile_jobs'],'CONTROL_DB','preflight'),/partial schema/);
+ assert.throws(()=>checkTables(controls.filter(x=>x!=='human_sessions'),'CONTROL_DB','preflight'),/partial schema/);
+ assert.throws(()=>verifiedSchemaState({CONTROL_DB:'control_recent_release_upgrade',CRM_DB:'crm_staff_upgrade'}),/mixed or invalid/);
+ await assert.rejects(inspectCloudflare({credentials:getCredentials(env),mode:'ready',template,apiFetch:cloudflareMock({controlTables:controls,crmTables:crms})}),/missing tables/);
+});
+test('manual production deploy executes the same guarded migrations as push and optionally deploys private authorities first',()=>{
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8'),privateWorkflow=readFileSync('.github/workflows/deploy-private-authorities.yml','utf8');
+ assert.ok(workflow.includes('private_authorities:')&&workflow.includes('authority_reviewed:'));
+ assert.ok(workflow.includes('group: ar3d-ai-calling-main-deployment')&&privateWorkflow.includes('group: ar3d-ai-calling-main-deployment'));
+ const guard=workflow.indexOf('Require verified consent and carrier DND bindings before production publish');
+ const review=workflow.indexOf('Verify selected private authority review and exact production target');
+ const deploy=workflow.indexOf('Deploy only the selected private production Workers');
+ const preflight=workflow.indexOf('Verify required private Worker services exist before production migrations');
+ const plan=workflow.indexOf('Plan isolated main operation; verify both D1 and R2 identities');
+ const migrate=workflow.indexOf('Install immutable numbered GST document register');
+ assert.ok(guard<review&&review<deploy&&deploy<preflight&&preflight<plan&&plan<migrate);
+ assert.ok(workflow.slice(review,deploy).includes('AUTHORITY_REVIEWED'));
+ assert.ok(workflow.slice(review,deploy).includes('node scripts/main-cloudflare.mjs preflight'));
+ for(const line of workflow.split('\n').filter(s=>s.includes('if:')&&s.includes('steps.schema.outputs')&&!s.includes("== 'fresh'")))assert.ok(line.includes("inputs.operation == 'deploy'"),line);
+ for(const key of ['gst_documents','billing_reconcile','chargeback_adjustments','semantic_claims','gst_irp','external_crm_control','external_crm_outbox'])assert.ok(workflow.includes('steps.schema.outputs.needs_'+key));
+ assert.ok(workflow.indexOf('needs_gst_documents')<workflow.indexOf('needs_gst_irp'));
+ assert.ok(workflow.indexOf('needs_billing_reconcile')<workflow.indexOf('needs_chargeback_adjustments'));
+ assert.ok(workflow.includes("if: always() && github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy'"));
+});

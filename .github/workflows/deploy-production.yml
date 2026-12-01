@@ -18,6 +18,22 @@ on:
           - preflight
           - initialize
           - deploy
+      private_authorities:
+        description: 'Optional: deploy approved private Workers before the main Worker'
+        required: true
+        type: choice
+        default: none
+        options:
+          - none
+          - calling-authorities
+          - notice-issuers
+          - gst-irp
+          - all
+      authority_reviewed:
+        description: 'Confirm real provider contracts, credentials and independent acceptance for selected authorities'
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -35,7 +51,7 @@ jobs:
     if: needs.acceptance.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.confirm == 'AR3D_MAIN_ONLY')
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -86,6 +102,68 @@ jobs:
             echo "::error::Production publish blocked: carrier DND suppression binding is not ready."
             exit 1
           fi
+      - name: Verify selected private authority review and exact production target
+        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && inputs.private_authorities != 'none'
+        env:
+          AUTHORITY_REVIEWED: ${{ inputs.authority_reviewed }}
+          SELECTED_GROUP: ${{ inputs.private_authorities }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$AUTHORITY_REVIEWED" = true || { echo "::error::Independent provider acceptance required."; exit 1; }
+          case "$SELECTED_GROUP" in
+            calling-authorities) ;;
+            notice-issuers) test "$AR3D_NOTICE_BINDINGS_READY" = true ;;
+            gst-irp) test "$AR3D_GST_IRP_BINDING_READY" = true ;;
+            all) test "$AR3D_NOTICE_BINDINGS_READY" = true && test "$AR3D_GST_IRP_BINDING_READY" = true ;;
+            *) exit 1 ;;
+          esac
+          node scripts/main-cloudflare.mjs preflight
+      - name: Validate every selected private Worker configuration and secret
+        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && inputs.private_authorities != 'none'
+        env:
+          SELECTED_GROUP: ${{ inputs.private_authorities }}
+          AR3D_PRIVATE_CONSENT_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_CONSENT_SECRETS_JSON }}
+          AR3D_PRIVATE_DND_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_DND_SECRETS_JSON }}
+          AR3D_PRIVATE_NOTICE_RECORD_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_NOTICE_RECORD_SECRETS_JSON }}
+          AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON }}
+          AR3D_PRIVATE_GST_IRP_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_GST_IRP_SECRETS_JSON }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 0700 "$RUNNER_TEMP/ar3d-private-authority-deploy"
+          node scripts/prepare-private-worker-deploy.mjs "$SELECTED_GROUP" "$RUNNER_TEMP/ar3d-private-authority-deploy"
+      - name: Deploy only the selected private production Workers
+        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && inputs.private_authorities != 'none'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$CLOUDFLARE_API_TOKEN"
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ ]]
+          PRIVATE_DIR="$RUNNER_TEMP/ar3d-private-authority-deploy"
+          while IFS= read -r kind; do
+            case "$kind" in
+              consent|dnd|notice-record|notice-identity|gst-irp) ;;
+              *) exit 1 ;;
+            esac
+            if ! npx --yes wrangler@4.169.0 deploy --config "deploy/private-$kind.jsonc" --secrets-file "$PRIVATE_DIR/$kind.json" >"$PRIVATE_DIR/deploy.log" 2>&1; then
+              echo "::error::Private deployment failed for ar3d-calling-$kind. Inspect the Cloudflare deployment dashboard. Earlier selected Workers may have deployed."
+              exit 1
+            fi
+            if ! npx --yes wrangler@4.169.0 deployments status --config "deploy/private-$kind.jsonc" --json >"$PRIVATE_DIR/status.json" 2>"$PRIVATE_DIR/status.log"; then
+              echo "::error::Private deployment status not confirmed for ar3d-calling-$kind."
+              exit 1
+            fi
+            echo "Deployed private Worker: ar3d-calling-$kind" >> "$GITHUB_STEP_SUMMARY"
+            rm -f "$PRIVATE_DIR/$kind.json" "$PRIVATE_DIR/deploy.log" "$PRIVATE_DIR/status.json" "$PRIVATE_DIR/status.log"
+          done < "$PRIVATE_DIR/plan.txt"
+          echo "Provider acceptance and main binding readiness are independent operator checks. No readiness flag was changed." >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove temporary private authority secrets before main deployment
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && inputs.private_authorities != 'none'
+        run: rm -rf "$RUNNER_TEMP/ar3d-private-authority-deploy"
       - name: Verify required private Worker services exist before production migrations
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
         run: node scripts/verify-private-worker-services.mjs
@@ -106,195 +184,199 @@ jobs:
           else
             echo "::error::Unsupported operation"; exit 1
           fi
+      # Exact preflight flags cover isolated and combined release states, including
+      # control_semantic_claim_upgrade and control_semantic_irp_upgrade.
+      - name: Install immutable numbered GST document register
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_gst_documents == 'true'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0051_credit_gst_documents.sql
+      - name: Install durable billing reconciliation and recurring adjustment history
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_billing_reconcile == 'true'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0052_razorpay_reconciliation.sql
+      - name: Install reviewed chargeback adjustment journal
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_chargeback_adjustments == 'true'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0053_razorpay_chargeback_adjustments.sql
+      - name: Install bounded semantic model request allowance
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_semantic_claims == 'true'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0054_ai_semantic_request_claims.sql
+      - name: Install verified IRP registration claims and document gate
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_gst_irp == 'true'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0055_credit_gst_irp_registrations.sql
       - name: Install tenant-encrypted external CRM connector registry
-        if: github.event_name == 'push' && contains(fromJSON('["control_external_crm_connector_upgrade","external_crm_connectors_upgrade"]'), steps.schema.outputs.schema_state)
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_external_crm_control == 'true'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0056_external_crm_connectors.sql
       - name: Install consent-scoped external CRM outbox and erasure triggers
-        if: github.event_name == 'push' && contains(fromJSON('["crm_external_crm_outbox_upgrade","external_crm_connectors_upgrade"]'), steps.schema.outputs.schema_state)
-        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0035_external_crm_outbox.sql
-      - name: Install bounded semantic model request allowance (no provider activation)
-        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && contains(fromJSON('["control_semantic_claim_upgrade","control_semantic_irp_upgrade"]'), steps.schema.outputs.schema_state)
-        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0054_ai_semantic_request_claims.sql
-      - name: Install verified IRP registration claims and document gate (no statutory submission)
-        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && contains(fromJSON('["control_gst_irp_upgrade","control_semantic_irp_upgrade"]'), steps.schema.outputs.schema_state)
-        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0055_credit_gst_irp_registrations.sql
-      - name: Install reviewed chargeback reversal and net credit adjustment journal
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_chargeback_adjustment_upgrade'
-        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0053_razorpay_chargeback_adjustments.sql
-      - name: Install durable read-only billing reconciliation and recurring adjustment history
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_billing_reconcile_upgrade'
-        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0052_razorpay_reconciliation.sql
-      - name: Install immutable numbered GST document register (no document issuance)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_gst_document_upgrade'
-        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0051_credit_gst_documents.sql
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_external_crm_outbox == 'true'
+        run: |
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0032_customer_erasure.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0035_external_crm_outbox.sql
       - name: Install recurring subscription and atomic renewal settlement schema (no payment activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_razorpay_subscriptions_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_razorpay_subscriptions_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0050_razorpay_subscriptions.sql
       - name: Install verified monthly plan preparation (no payment activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_razorpay_monthly_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_razorpay_monthly_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0049_razorpay_monthly_plans.sql
       - name: Install signed Razorpay adjustment evidence (no payment activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_razorpay_adjustment_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_razorpay_adjustment_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0048_razorpay_adjustment_events.sql
       - name: Install operator-published fixed credit packages (no payment activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_credit_packages_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_credit_packages_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0047_credit_packages.sql
       - name: Install Razorpay hosted checkout and immutable settlement guards (no payment activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_razorpay_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_razorpay_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0046_razorpay_topup_links.sql
       - name: Install client credit purchase requests (no payment or calling activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_credit_topup_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_credit_topup_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0045_credit_topup_requests.sql
       - name: Install independent custom behavior review and private audio assets (no calling activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_ai_behavior_voice_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_ai_behavior_voice_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0044_ai_behavior_voice.sql
       - name: Install immutable custom AI behavior versions (no calling activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_ai_behavior_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_ai_behavior_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0043_ai_behavior_versions.sql
       - name: Install WhatsApp platform settings
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_whatsapp_platform_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_whatsapp_platform_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0039_whatsapp_platform.sql
       - name: Install School audio preparation ledger (no paid request or calling activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_school_audio_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_school_audio_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0038_school_audio_preparation.sql
       - name: Install immutable emergency dispatch pause journal (no call activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_dispatch_pause_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_dispatch_pause_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0037_calling_dispatch_pause.sql
       - name: Add production industry launch review records (no call activation)
-        if: github.event_name == 'push' && (steps.schema.outputs.schema_state == 'control_industry_launch_upgrade' || steps.schema.outputs.schema_state == 'industry_launch_campaign_upgrade')
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && (steps.schema.outputs.schema_state == 'control_industry_launch_upgrade' || steps.schema.outputs.schema_state == 'industry_launch_campaign_upgrade')
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0036_industry_launch_requests.sql
       - name: Install verified custom call follow-up tasks
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'crm_behavior_followup_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'crm_behavior_followup_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0034_ai_behavior_followups.sql
       - name: Install purpose-aware custom behavior call jobs
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'crm_behavior_call_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'crm_behavior_call_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0033_ai_behavior_call_jobs.sql
       - name: Install additive industry notice job lifecycle
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'crm_notice_jobs_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'crm_notice_jobs_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0031_industry_notice_jobs.sql
       - name: Install one-use industry dispatch releases (no calling activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'crm_industry_dispatch_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'crm_industry_dispatch_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0030_industry_dispatch_releases.sql
       - name: Install immutable industry terminal closure ledger (no calling activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'crm_industry_terminal_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'crm_industry_terminal_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0029_industry_terminal_closures.sql
       - name: Install verified industry CDR ledger (no calling activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'crm_industry_cdr_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'crm_industry_cdr_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0028_verified_industry_call_costs.sql
       - name: Install shared industry funding admission ledger (no call activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'crm_industry_admission_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'crm_industry_admission_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0027_industry_funded_admissions.sql
       - name: Install non-dispatchable industry job queue (no call activation)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'crm_industry_jobs_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'crm_industry_jobs_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0026_industry_call_jobs.sql
       - name: Add production industry campaigns and recipient reviews (no calls)
-        if: github.event_name == 'push' && (steps.schema.outputs.schema_state == 'crm_industry_campaign_upgrade' || steps.schema.outputs.schema_state == 'industry_launch_campaign_upgrade')
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && (steps.schema.outputs.schema_state == 'crm_industry_campaign_upgrade' || steps.schema.outputs.schema_state == 'industry_launch_campaign_upgrade')
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0025_industry_campaigns.sql
       # Immutable offline simulation snapshots in isolated Calling Control D1 only.
       # No new calls, provider messages, customer records or wallet charges.
       - name: Add frozen simulation-only AI flow versions and review history
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_industry_snapshots_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_industry_snapshots_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0035_ai_flow_simulation_snapshots.sql
       # Draft-only multi-industry tables in isolated Calling Control D1.
       # No voice, CRM, provider, billing or customer data is changed.
       - name: Install draft-only multi-industry AI Agent storage
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_industry_drafts_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_industry_drafts_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0034_multi_industry_drafts.sql
       # Additive property/WhatsApp tables only. No credentials, messaging
       # permissions, enabled rules or customer messages are seeded.
       - name: Add client properties and WhatsApp follow-up storage
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'property_whatsapp_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'property_whatsapp_upgrade'
         run: |
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0032_whatsapp_connections.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0033_whatsapp_dispatch_ticks.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0023_property_catalog.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0024_whatsapp_followups.sql
       - name: Add WhatsApp queue tick deduplication
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'whatsapp_queue_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'whatsapp_queue_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0033_whatsapp_dispatch_ticks.sql
       # Isolated Calling CRM v10: immutable blocked intent proposal records.
       # Never touches leads, dial triggers, provider credentials or other apps.
       - name: Upgrade isolated Calling CRM blocked intent proposals only
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'crm_call_intent_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'crm_call_intent_upgrade'
         run: |
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0010_call_intent_proposals.sql
       - name: Add scripted call results to the isolated Calling CRM
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'crm_scripted_results_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'crm_scripted_results_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0013_scripted_call_results.sql
       - name: Add verified-phone pilot audit to Calling Control D1
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_scripted_pilot_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_scripted_pilot_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0016_scripted_phone_pilots.sql
       - name: Add private client company change requests to Calling Control D1
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_company_change_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_company_change_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0015_company_change_requests.sql
       - name: Add isolated Calling Control client contact accounts
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_client_accounts_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_client_accounts_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0014_client_accounts.sql
       - name: Add dedicated client agent publications
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_publication_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_publication_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0013_agent_publications.sql
       - name: Add versioned company business profiles
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_profile_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_profile_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0012_company_profiles.sql
       - name: Add versioned client conversation scripts
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_script_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_script_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0011_calling_scripts.sql
       - name: Add isolated Calling campaign queue (dispatch remains opt-in)
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'crm_dispatch_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'crm_dispatch_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0011_scripted_campaign_dispatch.sql
       # These exact isolated Calling-only migrations are additive: new tables,
       # no modifications to existing customer/lead data. The preflight verifies
       # the D1 names, all other tables and CRM safety triggers before allowing.
       - name: Create isolated Calling Control provisional credit tables
-        if: github.event_name == 'push' && contains(fromJSON('["control_credit_upgrade","credit_staff_upgrade","credit_cdr_upgrade","credit_staff_cdr_upgrade"]'), steps.schema.outputs.schema_state)
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && contains(fromJSON('["control_credit_upgrade","credit_staff_upgrade","credit_cdr_upgrade","credit_staff_cdr_upgrade"]'), steps.schema.outputs.schema_state)
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0020_client_credit_planning.sql
       - name: Create isolated Calling Control immutable minute ledger
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_minute_ledger_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_minute_ledger_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0021_tenant_minute_ledger.sql
       # Additive, idempotent: platform calling capacity + per-company consent mode
       # tables, and the CRM index change that allows parallel calls per company.
       - name: Add Calling capacity settings and parallel company calls
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_dispatch_settings_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_dispatch_settings_upgrade'
         run: |
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0028_calling_dispatch_settings.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0022_parallel_company_calls.sql
       - name: Add manual Calling provider balances
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_manual_balances_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_manual_balances_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0031_manual_provider_balances.sql
       - name: Add reviewed Calling funding settings
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_funding_settings_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_funding_settings_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0030_calling_funding_settings.sql
       - name: Create isolated Calling provider expense attribution
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_provider_reconcile_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_provider_reconcile_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0027_provider_cost_reconciliations.sql
       - name: Create isolated Calling atomic provider reservations
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_provider_reserve_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_provider_reserve_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0026_provider_cost_reservations.sql
       - name: Create isolated Calling provider safety history
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_provider_safety_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_provider_safety_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0025_provider_safety_events.sql
       - name: Create isolated Calling atomic client credit purchases
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_credit_purchase_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_credit_purchase_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0024_tenant_credit_purchases.sql
       - name: Create isolated Calling provider financial journal
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_provider_journal_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_provider_journal_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0023_provider_financial_journal.sql
       - name: Create isolated Calling Control minute holds
-        if: github.event_name == 'push' && steps.schema.outputs.schema_state == 'control_minute_holds_upgrade'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_minute_holds_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0022_tenant_minute_holds.sql
       - name: Create isolated Calling CRM staff assignment table
-        if: github.event_name == 'push' && contains(fromJSON('["crm_staff_upgrade","credit_staff_upgrade","crm_staff_cdr_upgrade","credit_staff_cdr_upgrade"]'), steps.schema.outputs.schema_state)
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && contains(fromJSON('["crm_staff_upgrade","credit_staff_upgrade","crm_staff_cdr_upgrade","credit_staff_cdr_upgrade"]'), steps.schema.outputs.schema_state)
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0020_lead_staff_assignments.sql
       - name: Create isolated Calling CRM verified CDR observation ledger
-        if: github.event_name == 'push' && contains(fromJSON('["crm_cdr_upgrade","crm_staff_cdr_upgrade","credit_cdr_upgrade","credit_staff_cdr_upgrade"]'), steps.schema.outputs.schema_state)
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && contains(fromJSON('["crm_cdr_upgrade","crm_staff_cdr_upgrade","credit_cdr_upgrade","credit_staff_cdr_upgrade"]'), steps.schema.outputs.schema_state)
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0021_verified_provider_call_costs.sql
       # Never auto-migrate partial or mixed schemas. Re-check the EMPTY state
       # immediately before writing, even if the previous read said fresh.
       - name: Confirm both isolated D1 schemas are still empty
-        if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
+        if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: node scripts/main-cloudflare.mjs fresh
       - name: Initialize NEW AR3D Calling Control D1 database
-        if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
+        if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: |
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0001_init.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0002_human_access.sql
@@ -328,6 +410,9 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0037_calling_dispatch_pause.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0038_school_audio_preparation.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0039_whatsapp_platform.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0040_customer_erasure.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0041_whatsapp_dispatch_passes.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0042_team_password_resets.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0043_ai_behavior_versions.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0044_ai_behavior_voice.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0045_credit_topup_requests.sql
@@ -341,8 +426,9 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0053_razorpay_chargeback_adjustments.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0054_ai_semantic_request_claims.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0055_credit_gst_irp_registrations.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0056_external_crm_connectors.sql
       - name: Initialize NEW AR3D Calling Shared CRM D1 database
-        if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
+        if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: |
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0001_init.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0002_lead_workflow.sql
@@ -367,6 +453,10 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0029_industry_terminal_closures.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0030_industry_dispatch_releases.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0031_industry_notice_jobs.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0032_customer_erasure.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0033_ai_behavior_call_jobs.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0034_ai_behavior_followups.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0035_external_crm_outbox.sql
       - name: Install Super Admin team tables in verified Calling Control
         if: github.event_name == 'push' || inputs.operation == 'initialize' || inputs.operation == 'deploy'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0029_super_admin_team.sql
@@ -374,7 +464,7 @@ jobs:
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.operation == 'initialize' || inputs.operation == 'deploy'))
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0056_ai_grounded_voice_replies.sql
       - name: Verify post-initialization schema before proceeding
-        if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
+        if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: node scripts/main-cloudflare.mjs ready
       # On every main push, fresh schemas are created once or an already
       # ready schema is reused. Final checked state MUST be ready before deploy.
