@@ -5,6 +5,18 @@ import {
   REQUIRED_GST_IRP_TRIGGERS, checkGstIrpTriggers, REQUIRED_SEMANTIC_CLAIM_TRIGGERS, checkSemanticClaimTriggers, REQUIRED_CHARGEBACK_ADJUSTMENT_TRIGGERS, checkChargebackAdjustmentTriggers, REQUIRED_BILLING_RECONCILE_TRIGGERS, checkBillingReconcileTriggers, REQUIRED_GST_DOCUMENT_TRIGGERS, checkGstDocumentTriggers, REQUIRED_RAZORPAY_SUBSCRIPTION_TRIGGERS, checkRazorpaySubscriptionTriggers, REQUIRED_RAZORPAY_MONTHLY_PLAN_TRIGGERS, checkRazorpayMonthlyPlanTriggers, REQUIRED_RAZORPAY_ADJUSTMENT_TRIGGERS, checkRazorpayAdjustmentTriggers, REQUIRED_CREDIT_PACKAGE_TRIGGERS, checkCreditPackageTriggers, REQUIRED_RAZORPAY_TRIGGERS, checkRazorpayTriggers, REQUIRED_TOPUP_TRIGGERS, checkTopupTriggers, REQUIRED_BEHAVIOR_FOLLOWUP_TRIGGERS, checkBehaviorFollowupTriggers, REQUIRED_BEHAVIOR_CALL_JOB_TRIGGERS, checkBehaviorCallJobTriggers, REQUIRED_AI_BEHAVIOR_VOICE_TRIGGERS, checkAiBehaviorVoiceTriggers, REQUIRED_AI_BEHAVIOR_TRIGGERS, checkAiBehaviorTriggers, REQUIRED_COLUMNS, REQUIRED_TABLES, REQUIRED_SAFETY_TRIGGERS, INDUSTRY_SNAPSHOT_TABLES, REQUIRED_INDUSTRY_SNAPSHOT_TRIGGERS, checkIndustrySnapshotTriggers, REQUIRED_INDUSTRY_LAUNCH_TRIGGERS, checkIndustryLaunchTriggers, REQUIRED_DISPATCH_PAUSE_TRIGGERS, checkDispatchPauseTriggers, REQUIRED_SCHOOL_AUDIO_TRIGGERS, checkSchoolAudioTriggers, INDUSTRY_CAMPAIGN_TABLES, REQUIRED_INDUSTRY_CAMPAIGN_TRIGGERS, checkIndustryCampaignTriggers, REQUIRED_INDUSTRY_JOB_TRIGGERS, checkIndustryJobTriggers, REQUIRED_INDUSTRY_ADMISSION_TRIGGERS, checkIndustryAdmissionTriggers, REQUIRED_INDUSTRY_CDR_TRIGGERS, checkIndustryCdrTriggers, REQUIRED_INDUSTRY_TERMINAL_TRIGGERS, checkIndustryTerminalTriggers, REQUIRED_INDUSTRY_DISPATCH_TRIGGERS, checkIndustryDispatchTriggers, REQUIRED_NOTICE_JOB_TRIGGERS, checkNoticeJobTriggers, REQUIRED_MINUTE_LEDGER_TRIGGERS, REQUIRED_HOLD_TRIGGERS, REQUIRED_PROVIDER_JOURNAL_TRIGGERS, REQUIRED_PURCHASE_TRIGGERS, REQUIRED_PROVIDER_SAFETY_TRIGGERS, REQUIRED_PROVIDER_RESERVE_TRIGGERS, REQUIRED_PROVIDER_RECONCILE_TRIGGERS, REQUIRED_FUNDING_SETTINGS_TRIGGERS, REQUIRED_MANUAL_BALANCE_TRIGGERS, checkManualBalanceTriggers, checkFundingSettingsTriggers, checkProviderReconcileTriggers, checkProviderReserveTriggers, checkProviderSafetyTriggers, checkPurchaseTriggers, checkProviderJournalTriggers, checkHoldTriggers, checkMinuteLedgerTriggers, getCredentials, makeMainConfig, configuredPrivateServices, checkTables, checkColumns, checkSafetyTriggers, inspectCloudflare, verifiedSchemaState,
 } from '../scripts/main-cloudflare.mjs';
 
+test('GST IRP private service binding is added only after explicit readiness',()=>{
+ const configured=configuredPrivateServices([],{
+  AR3D_CONSENT_BINDING_READY:'true',AR3D_DND_BINDING_READY:'true',
+  AR3D_GST_IRP_BINDING_READY:'true'
+ });
+ assert.ok(configured.some(x=>x.binding==='GST_IRP_SERVICE'&&x.service==='ar3d-calling-gst-irp'));
+ assert.equal(configured.filter(x=>x.binding==='GST_IRP_SERVICE').length,1);
+ const absent=configuredPrivateServices([],{AR3D_GST_IRP_BINDING_READY:'false'});
+ assert.equal(absent.some(x=>x.binding==='GST_IRP_SERVICE'),false);
+ assert.throws(()=>configuredPrivateServices([{binding:'GST_IRP_SERVICE',service:'wrong-service'}],{AR3D_GST_IRP_BINDING_READY:'true'}),/Conflicting private service binding/);
+});
+
 test('new CDR cost observation is additive only and guarded by exact Calling CRM state',async()=>{
  const missing=['verified_provider_call_costs'];
  const old=REQUIRED_TABLES.CRM_DB.filter(x=>!missing.includes(x));
