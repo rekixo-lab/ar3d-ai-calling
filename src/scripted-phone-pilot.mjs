@@ -641,8 +641,15 @@ async function saveVerifiedPilot(env,row,now){
 }
 
 async function saveCampaignOptOut(env,row,now){
- // A suspended company still must honor an already-authorized customer's STOP.
- const db=await pilotCrm(env,row.tenant_id,{suppressionOnly:true}),at=iso(now);
+ // The spoken/keypad opt-out says no further AR3D calls, so persist the
+ // platform-wide suppression before touching tenant CRM state. A suspended
+ // company still must honor an already-authorized customer's STOP.
+ const at=iso(now);
+ if(!MOBILE.test(row.destination||''))throw Error('scripted_opt_out_destination_invalid');
+ await env.CONTROL_DB.prepare(`INSERT OR IGNORE INTO global_call_suppressions
+  (mobile_e164,source,reason,actor,created_at) VALUES(?,'customer_request','Customer requested no further AR3D calls','scripted_phone',?)`)
+  .bind(row.destination,at).run();
+ const db=await pilotCrm(env,row.tenant_id,{suppressionOnly:true});
  if(!db)throw Error('scripted_crm_unavailable');
  await db.batch([
   db.prepare(`INSERT OR IGNORE INTO lead_opt_out_events(tenant_id,id,lead_id,source,actor,created_at)
