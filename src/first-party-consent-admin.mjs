@@ -41,7 +41,10 @@ async function reviewClaim(req,env,user,claimId,now){
    l.dnd_status AS dndStatus,
    EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=c.tenant_id AND o.lead_id=c.lead_id) AS optedOut,
    EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=c.tenant_id
-     AND (e.lead_id=c.lead_id OR e.mobile_e164=c.destination)) AS erased
+     AND (e.lead_id=c.lead_id OR e.mobile_e164=c.destination)) AS erased,
+   EXISTS(SELECT 1 FROM lead_consent_claims n WHERE n.tenant_id=c.tenant_id AND n.lead_id=c.lead_id
+     AND ((n.purpose_code=c.purpose_code AND (n.submitted_at>c.submitted_at OR (n.submitted_at=c.submitted_at AND n.id>c.id)))
+       OR (n.declared_status='no' AND (n.submitted_at>c.submitted_at OR (n.submitted_at=c.submitted_at AND n.id>c.id))))) AS superseded
   FROM lead_consent_claims c JOIN leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id
   WHERE c.tenant_id=? AND c.id=? LIMIT 1\`).bind(tid,claimId).first();
  if(!claim)return fail('consent claim not found',404);
@@ -51,7 +54,7 @@ async function reviewClaim(req,env,user,claimId,now){
   const expires=claim.expires_at===null?Number.POSITIVE_INFINITY:Date.parse(claim.expires_at);
   const global=await env.CONTROL_DB.prepare('SELECT 1 AS blocked FROM global_call_suppressions WHERE mobile_e164=? LIMIT 1').bind(claim.destination).first();
   if(claim.declared_status!=='yes'||claim.destination!==claim.currentMobile||claim.consentStatus==='denied'||
-     claim.dndStatus==='blocked'||Number(claim.optedOut)!==0||Number(claim.erased)!==0||global||
+     claim.dndStatus==='blocked'||Number(claim.optedOut)!==0||Number(claim.erased)!==0||Number(claim.superseded)!==0||global||
      !Number.isFinite(captured)||captured<=0||captured>now||
      claim.expires_at!==null&&(!Number.isFinite(expires)||expires<=now)||
      ['inferred','service'].includes(claim.consent_type)&&claim.expires_at===null||
