@@ -931,6 +931,8 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
       }
       for (const table of Object.keys(REQUIRED_COLUMNS[binding])) {
         if(messagingMissingTables(state).includes(table))continue;
+        if(state==='control_external_crm_connector_upgrade'&&table==='external_crm_connectors')continue;
+        if(state==='crm_external_crm_outbox_upgrade'&&['external_crm_sync_settings','external_crm_outbox'].includes(table))continue;
         if(state==='control_semantic_irp_upgrade'&&['ai_semantic_request_claims','credit_gst_irp_registrations'].includes(table))continue;
         if(state==='control_gst_irp_upgrade'&&table==='credit_gst_irp_registrations')continue;
         if(state==='control_semantic_claim_upgrade'&&table==='ai_semantic_request_claims')continue;
