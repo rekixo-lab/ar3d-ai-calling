@@ -130,7 +130,7 @@ test('Readiness pure function cannot be coerced into a live or KYC-approved stat
  assert.equal(report.canClaimProductionReady,false);
  assert.equal(report.credentialsValidatedWithProvider,false);
  assert.equal(report.kycStatusVerified,false);
- assert.equal(report.engineering.filter(x=>!x.ready).length,3);
+ assert.equal(report.engineering.filter(x=>!x.ready).length,4);
 });
 
 test('grounded natural voice readiness requires a distinct model key, reviewed speech, funding and bounded limits',()=>{
