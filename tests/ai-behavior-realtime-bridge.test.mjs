@@ -271,3 +271,14 @@ test('carrier ingress preserves stream identity and monotonically increasing med
  assert.equal(f.s.at(-1).event,'end');
  assert.equal(f.s.filter(x=>x.event==='audio_input').length,1);
 });
+
+test('an invalid model selection cannot play generated audio or override the approved FAQ state',async()=>{
+ const f=await fixture({conversational:true,semantic:true,grounded:true,generateGroundedReply:async()=>({kind:'answer',index:999,audioBytes:raw,requestCount:1,inputTokens:10,outputTokens:2,usageUnknown:0})});
+ await f.start();await f.begin();await f.played();await f.played();
+ const count=f.p.filter(x=>x.event==='playAudio').length;
+ await f.final(0,'What can you tell about the showroom?');
+ assert.equal(f.commits[0].next.events[0].kind,'retry');
+ assert.equal(f.clips.at(-1),'system_retry');
+ assert.ok(f.p.filter(x=>x.event==='playAudio').length>=count);
+ await f.played();assert.equal(f.clips.at(-1),'question_1');
+});

@@ -260,6 +260,39 @@ export function matchBehaviorKnowledge(faq,s,lastFaqIndex=-1){
  const i=combined[0];
  return faq[i].retrievalVersion===2&&bilingual.includes(i)||faq[i].retrievalVersion===1&&legacy.includes(i)?i:-1;
 }
+
+// One utterance may contain up to three complete, independently reviewed
+// questions. Never answer only the known half of a mixed/unknown request.
+// Exact approved single questions take precedence over splitting.
+const answerRepeat=/^(?:repeat (?:the|your|that) answer|repeat that|say that again|please repeat that|please repeat the answer|फिर से बताइए|दोबारा बताइए|जवाब दोबारा बताइए|वही जवाब फिर से बताइए|phir se bataiye|dobara bataiye|wahi jawab phir se batao)$/u;
+export function matchBehaviorKnowledgeTurn(faq,s,previous=[]){
+ if(!Array.isArray(faq)||!valid(s)||behaviorStopRequested(s)||behaviorDirectHumanRequest(s)||behaviorEndRequested(s)||privateValue.test(s))return [];
+ const prior=Array.isArray(previous)&&previous.length>=1&&previous.length<=3&&new Set(previous).size===previous.length&&previous.every(i=>Number.isInteger(i)&&i>=0&&i<faq.length)?previous:[];
+ if(prior.length&&answerRepeat.test(behaviorSpokenKey(s)))return [...prior];
+ const single=matchBehaviorKnowledge(faq,s,prior.length===1?prior[0]:-1);
+ if(single>=0)return [single];
+ // A conjunction is a separator only when both resulting clauses are
+ // independently answerable. No ellipsis/entity completion or guessing.
+ const pieces=s.trim().replace(/[?？।]\s*$/u,'').split(/\s*(?:[?？।]\s*(?:(?:and|और|aur)\s+)?|\s+(?:and|और|aur)\s+)\s*/iu);
+ if(pieces.length<2||pieces.length>3||pieces.some(x=>!valid(x)))return [];
+ const selected=pieces.map(x=>matchBehaviorKnowledge(faq,x,-1));
+ return selected.every(i=>i>=0)&&new Set(selected).size===selected.length?selected:[];
+}
+export function behaviorFaqContinue(s){
+ return valid(s)&&normalizeBehaviorAnswer({type:'yes_no'},s)==='yes';
+}
+// Only approved PUBLIC question terms and this fixed conversational
+// vocabulary can enter semantic model requests. Do not forward unknown
+// names/identifiers from raw caller speech just because an entity matches.
+const modelWords=s=>s.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu)||[];
+const modelFiller=new Set(('a an the and to of in on at for from with is are was were be been being this that those it its as by you your can could may might will would should please kindly yes sure okay thank thanks hello hi there here where what when which who how do does did has have had about into near located find tell explain know more any some all only also than then location address directions reach nearest map show get place site cost price size hours timing timings open opens close closes public details information showroom school admission admissions fee fees plot plots flat flats जी हाँ हां है हैं था थी थे और में पर के की का को से यह ये वह इस इसका इसकी इसके उस उसका उसकी उसके आप आपका आपकी आपके कृपया जरूर ज़रूर बताइए बताइये बताएं बताओ क्या कहाँ कहां कब कौन कैसे कितना कितनी कितने भी बारे जानकारी समय पता लोकेशन जगह रास्ता खुलता खुलती खुलते कीमत दाम साइज आकार फीस ji haan hai hain ka ki ke aap aapka aapki kya kaha kahan kab kaun kaise kitna kitni kitne bataye bataiye batayiye batao jankari samay pata location daam kimat keemat khulta khulti khulte').split(/\s+/u));
+function safeModelQuestion(s,candidates){
+ if(/[?？।]\s*\S/u.test(s)||/(?:^|\s)(?:and|और|aur)(?=\s|$)/iu.test(s))return false;
+ const known=new Set([...modelFiller,...candidates.flatMap(c=>modelWords(c.question))]);
+ const tokens=modelWords(s);
+ return tokens.length>0&&tokens.every(t=>known.has(t));
+}
+
 export const safeBehaviorKnowledgeAlias=s=>valid(s)&&!privateValue.test(s)&&!behaviorReservedPhrase(s)&&!!behaviorSpokenKey(s);
 
 // Optional, separately approved semantic matching is restricted to public
@@ -284,5 +317,5 @@ export function semanticQuestionCandidates(faq,s){
   const entity=signature.slice(signature.indexOf(':')+1).split(' ');
   if(entity.length&&entity.every(word=>tokens.has(word)))candidates.push({index,question:f.question});
  }
- return candidates.length<=8?candidates:[];
+ return candidates.length<=8&&safeModelQuestion(s,candidates)?candidates:[];
 }
