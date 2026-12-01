@@ -82,7 +82,7 @@ export async function readIndustryRecipientScope(env,{tenantId,campaignId,leadId
  if(status!=='review_current')throw Error('industry_recipient_'+status);
  return {campaignId,tenantId,leadId,launchRequestId:campaign.launch_request_id,purpose:campaign.purpose,snapshotId:campaign.snapshot_id,digest:campaign.graph_sha256,
   graph:snapshot.graph,reviewRevision:recipient.revision,destination:recipient.mobile_e164,leadUpdatedAt:recipient.updated_at,
-  expiresAt:recipient.expires_at,dispatchReady:false};
+  expiresAt:recipient.expires_at,consentReference:recipient.consent_ref,dispatchReady:false};
 }
 export async function handleIndustryCampaigns(req,env,user,{now=Date.now()}={}){
  const u=new URL(req.url),m=u.pathname.match(/^\/v1\/human\/industry-campaigns\/([a-f0-9-]{36})\/(recipients|available-leads|review|archive)$/i);
