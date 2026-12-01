@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {smoke,validateSmokeBase} from '../scripts/smoke-main.mjs';
 import {css,js} from '../src/app-assets.mjs';
+import {releaseStampSource} from '../scripts/stamp-production-release.mjs';
+import worker from '../src/index.mjs';
 
 const host='https://aicalling.ar3dstudio.in';
 const xml='<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>';
-const simulated=(calls,{wrongXml=false}={})=>async(url,init)=>{
+const simulated=(calls,{wrongXml=false,releaseCommit=null,staleJs=false}={})=>async(url,init)=>{
  const path=new URL(url).pathname;
  calls.push({path,method:init.method,host:new URL(url).host});
  if(path==='/v1/provider/plivo/inbound-unavailable'){
@@ -17,12 +19,12 @@ const simulated=(calls,{wrongXml=false}={})=>async(url,init)=>{
  if(path==='/')return new Response('<title>AR3D AI Calling | AI telecalling software</title>',{headers:{'Content-Type':'text/html'}});
  if(path==='/pricing')return new Response('<title>Pricing | AR3D AI Calling</title>',{headers:{'Content-Type':'text/html'}});
  if(path==='/voices')return new Response('<title>Voices | AR3D AI Calling</title>',{headers:{'Content-Type':'text/html'}});
- if(path==='/health')return Response.json({service:'AR3D AI Calling',status:'foundation'});
+ if(path==='/health')return Response.json({service:'AR3D AI Calling',status:'foundation'},{headers:releaseCommit?{'X-AR3D-Release-Commit':releaseCommit}:{}});
  if(path==='/app')return new Response('<title>AR3D AI Calling</title>',
   {headers:{'Content-Type':'text/html'}});
  if(path==='/app/assets/style.css')return new Response(css,
   {headers:{'Content-Type':'text/css'}});
- if(path==='/app/assets/app.js')return new Response(js,
+ if(path==='/app/assets/app.js')return new Response(staleJs?js+'\n/* stale release */':js,
   {headers:{'Content-Type':'text/javascript'}});
  if(path==='/v1/provider/unknown-transport')return Response.json({error:'not found'},{status:404});
  return Response.json({error:'sign in required'},{status:401});
@@ -63,4 +65,25 @@ test('read-only production monitor enforces a bounded per-endpoint latency budge
  };
  assert.equal(await smoke(host,slow,{checkPlivoAnswer:false,maxLatencyMs:1,timeoutMs:1000}),false);
  assert.equal(calls.every(c=>c.method==='GET'),true);
+});
+
+test('release stamp requires the exact checked-out main revision',async()=>{
+ const commit='a'.repeat(40);
+ const source=releaseStampSource({ref:'refs/heads/main',commit,head:commit});
+ assert.equal((await import('data:text/javascript,'+encodeURIComponent(source))).releaseCommit,commit);
+ for(const changes of [{ref:'refs/heads/feature'},{head:'b'.repeat(40)},{commit:'bad'}])
+  assert.throws(()=>releaseStampSource({ref:'refs/heads/main',commit,head:commit,...changes}),/Exact main checkout/);
+ const response=await worker.fetch(new Request(host+'/health'),{});
+ assert.equal(response.headers.get('X-AR3D-Release-Commit'),null);
+ assert.equal(response.headers.get('Cache-Control'),'no-store');
+ assert.deepEqual(await response.json(),{service:'AR3D AI Calling',status:'foundation'});
+});
+test('release smoke rejects missing or stale revision and stale JS',async()=>{
+ const commit='a'.repeat(40),opts={checkPlivoAnswer:false,expectedReleaseCommit:commit};
+ assert.equal(await smoke(host,simulated([],{releaseCommit:commit}),opts),true);
+ assert.equal(await smoke(host,simulated([],{releaseCommit:'b'.repeat(40)}),opts),false);
+ assert.equal(await smoke(host,simulated([]),opts),false);
+ assert.equal(await smoke(host,simulated([],{releaseCommit:commit,staleJs:true}),opts),false);
+ await assert.rejects(smoke(host,simulated([]),{...opts,expectedReleaseCommit:''}),/invalid expected release revision/);
+ assert.equal(await smoke(host,simulated([]),{checkPlivoAnswer:false}),true);
 });

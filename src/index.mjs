@@ -1,4 +1,5 @@
 import {publicLanding} from './client-applications.mjs';
+import {releaseCommit} from './release-revision.mjs';
 import {handleScriptedPhoneCallback} from './scripted-phone-pilot.mjs';
 import {handleInboundTeamCall} from './inbound-team.mjs';
 import {handleUnavailableInboundVoice} from './plivo-inbound-unavailable.mjs';
@@ -180,7 +181,12 @@ export default {
     // Ignore all untrusted checkout return parameters. The signed webhook and
     // independent provider reads are the only payment evidence.
     if(path==='/app/razorpay-return'&&isGet(req))return new Response(null,{status:303,headers:{Location:'/app#wallet','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
-    if(path==='/health'&&isGet(req))return json({service:'AR3D AI Calling',status:'foundation'});
+    if(path==='/health'&&isGet(req)){
+      const response=json({service:'AR3D AI Calling',status:'foundation'});
+      // Public nonsecret build provenance; never expose runtime settings.
+      if(typeof releaseCommit==='string'&&/^[a-f0-9]{40}$/.test(releaseCommit))response.headers.set('X-AR3D-Release-Commit',releaseCommit);
+      return response;
+    }
     const propertyMedia=await handlePublicPropertyMedia(req,env);
     if(propertyMedia)return propertyMedia;
     const razorpayWebhook=await handleRazorpayWebhook(req,env);
