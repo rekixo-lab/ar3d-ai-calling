@@ -927,7 +927,7 @@ test('grounded voice migration is applied before every post-migration ready chec
 });
 
 
-test('external CRM control and CRM migrations are accepted only as exact additive groups',()=>{
+test('external CRM control and CRM migrations are accepted only as exact additive groups',async()=>{
  const controlMissing=['external_crm_connectors'],crmMissing=['external_crm_sync_settings','external_crm_outbox'];
  const oldControl=REQUIRED_TABLES.CONTROL_DB.filter(x=>!controlMissing.includes(x));
  const oldCrm=REQUIRED_TABLES.CRM_DB.filter(x=>!crmMissing.includes(x));
