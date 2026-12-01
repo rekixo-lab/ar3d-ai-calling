@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fixture,tid,cid,lead,admin,client,now,until,route,configureScriptedCampaign,accepted,at} from './helpers/calling-fixture.mjs';
+import {fixture,tid,cid,lead,admin,client,now,until,route,configureScriptedCampaign,accepted,at,setup} from './helpers/calling-fixture.mjs';
 import {approvedCampaignPhone} from '../src/scripted-phone-pilot.mjs';
 import {tickScriptedTenant} from '../src/scripted-campaign-dispatch.mjs';
 
