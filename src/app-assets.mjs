@@ -1594,6 +1594,23 @@ function creditTopupPanel(main,tenantId,admin){
       div('formrow',...(offset>0?[btn('Previous provider page',()=>work(()=>reviewPage(offset-page.limit)),true)]:[]),...(offset<10000&&(page.refundHasMore||page.disputeHasMore)?[btn('Next provider page',()=>work(()=>reviewPage(offset+page.limit)),true)]:[])));
     };
     details.append(btn('Review Razorpay refunds and disputes',()=>work(()=>reviewPage(0)),true),review);
+    const settlement=div('stack'),settlementDate=node('input',{class:'field',type:'date','aria-label':'Razorpay settlement date'}),settlementResult=div('stack');
+    settlementDate.value=new Date().toISOString().slice(0,10);
+    const checkSettlement=async(offset=0)=>{
+     settlementResult.replaceChildren(node('p',{class:'muted',text:'Checking Razorpay settlement report…'}));
+     const d=await api('/v1/human/credits/settlement-recon','POST',{tenantId,purchaseId:r.id,settlementDate:settlementDate.value,offset});
+     const cash=p=>'₹'+(p/100).toFixed(2);
+     settlementResult.replaceChildren(
+      node('p',{text:'Purchase '+d.paymentId+' · '+cash(d.amountPaise)+' · '+(d.amountMatches?'amount matched':'amount not matched')}),
+      node('p',{class:'note',text:d.settlementVerified?'Razorpay reports this payment as settled. Bank credit is not independently confirmed.':'No matching settled payment found in this provider page.'}),
+      ...d.transactions.map(x=>node('p',{text:x.type+' '+x.id+' · amount '+cash(x.amountPaise)+' · fee '+cash(x.feePaise)+' · GST/tax on fee '+cash(x.taxPaise)+' · UTR '+(x.settlementUtr||'not supplied')+' · '+(x.settled?'settled':'not settled')})),
+      ...(d.providerPage.hasMore?[btn('Next settlement page',()=>work(()=>checkSettlement(offset+50)),true)]:[]),
+      node('p',{class:'muted',text:'Read-only Razorpay evidence · '+formatIst(d.checkedAt)+' · Wallet unchanged. Match UTR against the bank statement separately.'})
+     );
+    };
+    details.append(node('p',{class:'muted',text:'Razorpay settlement report (read-only)'}),lab('Settlement date',settlementDate),
+     btn('Verify settlement, fees, GST and UTR',()=>work(()=>checkSettlement(0)),true),settlement,settlementResult);
+
    }
    if(!['credited','closed'].includes(rp.state))details.append(btn('Refresh Razorpay payment status',()=>work(async()=>{await api('/v1/human/credits/razorpay','POST',{tenantId,id:r.id,action:'refresh'});await load()}),true));
   }
