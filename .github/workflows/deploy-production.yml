@@ -204,6 +204,9 @@ jobs:
       - name: Install tenant-encrypted external CRM connector registry
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_external_crm_control == 'true'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0056_external_crm_connectors.sql
+      - name: Install tenant-reviewed staff routing registry (no transfer activation)
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_handoff_routes == 'true'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0057_ai_handoff_routes.sql
       - name: Install consent-scoped external CRM outbox and erasure triggers
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_external_crm_outbox == 'true'
         run: |
@@ -429,6 +432,7 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0054_ai_semantic_request_claims.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0055_credit_gst_irp_registrations.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0056_external_crm_connectors.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0057_ai_handoff_routes.sql
       - name: Initialize NEW AR3D Calling Shared CRM D1 database
         if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: |

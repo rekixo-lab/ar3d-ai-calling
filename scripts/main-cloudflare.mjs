@@ -31,7 +31,7 @@ export const REQUIRED_TABLES = Object.freeze({
     ...CONTROL_WHATSAPP_TABLES,...INDUSTRY_DRAFT_TABLES,...INDUSTRY_SNAPSHOT_TABLES,'ai_behavior_versions','ai_behavior_reviews','ai_behavior_audio_assets','industry_launch_requests','calling_dispatch_pause_events','school_audio_preparations','whatsapp_platform',
     'tenants','tenant_keys','project_links','tenant_numbers','tenant_audit_events',
     'human_users','tenant_memberships','human_sessions','human_invitations',
-    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','tenant_credit_topups','razorpay_topup_links','razorpay_adjustment_events','razorpay_monthly_plans','razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries','credit_gst_documents','razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries','razorpay_chargeback_adjustments','ai_semantic_request_claims','credit_gst_irp_registrations','credit_packages','credit_package_orders','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control','external_crm_connectors'
+    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','tenant_credit_topups','razorpay_topup_links','razorpay_adjustment_events','razorpay_monthly_plans','razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries','credit_gst_documents','razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries','razorpay_chargeback_adjustments','ai_semantic_request_claims','credit_gst_irp_registrations','credit_packages','credit_package_orders','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control','external_crm_connectors','ai_handoff_routes'
   ]),
   CRM_DB: Object.freeze([
     ...PROPERTY_TABLES,...WHATSAPP_TABLES,...INDUSTRY_CAMPAIGN_TABLES,'industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','ai_behavior_call_jobs','ai_behavior_followups',
@@ -103,6 +103,7 @@ export const REQUIRED_COLUMNS = Object.freeze({
     provider_balance_snapshots: Object.freeze(['sequence','id','provider','currency','balance_micros','actor','created_at']),
     provider_balance_covered_calls: Object.freeze(['provider','tenant_id','job_id','snapshot_sequence']),
     provider_manual_funding_control: Object.freeze(['id','enabled','revision','updated_by','updated_at']),
+    ai_handoff_routes: Object.freeze(['tenant_id','revision','state','staff_user_id','staff_number','consent_ref','provider_ref','expires_at','actor_id','created_at']),
     external_crm_connectors: Object.freeze(['tenant_id','provider','state','settings_json','credential_ciphertext','test_state','tested_at','last_success_at','last_error_code','created_by','updated_by','created_at','updated_at']),
   }),
   CRM_DB: Object.freeze({
@@ -238,6 +239,16 @@ export const REQUIRED_SAFETY_TRIGGERS = Object.freeze({
   trg_call_intent_proposal_no_provider: ['before insert on call_intent_proposals','raise(abort'],
 });
 
+export const REQUIRED_HANDOFF_ROUTE_TRIGGERS=Object.freeze({
+ trg_handoff_route_insert:['before insert on ai_handoff_routes','max(revision)','tenant_memberships','human_mfa_settings','raise(abort'],
+ trg_handoff_route_no_update:['before update on ai_handoff_routes','raise(abort'],
+ trg_handoff_route_no_delete:['before delete on ai_handoff_routes','raise(abort'],
+ trg_handoff_route_audit:['after insert on ai_handoff_routes','insert into tenant_audit_events']
+});
+export function checkHandoffRouteTriggers(records){
+ const rows=new Map(records.map(r=>[r.name,String(r.sql||'').toLowerCase().replace(/\s+/g,' ')]));
+ for(const [name,parts] of Object.entries(REQUIRED_HANDOFF_ROUTE_TRIGGERS))if(parts.some(p=>!rows.get(name)?.includes(p)))throw Error('Handoff route trigger missing or invalid: '+name);
+}
 export const REQUIRED_EXTERNAL_CRM_TRIGGERS=Object.freeze({
  trg_external_crm_outbox_lead_insert:Object.freeze(['after insert on leads','external_crm_sync_settings','enabled=1','insert into external_crm_outbox','lead.upsert']),
  trg_external_crm_outbox_lead_update:Object.freeze(['after update of name,mobile_e164','on leads','external_crm_sync_settings','enabled=1','insert into external_crm_outbox','lead.upsert']),
@@ -693,7 +704,8 @@ const recentControlGroups=Object.freeze({
  chargeback_adjustments:['razorpay_chargeback_adjustments'],
  semantic_claims:['ai_semantic_request_claims'],
  gst_irp:['credit_gst_irp_registrations'],
- external_crm_control:['external_crm_connectors']
+ external_crm_control:['external_crm_connectors'],
+ handoff_routes:['ai_handoff_routes']
 });
 const recentControlStates=new Set(['control_recent_release_upgrade','control_gst_document_upgrade','control_billing_reconcile_upgrade','control_chargeback_adjustment_upgrade','control_semantic_irp_upgrade','control_semantic_claim_upgrade','control_gst_irp_upgrade','control_external_crm_connector_upgrade']);
 export function recentReleasePlan(missing,binding){
@@ -739,7 +751,7 @@ export function checkTables(tables, binding, mode) {
     if(binding==='CONTROL_DB'&&exact(['tenant_credit_topups']))return 'control_credit_topup_upgrade';
     if(binding==='CONTROL_DB'){
       const plan=recentReleasePlan(missing,binding);
-      if(plan?.length>1&&(!plan.includes('gst_documents')||plan.includes('gst_irp'))&&
+      if(plan?.length>=1&&(!plan.includes('gst_documents')||plan.includes('gst_irp'))&&
        (!plan.includes('billing_reconcile')||plan.includes('chargeback_adjustments')))return 'control_recent_release_upgrade';
     }
     if(binding==='CONTROL_DB'&&exact(['ai_behavior_reviews','ai_behavior_audio_assets']))return 'control_ai_behavior_voice_upgrade';
@@ -867,6 +879,9 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         if(names.includes('ai_behavior_call_jobs'))checkBehaviorCallJobTriggers(triggers);
         if(names.includes('ai_behavior_followups'))checkBehaviorFollowupTriggers(triggers);
         if(names.includes('external_crm_outbox'))checkExternalCrmTriggers(await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_external_crm_outbox_%'"));
+      }
+      if(binding==='CONTROL_DB'&&names.includes('ai_handoff_routes')){
+        checkHandoffRouteTriggers(await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_handoff_route_%'"));
       }
       if(binding==='CONTROL_DB'&&presentMinuteLedger(names)){
         const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_minute_ledger_%'");

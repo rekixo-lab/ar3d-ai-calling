@@ -151,8 +151,56 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
    lab('Custom call consent reference',consent),lab('Custom call DND reference',dnd),lab('Custom call carrier approval reference',provider),lab('Custom call duration limit',seconds),
    lab('Custom calling review expiry',expiry),node('label',{class:'row'},[attest,'I reviewed this exact public/static script and audio, and verified current purpose-specific consent, DND and provider route authorization for every selected recipient. No private customer data will be spoken.']),review);
  }
+ if(admin||editable)body.append(behaviorHandoffRoutePanel(tenantId,{admin}));
  body.append(status,readinessInfo,jobs,refresh);body.hidden=true;
  card.append(title('Custom AI calling campaigns','h3'),node('p',{class:'note',text:'Use an independently reviewed custom AI with its complete approved audio package. Calls use consent and shared credits. Approved MP3 packages use recorded answers; reviewed G.711 packages use a bounded real-time connection. Extended duration is available only after operator review of actual Worker capacity and an adequate configured query ceiling. Actual provider telephone acceptance still needs verification. Private dynamic records and automatic human transfer remain separate.'}),open,body);
  content.append(card);
 }
+// Independent setup form: no automatic dial, no provider secrets in the UI.
+function behaviorHandoffRoutePanel(tenantId,{admin}){
+ const base='/v1/human/ai-handoff-route',panel=div('card'),body=div('stack'),status=node('p',{class:'note',role:'status',text:'Open staff routing setup.'});
+ let busy=false,state=null;
+ const select=node('select',{class:'field','aria-label':'Handoff staff member'});
+ const number=node('input',{class:'field',type:'tel',maxlength:'13',placeholder:'+91…','aria-label':'Staff business mobile'});
+ const consent=node('input',{class:'field',maxlength:'160','aria-label':'Staff permission evidence'});
+ const provider=node('input',{class:'field',maxlength:'160','aria-label':'Staff transfer carrier approval'});
+ const confirmReview=node('input',{type:'checkbox','aria-label':'Reviewed staff route and billing authorization'});
+ const details=div('stack'),actions=div('stack');
+ async function work(fn){
+  if(busy||!panel.isConnected)return;busy=true;
+  for(const x of panel.querySelectorAll('input,select,button'))x.disabled=true;
+  try{await fn()}catch(e){status.textContent='Staff routing not saved: '+e.message}
+  finally{busy=false;for(const x of panel.querySelectorAll('input,select,button'))x.disabled=false;render()}
+ }
+ async function load(){
+  const r=await api(base+'?tenantId='+encodeURIComponent(tenantId));if(!panel.isConnected)return;
+  state=r;select.replaceChildren(node('option',{value:'',text:'Choose an active company member'}),...r.members.map(m=>node('option',{value:m.id,text:m.email})));
+  select.value='';number.value='';consent.value='';provider.value='';confirmReview.checked=false;
+  status.textContent='Routing only; live transfer is not active.';
+ }
+ function render(){
+  if(!state||!panel.isConnected)return;
+  details.replaceChildren();actions.replaceChildren();const r=state.route;
+  details.append(node('p',{class:'note',text:r?'Route r'+r.revision+' · '+r.state+' · staff ••••'+r.staffLast4+(r.active?' · current review valid':' · not active'):'No staff route configured.'}));
+  if(admin&&r)details.append(node('p',{class:'muted',text:'Reviewed number: '+r.staffNumber+' · Staff permission: '+r.consentReference+(r.providerReference?' · Carrier approval: '+r.providerReference:'')}));
+  actions.append(btn('Save staff routing proposal',()=>work(async()=>{
+   if(!select.value||!number.value.trim()||!consent.value.trim())throw Error('Select staff and enter their business number and actual permission evidence.');
+   await api(base,'POST',{tenantId,action:'propose',expectedRevision:r?.revision??0,staffUserId:select.value,staffNumber:number.value.trim(),consentReference:consent.value.trim()});
+   await load();
+  })));
+  if(admin&&r?.state==='proposed')actions.append(lab('Carrier approval reference',provider),node('label',{class:'row'},[confirmReview,'I checked this exact staff number, permission, carrier transfer route and both call-leg charges.']),btn('Approve staff route for 30 days',()=>work(async()=>{
+   if(!confirmReview.checked||!provider.value.trim())throw Error('Enter the real carrier approval and confirm the review.');
+   await api(base,'POST',{tenantId,action:'approve',expectedRevision:r.revision,providerReference:provider.value.trim(),expiresAt:Date.now()+30*86400000-60000,confirmReviewed:true});
+   await load();
+  })));
+  if(r&&['proposed','approved'].includes(r.state))actions.append(btn('Revoke staff route',()=>work(async()=>{
+   if(!confirm('Revoke this staff route?'))return;
+   await api(base,'POST',{tenantId,action:'revoke',expectedRevision:r.revision});await load();
+  }),true));
+ }
+ body.append(status,details,lab('Staff member',select),lab('Business mobile (+91)',number),lab('Staff permission evidence',consent),actions);body.hidden=true;
+ panel.append(title('Human handoff routing','h4'),node('p',{class:'muted',text:'Prepare an exact tenant staff destination and have it reviewed. This setup does not start a call or activate live transfer.'}),btn('Open staff routing setup',()=>{body.hidden=false;return work(load)},true),body);
+ return panel;
+}
+
 `;
