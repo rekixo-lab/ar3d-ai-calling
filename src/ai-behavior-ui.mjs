@@ -60,7 +60,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
   status.textContent='Industry draft imported as Custom AI version 1. Independent script and audio approval are still required; no calls enabled.';
   await loadAgents();if(!connected())return;await loadVersion(r.version.id,1);
  }),true);
- const save=btn('Save custom behavior version' const save=btn('Save custom behavior version',()=>work(async()=>{
+ const save=btn('Save custom behavior version',()=>work(async()=>{
   if(!hasEditor||readOnly())return;
   const config=collect(),id=activeId,baseRevision=latestRevision;
   const response=id?await api(endpoint+'/'+encodeURIComponent(id),'PATCH',{tenantId,baseRevision,config}):await api(endpoint,'POST',{tenantId,config});
@@ -306,7 +306,7 @@ function customBehaviorPanel(tenantId,content,companyName='',{admin=true}={}){
  editor.append(div('formrow',lab('Custom behavior version',history),copy),historyNote,form,save,preview,openVoice,voiceBox);
  card.append(div('formrow',lab('Saved custom agents',list),create,refresh),
   div('card',title('Import Multi-Industry AI draft','h4'),node('p',{class:'muted',text:'Bring safe Real Estate or School drafts into the independently reviewed Custom AI lifecycle. Regulated notices remain on their dedicated verified-notice path.'}),
-   div('formrow',loadIndustryDrafts,lab('Industry draft',industryDrafts),importIndustryDraft),industryImportStatus),status,editor); card.append(div('formrow',lab('Saved custom agents',list),create,refresh),status,editor);
+   div('formrow',loadIndustryDrafts,lab('Industry draft',industryDrafts),importIndustryDraft),industryImportStatus),status,editor);
  syncControls();work(loadAgents);
 }
 `;
