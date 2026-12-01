@@ -67,4 +67,4 @@ A green scheduled run means the two encrypted D1 exports passed the isolated pai
 
 It does **not** mean that production has been restored. A live disaster recovery operation still requires an authorized operator, a separate incident/change approval, a fresh pre-restore backup, a tenant/receipt reconciliation and an explicit restore plan. The workflow deliberately has no production restore command.
 
-If required secrets are absent, the scheduled workflow reports that the private vault is not configured and skips the backup. It does not invent credentials, fall back to a public location, or store plaintext exports in GitHub artifacts.
+If required secrets are absent, the scheduled workflow fails explicitly so a skipped backup cannot appear successful. Both backup and restore reject the live recordings bucket as the backup vault. The daily restore drill also checks the authenticated manifest timestamp and rejects stale or future-dated backups. It does not invent credentials, fall back to a public location, or store plaintext exports in GitHub artifacts.

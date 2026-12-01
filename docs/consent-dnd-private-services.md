@@ -85,3 +85,16 @@ Useful references:
 - TRAI UCC / NCPR guidance: https://www.trai.gov.in/faqcategory/unsolicited-commercial-communicationsucc
 
 No outbound calling gate should be bypassed to make a deployment appear green.
+
+## Deployable private relay code
+
+The dedicated Worker entry points and private Wrangler configurations now implement the internal contracts above. They relay only an exact, fresh, independently returned proof from an account-approved HTTPS authority adapter. They do not read CRM evidence, manufacture clearance, make calls, or assume that Plivo's messaging DND feature supports voice. The authority adapters must implement the normalized request and response contracts above using the actual approved registrar or access-provider API.
+
+Each private Worker requires its own three secrets: AUTHORITY_URL (the exact approved HTTPS check endpoint), AUTHORITY_TOKEN (a dedicated bearer credential), and AUTHORITY_APPROVAL_REF (the operator's independently reviewed provider approval reference). Do not enter a dummy endpoint or approval, reuse credentials across authorities, or commit secrets. Missing, malformed, denied, stale and redirected responses fail closed.
+
+After the actual source integrations have been independently verified, deploy only the two production Workers using their dedicated configuration files:
+
+    npx --yes wrangler@4.169.0 deploy --config deploy/private-consent.jsonc --secrets-file /private/path/consent-secrets.json
+    npx --yes wrangler@4.169.0 deploy --config deploy/private-dnd.jsonc --secrets-file /private/path/dnd-secrets.json
+
+The JSON files must contain the three secret keys described above and must remain outside the repository. No public or version URLs are enabled. Do not deploy an unverified source simply to pass the existence preflight. Check both Workers and provider acceptance before leaving the readiness flags enabled. Provider-specific credential/response mapping remains dependent on the actual authorized authority API contract.
