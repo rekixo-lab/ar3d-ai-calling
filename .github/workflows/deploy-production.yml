@@ -480,7 +480,7 @@ jobs:
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0029_super_admin_team.sql
       - name: Install grounded natural voice reply request and usage bounds
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.operation == 'initialize' || inputs.operation == 'deploy'))
-        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0056_ai_grounded_voice_replies.sql
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0058_ai_grounded_voice_replies.sql
       - name: Verify post-initialization schema before proceeding
         if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: node scripts/main-cloudflare.mjs ready
