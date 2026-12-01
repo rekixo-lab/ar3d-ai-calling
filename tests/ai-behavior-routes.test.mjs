@@ -108,3 +108,49 @@ test('client administrator drafts and rehearses without gaining review, provider
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM tenant_minute_holds').get().n,0);
  }finally{f.close()}
 });
+
+
+test('safe Real Estate and School industry drafts import into immutable reviewed Custom AI lifecycle without activation',async()=>{
+ const f=fixture();
+ try{
+  const client=await newSession(f.env.CONTROL_DB,'client'),admin=await newSession(f.env.CONTROL_DB,'admin');
+  const industry='/v1/human/ai-flows',importPath=endpoint+'/import-industry';
+  const property={templateId:'property_enquiry_v1',name:'Property Assistant',mode:'interactive',language:'hi-en',
+   greeting:'नमस्ते, मैं आपकी प्रॉपर्टी टीम की AI सहायक हूँ।',questions:['आप किस प्रकार की प्रॉपर्टी देख रहे हैं?','आपका बजट कितना है?'],
+   closing:'धन्यवाद। हमारी टीम आपसे संपर्क करेगी।'};
+  const created=await ok(await call(f,client,industry,'POST',{tenantId:tid,config:property}),201);
+  const imported=await ok(await call(f,client,importPath,'POST',{tenantId:tid,industryDraftId:created.draft.id,confirmImport:true}),201);
+  assert.equal(imported.imported,true);
+  assert.equal(imported.source.templateId,'property_enquiry_v1');
+  assert.equal(imported.version.config.category,'Real Estate');
+  assert.equal(imported.version.config.questions.length,2);
+  assert.equal(imported.lifecycle.draft,true);
+  assert.equal(imported.version.callable,false);
+  assert.equal(imported.version.published,false);
+  const saved=await ok(await call(f,client,endpoint+'/'+imported.version.id+'?tenantId='+tid),200);
+  assert.equal(saved.version.revision,1);
+  assert.equal(saved.version.config.name,'Property Assistant');
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_reviews').get().n,0);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_audio_assets').get().n,0);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots').get().n,0);
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM calling_jobs').get().n,0);
+
+  const school={templateId:'school_admission_v1',name:'Admission Assistant',mode:'hybrid',language:'hi',
+   greeting:'नमस्ते, स्कूल में प्रवेश की जानकारी के लिए धन्यवाद।',questions:['किस कक्षा में प्रवेश चाहिए?'],
+   closing:'धन्यवाद।'};
+  const schoolDraft=await ok(await call(f,admin,industry,'POST',{tenantId:tid,config:school}),201);
+  const schoolImport=await ok(await call(f,admin,importPath,'POST',{tenantId:tid,industryDraftId:schoolDraft.draft.id,confirmImport:true}),201);
+  assert.equal(schoolImport.sourceModeAdjusted,true);
+  assert.equal(schoolImport.version.config.mode,'interactive');
+  assert.equal(schoolImport.version.callable,false);
+
+  const finance={templateId:'finance_due_notice_v1',name:'Finance Notice',mode:'announcement',language:'hi',
+   greeting:'नमस्ते, यह एक सामान्य सूचना है।',questions:[],closing:'धन्यवाद।'};
+  const regulated=await ok(await call(f,admin,industry,'POST',{tenantId:tid,config:finance}),201);
+  const rejected=await call(f,admin,importPath,'POST',{tenantId:tid,industryDraftId:regulated.draft.id,confirmImport:true});
+  assert.equal(rejected.status,409);
+  assert.equal((await rejected.json()).error,'industry_template_requires_verified_notice_path');
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_versions').get().n,2);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM calling_agent_publications').get().n,0);
+ }finally{f.close()}
+});
