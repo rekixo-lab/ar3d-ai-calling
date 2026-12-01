@@ -152,7 +152,7 @@ export async function dispatchFundedIndustryJob(baseEnv,{tenantId:tid,jobId:id,n
     .bind(iso(ts),tid,id,sessionId,end,end,end,tid,tid,cfg.maxPerCompany,cfg.maxConcurrent).run();
    return change.meta.changes===1;
   };
-  const result=await submitScriptedPhone(c,config,sessionId,p.scope.destination,r.max_seconds,fetcher,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,consentBinding:env.CALLING_CONSENT_SERVICE,tenantId:tid,leadId:p.scope.leadId,purpose:'school_admission',consentReference:p.scope.consentReference},beforeSubmit});
+  const result=await submitScriptedPhone(c,config,sessionId,p.scope.destination,r.max_seconds,fetcher,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,crmDb:db,tenantId:tid,leadId:p.scope.leadId,purpose:'school_admission',consentReference:p.scope.consentReference},beforeSubmit});
   const latest=await load(db,tid,id);
   if(!latest||latest.session_id!==sessionId)return state('locked');
   if(result==='submitted')return state(await transition(db,latest,'posting','submitted',clock())?'submitted':'locked');
