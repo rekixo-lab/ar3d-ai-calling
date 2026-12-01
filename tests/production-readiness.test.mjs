@@ -29,3 +29,16 @@ test('missing or duplicated production identities prevent remote access',async()
  assert.equal(calls,0);
  assert.ok(rows.some(r=>r.name==='Cloudflare identity formats'&&r.status==='invalid or missing'));
 });
+
+test('backup credential reuse is detected even with incomplete configuration and values are not emitted',async()=>{
+ const {backupCredentialReuse,backupKeyValid}=await import('../scripts/backup-configuration.mjs');
+ const env={...valid,AR3D_CALLING_R2_ACCESS_KEY_ID:'synthetic-id',AR3D_BACKUP_R2_ACCESS_KEY_ID:'synthetic-id'};
+ assert.equal(backupCredentialReuse(env),true);
+ assert.equal(backupCredentialReuse({AR3D_BACKUP_R2_SECRET_ACCESS_KEY:'synthetic-secret',AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY:'synthetic-secret'}),true);
+ assert.equal(backupCredentialReuse({AR3D_CALLING_R2_ACCESS_KEY_ID:'one',AR3D_BACKUP_R2_ACCESS_KEY_ID:'two',AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID:'three'}),false);
+ const rows=configurationInventory(env);
+ assert.equal(rows.find(r=>r.name==='Independent R2 backup credentials').status,'invalid or reused');
+ assert.ok(!renderReadiness(rows).includes('synthetic-id'));
+ assert.equal(backupKeyValid(Buffer.alloc(32,1).toString('base64')),true);
+ assert.equal(backupKeyValid('invalid'),false);
+});

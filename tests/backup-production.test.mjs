@@ -106,3 +106,23 @@ test('missing backup configuration fails visibly and both workflows reject the l
  assert.ok(!backup.includes('ready=false'));
  for(const workflow of [backup,restore])assert.ok(workflow.includes('[ "$AR3D_BACKUP_R2_BUCKET" = ar3d-calling-recordings ]'));
 });
+
+test('downloaded authenticated empty R2 snapshot can be restored without accepting missing nonempty objects',async()=>{
+ const f=fixture();try{
+  rmSync(join(f.objects,'encrypted-object-1'));rmSync(join(f.objects,'nested-encrypted-object'));
+  await prepare(f);await createBackupBundle({workDirectory:f.work,bundleDirectory:f.bundle,key:f.key,verifyPair:evidence});
+  const objects=join(f.bundle,'r2-'+'a'.repeat(32),'objects');
+  rmSync(objects,{recursive:true});
+  await assert.rejects(()=>verifyBackupBundle({bundleDirectory:f.bundle,key:f.key,verifyPair:evidence}),/r2_snapshot_layout_invalid/);
+  const result=await verifyBackupBundle({bundleDirectory:f.bundle,key:f.key,verifyPair:evidence,materializeEmptyObjects:true});
+  assert.equal(result.r2Objects,0);assert.equal(result.restoreVerified,true);
+  rmSync(objects,{recursive:true});
+  writeFileSync(join(f.bundle,'r2-'+'a'.repeat(32),'archive.hmac'),'0'.repeat(64),{mode:0o600});
+  await assert.rejects(()=>verifyBackupBundle({bundleDirectory:f.bundle,key:f.key,verifyPair:evidence,materializeEmptyObjects:true}),/backup_r2_authentication_failed/);
+ }finally{f.cleanup()}
+ const g=fixture();try{
+  await prepare(g);await createBackupBundle({workDirectory:g.work,bundleDirectory:g.bundle,key:g.key,verifyPair:evidence});
+  rmSync(join(g.bundle,'r2-'+'a'.repeat(32),'objects'),{recursive:true});
+  await assert.rejects(()=>verifyBackupBundle({bundleDirectory:g.bundle,key:g.key,verifyPair:evidence,materializeEmptyObjects:true}),/r2_snapshot_layout_invalid/);
+ }finally{g.cleanup()}
+});
