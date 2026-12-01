@@ -6,7 +6,7 @@ function industryNoticePanel(tenantId,content,{admin=false,editable=false}={}){
  const card=div('card',title('Appointment, Finance, Banking & Insurance calls','h3'),
   node('p',{class:'note',text:'Start independently reviewed, consented notices. Private information requires a current authenticated recipient proof and approved data service. General notices never speak private data.'}));
  const body=div('stack'),status=node('p',{class:'muted',role:'status'}),setup=div('stack'),jobs=div('stack'),leads=div('stack'),snapshot=node('select',{class:'field','aria-label':'Reviewed announcement version'});
- const search=input('noticeLeadSearch','search','Find existing CRM contacts'),consent=input('noticeConsentRef','text','Consent evidence reference'),dnd=input('noticeDndRef','text','DND check reference'),provider=input('noticeProviderRef','text','Carrier authorization reference'),privateRef=input('noticePrivateRef','text','Private speech authorization reference');
+ const search=input('noticeLeadSearch','search','Find existing CRM contacts'),dnd=input('noticeDndRef','text','DND check reference'),provider=input('noticeProviderRef','text','Carrier authorization reference'),privateRef=input('noticePrivateRef','text','Private speech authorization reference');
  const delivery=node('select',{class:'field','aria-label':'Notice delivery mode'},[node('option',{value:'general',text:'General notice (no private fields)'}),node('option',{value:'verified',text:'Verified customer-specific notice'})]);
  const expiry=input('noticeExpiry','datetime-local','Review expiry');
  let offset=0,seq=0,busy=false,ready=false,privateReady=false,selectedLeads=new Set(),selectedJobs=new Set();
@@ -56,13 +56,13 @@ function industryNoticePanel(tenantId,content,{admin=false,editable=false}={}){
   for(const field of [consent,dnd,provider,privateRef])field.maxLength=160;search.maxLength=80;
   const date=new Date(Date.now()+86400000);expiry.value=new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
   const review=btn('Review selected recipients',()=>work(async()=>{
-   if(!snapshot.value||!selectedLeads.size||!consent.value.trim()||!dnd.value.trim()||provider.value.trim().length<10)throw Error('Select a snapshot, recipients and reviewed evidence references.');
+   if(!snapshot.value||!selectedLeads.size||!dnd.value.trim()||provider.value.trim().length<10)throw Error('Select a snapshot, recipients with approved first-party consent claims, and current DND/provider references.');
    if(delivery.value==='verified'&&!privateReady)throw Error('Private notice connectors and approval required.');
    const time=Date.parse(expiry.value);if(!Number.isFinite(time))throw Error('Enter review expiry.');
    if(!confirm('Confirm the exact recipients have current purpose-specific consent, DND clearance and provider authorization. This only reviews jobs, not starts calls.'))return;
-   const r=await api(base,'POST',{tenantId,action:'review',snapshotId:snapshot.value,leadIds:[...selectedLeads],consentReference:consent.value.trim(),dndReference:dnd.value.trim(),providerReference:provider.value.trim(),privateSpeechReference:delivery.value==='verified'?privateRef.value.trim():null,deliveryMode:delivery.value,reviewExpiresAt:time,confirmReviewedRecipients:true});notice(r.reviewed+' recipients reviewed.');offset=0;await load();
+   const r=await api(base,'POST',{tenantId,action:'review',snapshotId:snapshot.value,leadIds:[...selectedLeads],dndReference:dnd.value.trim(),providerReference:provider.value.trim(),privateSpeechReference:delivery.value==='verified'?privateRef.value.trim():null,deliveryMode:delivery.value,reviewExpiresAt:time,confirmReviewedRecipients:true});notice(r.reviewed+' recipients reviewed.');offset=0;await load();
   }));
-  body.append(lab('Reviewed announcement version',snapshot),lab('Delivery mode',delivery),lab('Find eligible contacts',search),btn('Search contacts',()=>work(load),true),leads,lab('Consent evidence',consent),lab('DND evidence',dnd),lab('Provider authorization',provider),lab('Private speech authorization (verified mode only)',privateRef),lab('Review expires',expiry),review);
+  body.append(lab('Reviewed announcement version',snapshot),lab('Delivery mode',delivery),lab('Find eligible contacts',search),btn('Search contacts',()=>work(load),true),leads,node('p',{class:'muted',text:'Consent references are sourced from each recipient’s approved first-party claim for the notice purpose. Review the claims before selecting recipients.'}),lab('DND evidence',dnd),lab('Provider authorization',provider),lab('Private speech authorization (verified mode only)',privateRef),lab('Review expires',expiry),review);
  }
  body.append(status,setup,jobs,btn('Refresh announcements',()=>work(load),true));body.hidden=true;
  card.append(btn('Open announcement calling',()=>work(async()=>{body.hidden=false;await load()}),true),body);content.append(card);
@@ -106,24 +106,23 @@ function industryCampaignPanel(tenantId,content,{admin=false,editable=false}={})
      item.append(lab('Reason for revocation',reason),revoke);
     }
     if(admin&&!['suppressed_or_missing','unsupported_destination'].includes(x.status)){
-     const consent=input('industryConsent-'+x.leadId,'text','School consent evidence reference');consent.maxLength=160;
      const dnd=input('industryDnd-'+x.leadId,'text','DND clearance reference');dnd.maxLength=160;
      const expiry=input('industryExpiry-'+x.leadId,'datetime-local','Permission expires');
      const ack=node('input',{type:'checkbox'});
      const review=btn('Record School recipient clearance',async()=>{
       if(!active(id,stamp))return;
       const expiryMs=new Date(expiry.value).getTime();
-      if(!ack.checked||consent.value.trim().length<4||dnd.value.trim().length<4||!Number.isFinite(expiryMs))
-       return asError(Error('Review guardian permission and DND evidence, then enter expiry.'));
+      if(!ack.checked||dnd.value.trim().length<4||!Number.isFinite(expiryMs))
+       return asError(Error('Approve the guardian’s first-party School Admission consent claim, review DND evidence, and enter expiry.'));
       review.disabled=true;
       try{
        await api(base+'/'+encodeURIComponent(id)+'/review','POST',{tenantId,leadId:x.leadId,baseRevision:x.revision,decision:'cleared',
-        consentReference:consent.value.trim(),dndReference:dnd.value.trim(),expiresAt:new Date(expiryMs).toISOString(),
+        dndReference:dnd.value.trim(),expiresAt:new Date(expiryMs).toISOString(),
         reviewTarget:x.reviewTarget,acknowledgeGuardianAndPurpose:true});
        if(active(id,stamp))await loadRecipients();
       }catch(e){asError(e)}finally{review.disabled=false}
      });
-     item.append(lab('School consent reference',consent),lab('DND evidence reference',dnd),lab('Expires at',expiry),
+     item.append(node('p',{class:'muted',text:'Consent is taken automatically from the approved School Admission claim for this guardian.'}),lab('DND evidence reference',dnd),lab('Expires at',expiry),
       node('label',{class:'row'},[ack,'I verified guardian permission for this School purpose, exact recipient, and DND clearance.']),review);
     }
    }
