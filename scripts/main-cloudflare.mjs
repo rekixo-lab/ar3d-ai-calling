@@ -367,7 +367,7 @@ export function checkGstIrpTriggers(records){
  for(const [name,parts] of Object.entries(REQUIRED_GST_IRP_TRIGGERS))if(parts.some(part=>!map.get(name)?.includes(part)))throw Error('GST IRP safety trigger missing: '+name);
 }
 export const REQUIRED_SEMANTIC_CLAIM_TRIGGERS=Object.freeze({
- trg_ai_semantic_claim_insert:['before insert on ai_semantic_request_claims','new.tenant_id','new.session_id','new.turn','>=1000','>=20','>=40',
+ trg_ai_semantic_claim_insert:['before insert on ai_semantic_request_claims','new.tenant_id','new.session_id','new.turn','>=1000','>=20','>=40','new.created_at-30000',
   "json_extract(s.survey_json,'$.phonemeta.mode')='ai_behavior_call_v1'",
   "json_extract(s.survey_json,'$.phonemeta.streamstate')='claimed'","s.phase='question'",'raise(abort'],
  trg_ai_semantic_claim_update:['before update on ai_semantic_request_claims','raise(abort'],
