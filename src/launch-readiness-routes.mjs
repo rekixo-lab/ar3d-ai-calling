@@ -42,7 +42,8 @@ export function buildPlivoReadinessSnapshot(env){
   env?.AR3D_CAMPAIGN_SARVAM_DISCLOSURE==='approved'&&
   ((env?.AR3D_FUNDED_CAMPAIGN_DISPATCH==='approved'||resolvedFunding(env)?.source==='manual_balance')&&fundingCap(env)!==null&&moneyBudgetConfig(env)!==null);
  const engineering=[
-  {id:'open_conversation',ready:true,label:'Grounded natural-language voice replies from approved public FAQs are implemented. Unrestricted world-knowledge generation is intentionally unsupported.'},
+  {id:'grounded_voice_replies',ready:true,label:'Grounded natural-language voice replies from approved public FAQs are implemented; model and speech funding readiness is reported separately.'},
+  {id:'open_conversation',ready:false,label:'Unrestricted world-knowledge conversation is intentionally unsupported; answers remain limited to reviewed public FAQs.'},
   {id:'provider_dnd',ready:typeof env?.CALLING_DND_SERVICE?.fetch==='function',label:'Private carrier suppression connector configured; each commercial call requires a fresh matching decision'},
   {id:'privacy_disaster_recovery',ready:false,label:'Current paired-schema and cross-database restore verification is implemented; production PII deletion, backup scheduling and a real restore drill are not signed off'},
   {id:'billing',ready:false,label:'Razorpay hosted payments, monthly renewals, immutable credit allocation, processed-refund recovery and GST document register are implemented. Live merchant settlement, chargeback reconciliation, funding and accepted call costs still require verification.'}
