@@ -100,7 +100,12 @@ test('reviewed general notice shares wallet, submits once, handles signed consen
   const consent=await handleScriptedPhoneCallback(signed('notice-consent',{Digits:'1'}),f.env,{now:now+4000});assert.match(await consent.text(),/<Speak/);
   const repeat=await handleScriptedPhoneCallback(signed('notice-consent',{Digits:'1'}),f.env,{now:now+5000});assert.doesNotMatch(await repeat.text(),/<Speak/);
   const ended=await handleScriptedPhoneCallback(signed('hangup',{Duration:'35'}),f.env,{now:now+40000});assert.equal(ended.status,204);
-  const settled=await recoverNoticeJob(f.env,{...scope,now:now+110000,fetcher:async()=>Response.json({call_uuid:call,call_direction:'outbound',from_number:(caller.startsWith('+')?caller.slice(1):caller),to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'})});
+  const settled=await recoverNoticeJob(f.env,{...scope,now:now+110000,fetcher:async()=>{
+   const sessionCaller=f.c.db.prepare('SELECT caller FROM scripted_phone_pilots WHERE id=?').get(j.session_id)?.caller||f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+   return Response.json({call_uuid:call,call_direction:'outbound',
+    from_number:sessionCaller.startsWith('+')?sessionCaller.slice(1):sessionCaller,
+    to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'});
+  }});
   assert.equal(settled.state,'settled',JSON.stringify(settled));
   const {readAllCallingReport}=await import('../src/operations-report-routes.mjs');
   const report=await readAllCallingReport(f.env.CRM_DB,tid,{queued:0,reserved:0,submitted:0,completed:0,failed:0,blocked:0,unknown:0});
