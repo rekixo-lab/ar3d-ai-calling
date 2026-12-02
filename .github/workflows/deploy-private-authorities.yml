@@ -8,7 +8,6 @@ on:
         required: true
         type: choice
         options:
-          - calling-authorities
           - notice-issuers
           - gst-irp
           - all
@@ -52,8 +51,6 @@ jobs:
       - name: Validate every selected private Worker configuration and secret
         env:
           SELECTED_GROUP: ${{ inputs.services }}
-          AR3D_PRIVATE_CONSENT_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_CONSENT_SECRETS_JSON }}
-          AR3D_PRIVATE_DND_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_DND_SECRETS_JSON }}
           AR3D_PRIVATE_NOTICE_RECORD_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_NOTICE_RECORD_SECRETS_JSON }}
           AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON }}
           AR3D_PRIVATE_GST_IRP_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_GST_IRP_SECRETS_JSON }}
@@ -74,7 +71,7 @@ jobs:
           PRIVATE_DIR="$RUNNER_TEMP/ar3d-private-authority-deploy"
           while IFS= read -r kind; do
             case "$kind" in
-              consent|dnd|notice-record|notice-identity|gst-irp) ;;
+              notice-record|notice-identity|gst-irp) ;;
               *) exit 1 ;;
             esac
             if ! npx --yes wrangler@4.169.0 deploy --config "deploy/private-$kind.jsonc" --secrets-file "$PRIVATE_DIR/$kind.json" >"$PRIVATE_DIR/deploy.log" 2>&1; then
