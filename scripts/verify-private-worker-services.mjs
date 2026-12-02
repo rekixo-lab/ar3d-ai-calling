@@ -103,7 +103,7 @@ if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
   if(allowMissing&&result.missing.length){
    const overrides=privateServiceReadinessOverrides(result.missing,process.env);
    if(Object.keys(overrides).length&&!process.env.GITHUB_ENV)throw Error('private_worker_readiness_output_unavailable');
-   for(const [name,value] of Object.entries(overrides))appendFileSync(process.env.GITHUB_ENV,name+'='+value+'\\n',{encoding:'utf8',mode:0o600});
+   for(const [name,value] of Object.entries(overrides))appendFileSync(process.env.GITHUB_ENV,name+'='+value+'\n',{encoding:'utf8',mode:0o600});
    console.log('Missing private Workers:',result.missing.join(', '));
    console.log('Dependent commercial dispatch lanes disabled for this release.');
   }
