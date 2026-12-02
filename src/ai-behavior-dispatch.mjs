@@ -13,12 +13,12 @@ import {readVerifiedPlivoCdr} from './plivo-verified-cdr.mjs';
 const state=s=>({state:s});
 const clockFrom=now=>{const start=Date.now();return ()=>now+Math.max(0,Date.now()-start)};
 const enabled=behaviorCallsEnabled;
-export async function behaviorDispatchReadiness(baseEnv,{now=Date.now()}={}){
+export async function behaviorDispatchReadiness(baseEnv,{now=Date.now(),purposeCode=null}={}){
  const blocked=reason=>({ready:null,reason,windowOpen:inCallingWindow(now)});
  try{
   if(!baseEnv?.CONTROL_DB?.prepare||!baseEnv?.CRM_DB?.prepare)return blocked('first_party_calling_database_required');
   if(!enabled(baseEnv))return blocked('custom_call_configuration_required');
-  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env,{communicationType:behaviorCommunicationType(env,null)});
+  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env,{communicationType:behaviorCommunicationType(env,purposeCode)});
   if(!config)return blocked('carrier_approval_required');
   if(!fundedDispatchApproved(env))return blocked('funding_setup_required');
   if(!automaticMinuteSettlementApproved(env))return blocked('settlement_setup_required');
@@ -94,9 +94,7 @@ export async function dispatchBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Dat
  if(!j||j.state!=='funded')return state('release_unavailable');
  const ready=await behaviorDispatchReadiness(baseEnv,{now,purposeCode:j.purpose_code});
  if(!ready?.ready?.windowOpen)return state('not_ready');
- const {env}=ready.ready,db=env.CRM_DB,c=env.CONTROL_DB,clock=clockFrom(now);
- const config=await approvedCampaignPhone(env,{communicationType:behaviorCommunicationType(env,j.purpose_code)});
- if(!config)return state('provider_or_funding_unavailable');
+ const {env,config}=ready.ready,db=env.CRM_DB,c=env.CONTROL_DB,clock=clockFrom(now);
  j=await behaviorJob(db,tid,id);
  if(!j||j.state!=='funded')return state('release_unavailable');
  let approved;try{approved=await currentBehaviorJob(env,j,now,{hold:true,latest:true,pack:true})}catch{}
