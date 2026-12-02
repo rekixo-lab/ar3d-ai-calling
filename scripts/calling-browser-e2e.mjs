@@ -230,8 +230,8 @@ try{
  await page.screenshot({path:'artifacts/calling-customers-'+viewport.width+'.png',fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  const file=page.locator('input[type=file]');await file.setInputFiles({name:'customers.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Mobile\r\nFictional buyer,9000000001\r\n')});
- await page.getByRole('button',{name:'Validate & Preview',exact:true}).click();await page.getByText(/1 valid rows; 1 existing in CRM/).waitFor();
- await page.getByRole('button',{name:'Save customers only',exact:true}).click();await page.getByText('Import finished: 0 new, 1 duplicates. No calls placed.',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Validate & Preview',exact:true}).click();await page.getByText(/1 valid rows; 1 existing; /).waitFor();
+ await page.getByRole('button',{name:'Save customers only',exact:true}).click();await page.getByText('Import finished: 0 new, 1 duplicates, 0 consent claims pending review, 0 Do Not Call entries blocked. No calls placed.',{exact:true}).waitFor();
  await page.locator('input[type=file]').setInputFiles({name:'campaign.csv',mimeType:'text/csv',
   buffer:Buffer.from('Name,Mobile\r\nUploaded buyer,9000000005\r\n')});
  await page.getByRole('button',{name:'Validate & Preview',exact:true}).click();
