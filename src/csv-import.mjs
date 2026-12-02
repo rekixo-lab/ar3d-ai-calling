@@ -132,7 +132,7 @@ function purposeCode(raw,line){
   return value;
 }
 export const IMPORT_FIELDS=Object.freeze(Object.keys(HEADERS));
-export function parseLeadCsv(csv,{columnMap,headersOnly=false}={}){
+export function parseLeadCsv(csv,{columnMap,headersOnly=false,requireFirstPartyFields=false}={}){
   const rows=csvCells(csv),rawHead=rows.shift(),head=rawHead.map(normalizeHeader);
   if(headersOnly){
     if(rows.some(row=>row.length!==head.length))throw Error('CSV column count mismatch');
@@ -155,6 +155,8 @@ export function parseLeadCsv(csv,{columnMap,headersOnly=false}={}){
   }
   if(positions.name<0)throw Error('Missing Name column');
   if(positions.mobile<0)throw Error('Missing Mobile Number column');
+  if(requireFirstPartyFields&&positions.leadSource<0)throw Error('Missing Lead Source column');
+  if(requireFirstPartyFields&&positions.consentDeclared<0)throw Error('Missing Consent Declared column');
   const seen=new Set();const parsed=[];
   for(let i=0;i<rows.length;i++){
     const cells=rows[i],line=i+2;
@@ -168,6 +170,8 @@ export function parseLeadCsv(csv,{columnMap,headersOnly=false}={}){
     const plotSize=get('plotSize'),customerSegment=parseSegment(get('customerSegment'),line);
     const visitDatePreference=parseVisitDate(get('visitDate'),line);
     const leadSource=get('leadSource'),sourceReference=get('sourceReference');
+    if(requireFirstPartyFields&&!leadSource)throw Error('CSV row '+line+': Lead Source is required');
+    if(requireFirstPartyFields&&!get('consentDeclared'))throw Error('CSV row '+line+': Consent Declared is required; use Yes, No or Unknown');
     const enquiryDate=parseVisitDate(get('enquiryDate'),line);
     const consentDeclared=yesNo(get('consentDeclared'),line,'consent declaration');
     const consentTypeValue=consentType(get('consentType'),line);
