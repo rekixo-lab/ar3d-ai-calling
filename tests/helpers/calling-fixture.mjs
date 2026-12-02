@@ -39,6 +39,17 @@ function request(action,data,method='POST'){
  return new Request('https://app.example.invalid/v1/human/calling/'+action+(method==='GET'?'?'+new URLSearchParams(data):''),{method,headers:{Origin:'https://app.example.invalid','Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify(data)}:{})});
 }
 export const route=(f,action,data,user=client,method='POST')=>handleScriptedCallingRequest(request(action,data,method),f.env,user,{now});
+export function seedFirstPartyConsent(f,{leadId=lead,destination=null,purpose='property_information',reference='consent-ref',
+ capturedAt=new Date(now-3600000).toISOString(),expiresAt=until,submittedAt=at,reviewedAt=at,consentType='explicit'}={}){
+ const current=destination||f.r.db.prepare('SELECT mobile_e164 FROM leads WHERE tenant_id=? AND id=?').get(tid,leadId)?.mobile_e164;
+ if(!current)throw Error('synthetic consent fixture lead missing');
+ f.r.db.prepare(`INSERT INTO lead_consent_claims
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+   expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  .run(tid,crypto.randomUUID(),leadId,current,'yes',consentType,purpose,'signed_form',reference,capturedAt,
+   expiresAt,'Signed enquiry form','synthetic-source-'+leadId,'client',submittedAt,'approved',admin.id,reviewedAt);
+}
 export function configureScriptedCampaign(f){
  Object.assign(f.env,{
   AR3D_SCRIPTED_CAMPAIGNS_ENABLED:'enabled',AR3D_FUNDED_CAMPAIGN_DISPATCH:'approved',AR3D_FUNDED_CUMULATIVE_SECONDS:'600000',AR3D_PLIVO_FUNDED_CUMULATIVE_SECONDS:'600000',AR3D_SARVAM_FUNDED_CUMULATIVE_SECONDS:'600000',AR3D_PLIVO_BUDGET_CURRENCY:'USD',AR3D_PLIVO_BUDGET_CEILING_MICROS:'600000000',AR3D_PLIVO_BUDGET_PULSE_MICROS:'10000',AR3D_SARVAM_BUDGET_CURRENCY:'INR',AR3D_SARVAM_BUDGET_CEILING_MICROS:'6000000000',AR3D_SARVAM_BUDGET_PULSE_MICROS:'100000',PLIVO_AUTH_ID:'SYNTHETIC123',
