@@ -476,12 +476,16 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0034_ai_behavior_followups.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0035_external_crm_outbox.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0036_ai_handoff_attempts.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0037_first_party_consent_claims.sql
       - name: Install Super Admin team tables in verified Calling Control
         if: github.event_name == 'push' || inputs.operation == 'initialize' || inputs.operation == 'deploy'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0029_super_admin_team.sql
       - name: Install grounded natural voice reply request and usage bounds
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.operation == 'initialize' || inputs.operation == 'deploy'))
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0058_ai_grounded_voice_replies.sql
+      - name: Install append-only platform-wide Do Not Call registry for new databases
+        if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0059_global_call_suppressions.sql
       - name: Verify post-initialization schema before proceeding
         if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: node scripts/main-cloudflare.mjs ready
