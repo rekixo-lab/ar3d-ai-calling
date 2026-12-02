@@ -107,11 +107,12 @@ test('validates account and two independent D1 IDs', () => {
   assert.equal(credentials.account, 'a'.repeat(32));
   assert.throws(() => getCredentials({...env, CLOUDFLARE_ACCOUNT_ID:env.CONTROL_DB_ID}), /invalid/);
   assert.throws(() => getCredentials({...env, CRM_DB_ID:env.CONTROL_DB_ID}), /invalid/);
-  assert.throws(() => getCredentials({...env, AR3D_PLIVO_CALLER_NUMBER:'+919876543210'}), /080 internal caller/);
-  assert.throws(() => getCredentials({...env, AR3D_PLIVO_CALLER_NUMBER:''}), /080 internal caller/);
+
 });
 test('config binds only main Calling resources and exact approved custom domain', () => {
   const config = makeMainConfig(template,getCredentials(env));
+  assert.throws(()=>makeMainConfig(template,getCredentials(env),'+919876543210'),/Unsafe/);
+  assert.throws(()=>makeMainConfig(template,getCredentials(env),''),/Unsafe/);
   assert.equal(config.name,'ar3d-ai-calling');
   assert.equal(config.workers_dev,true);
   assert.equal(config.d1_databases[0].database_id, env.CONTROL_DB_ID);
