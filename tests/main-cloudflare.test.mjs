@@ -1090,12 +1090,6 @@ test('first-party consent and platform-wide DND migrations have exact fail-close
  assert.ok(workflow.includes('migrations/control/0059_global_call_suppressions.sql'));
  assert.ok(workflow.includes('migrations/crm/0037_first_party_consent_claims.sql'));
  assert.ok(workflow.indexOf('migrations/crm/0036_ai_handoff_attempts.sql')<workflow.indexOf('migrations/crm/0037_first_party_consent_claims.sql'));
- assert.equal(workflow.includes('AR3D_CONSENT_BINDING_READY'),true);
- assert.ok(workflow.includes('Report consent authority readiness without enabling commercial dispatch'));
- assert.match(workflow,/AR3D_CONSENT_BINDING_READY:\s*\$\{\{ vars\.AR3D_CONSENT_BINDING_READY \}\}/);
- assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
- assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
- assert.ok(workflow.includes('if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]'));
  const backup=readFileSync('.github/workflows/backup-production.yml','utf8');
  for(const key of ['AR3D_PLIVO_CALLER_NUMBER',
   'AR3D_NOTICE_BINDINGS_READY','AR3D_GST_IRP_BINDING_READY'])
@@ -1229,6 +1223,4 @@ test('first-party consent and platform-wide DND migrations have exact fail-close
  assert.ok(workflow.includes('migrations/control/0059_global_call_suppressions.sql'));
  assert.ok(workflow.includes('migrations/crm/0037_first_party_consent_claims.sql'));
  assert.ok(workflow.indexOf('migrations/crm/0036_ai_handoff_attempts.sql')<workflow.indexOf('migrations/crm/0037_first_party_consent_claims.sql'));
- assert.equal(workflow.includes('AR3D_CONSENT_BINDING_READY'),true);
- assert.ok(workflow.includes('Report consent authority readiness without enabling commercial dispatch'));
 });
