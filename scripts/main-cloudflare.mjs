@@ -170,6 +170,12 @@ export function getCredentials(input) {
   return credentials;
 }
 
+export function withMainWorkerCaller(template,internalCaller){
+  if(!/^\\+9180\\d{8}$/.test(internalCaller||'')||!template||typeof template!=='object'||
+     !template.vars||typeof template.vars!=='object'||Array.isArray(template.vars))
+    throw Error('invalid_verified_080_caller');
+  return {...template,vars:{...template.vars,AR3D_PLIVO_CALLER_NUMBER:internalCaller}};
+}
 export function makeMainConfig(template, credentials, internalCaller=template?.vars?.AR3D_PLIVO_CALLER_NUMBER) {
   // Lock this Worker to its one explicitly approved custom hostname only.
   // Never accept wildcard routes or another AR3D project's hostname.
