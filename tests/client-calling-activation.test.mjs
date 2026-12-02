@@ -253,7 +253,7 @@ test('default 45-query manual-mode cron dispatches one call and settles one ende
   const env={...f.env,CONTROL_DB:counted(f.env.CONTROL_DB),CRM_DB:counted(f.env.CRM_DB)};
   const result=await handleCallingCron({cron:'* * * * *',scheduledTime:now+121000},env,{
    apiFetch:async(url,options)=>{assert.equal(options.method,'POST');posts++;return Response.json({request_uuid:'synthetic-second-plivo-request'},{status:202})},
-   cdrFetch:async(url,options)=>{assert.equal(options.method,'GET');gets++;return Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER,
+   cdrFetch:async(url,options)=>{assert.equal(options.method,'GET');gets++;return Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER,
     to_number:'+919000000001',billed_duration:60,call_duration:34,total_amount:'0.38'})}
   });
   assert.equal(result.dialed,1,JSON.stringify({result,queries}));
