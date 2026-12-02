@@ -127,6 +127,15 @@ test('downloaded authenticated empty R2 snapshot can be restored without accepti
  }finally{g.cleanup()}
 });
 
+test('backup preflight does not bind optional private calling authorities',()=>{
+ const workflow=readFileSync('.github/workflows/backup-production.yml','utf8');
+ const start=workflow.indexOf('Verify exact production D1 and recordings R2 identities');
+ const end=workflow.indexOf('Export the two verified production D1 databases',start);
+ const step=workflow.slice(start,end);
+ for(const key of ['AR3D_CONSENT_BINDING_READY','AR3D_DND_BINDING_READY','AR3D_NOTICE_BINDINGS_READY','AR3D_GST_IRP_BINDING_READY'])
+  assert.ok(step.includes(key+": 'false'"),key);
+});
+
 test('production backup validates all three R2 credential scopes with read-only bucket listings before D1 export',()=>{
  const workflow=readFileSync('.github/workflows/backup-production.yml','utf8');
  const probe=workflow.indexOf('Verify all three scoped R2 credentials with read-only listings');
