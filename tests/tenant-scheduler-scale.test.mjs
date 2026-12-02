@@ -22,7 +22,7 @@ function seed(f,n,per){
  const R=r.prepare("INSERT INTO calling_runs(tenant_id,id,campaign_id,state,created_by,created_at,updated_at) VALUES(?,?,?,'running','client',?,?)");
  const L=r.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,'Synthetic buyer',?,'excel',?,?)");
  const V=r.prepare("INSERT INTO calling_clearances(tenant_id,lead_id,purpose,consent_reference,dnd_reference,expires_at,reviewed_by,reviewed_at) VALUES(?,?,'property_information','consent-ref','dnd-ref',?,'admin',?)");
- const C=r.prepare("INSERT INTO lead_consent_claims(tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at) VALUES(?,?,?,?,'yes','explicit','property_information','signed_form','consent-ref',?,?,?,?,?,'approved','admin',?)");
+ const C=r.prepare("INSERT INTO lead_consent_claims(tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at) VALUES(?,?,?,?,'yes','explicit','property_information','signed_form','consent-ref',?,?,?,?,?,?,'approved','admin',?)");
  const J=r.prepare("INSERT INTO calling_jobs(tenant_id,id,run_id,lead_id,state,flow_id,created_at,updated_at) VALUES(?,?,?,?,'queued',?,?,?)");
  c.exec('BEGIN');r.exec('BEGIN');
  for(let i=0;i<n;i++){
