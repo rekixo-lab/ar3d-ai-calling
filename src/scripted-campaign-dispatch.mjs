@@ -18,14 +18,20 @@ export const creditOnlyCallingApproved=env=>fundedDispatchApproved(env)&&env.AR3
 export async function scriptedCampaignConfiguration(env){
  env=await resolveFundingEnv(env);
  const carrier=Boolean(await approvedCampaignPhone(env)),funded=fundedDispatchApproved(env);
- const gate=carrier&&funded?await campaignDispatchInterlock(env.CONTROL_DB):{paused:false,providerBlocked:false};
+ const consentAuthorityReady=typeof env.CALLING_CONSENT_SERVICE?.fetch==='function';
+ const dndAuthorityReady=typeof env.CALLING_DND_SERVICE?.fetch==='function';
+ const gate=carrier&&funded&&consentAuthorityReady&&dndAuthorityReady?await campaignDispatchInterlock(env.CONTROL_DB):{paused:false,providerBlocked:false};
  const blocked=gate.paused||gate.providerBlocked;
- const missing=[...(!carrier?['Plivo setup, a completed internal pilot and campaign authorization']:[]),...(!funded?[
+ const missing=[...(!carrier?['Plivo setup, a completed internal pilot and campaign authorization']:[]),
+  ...(!consentAuthorityReady?['Independent consent authority service binding is required']:[]),
+  ...(!dndAuthorityReady?['Carrier DND suppression service binding is required']:[]),...(!funded?[
   resolvedFunding(env)?.source==='manual_balance'?'Sync both current provider balances on Super Admin Dashboard. Available funds must cover one billing pulse.':
   'Reviewed provider funding setup and dispatch approval are required. Check Super Admin → Credit transactions → Provider funding setup.']:[])];
  if(gate.paused)missing.push('New campaign calls paused by Super Admin');
  if(gate.providerBlocked)missing.push('Provider billing or authentication fault requires Super Admin review');
- return {ready:carrier&&funded&&!blocked,carrierReady:carrier,dispatchPaused:gate.paused,missing,creditOnly:carrier&&!blocked&&creditOnlyCallingApproved(env),
+ return {ready:carrier&&funded&&consentAuthorityReady&&dndAuthorityReady&&!blocked,carrierReady:carrier,
+  consentAuthorityReady,dndAuthorityReady,dispatchPaused:gate.paused,missing,
+  creditOnly:carrier&&consentAuthorityReady&&dndAuthorityReady&&!blocked&&creditOnlyCallingApproved(env),
   funding:{source:resolvedFunding(env).source,status:resolvedFunding(env).status}};
 }
 // A definitive provider rejection is the only automatic no-submission release.
