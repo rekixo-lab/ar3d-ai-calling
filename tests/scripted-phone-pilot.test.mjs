@@ -80,7 +80,7 @@ test('approved campaign phone uses the configured route without external consent
  }finally{f.close()}
 });
 
-test('commercial caller routing requires exact 140, 1601 and 1600 allocations',async()=>{
+test('commercial caller routing requires exact 140, approved 080/1601 service and 1600 allocations',async()=>{
  const f=fixture();try{
   await setup(f);
   const promotional=await approvedCampaignPhone(f.env,{communicationType:'promotional'});
@@ -90,14 +90,24 @@ test('commercial caller routing requires exact 140, 1601 and 1600 allocations',a
   const service=await approvedCampaignPhone(f.env,{communicationType:'service'});
   assert.equal(service.caller,'+911601234567');
   assert.equal(service.serviceCallerSeries,'1601');
+  const serviceCaller=f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+  const serviceSeries=f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES;
+  f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER='+918012345678';
+  f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES='080';
+  const landlineService=await approvedCampaignPhone(f.env,{communicationType:'service'});
+  assert.equal(landlineService.caller,'+918012345678');
+  assert.equal(landlineService.serviceCallerSeries,'080');
+  f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER=serviceCaller;
+  f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES=serviceSeries;
   const bfsi=await approvedCampaignPhone(f.env,{communicationType:'bfsi_service'});
   assert.equal(bfsi.caller,'+911600123456');
   assert.equal(bfsi.regulatorLicense,'synthetic-regulator-license');
 
-  const serviceCaller=f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
-  f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER='+918000000000';
+  f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER='+918112345678';
+  f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES='080';
   assert.equal(await approvedCampaignPhone(f.env,{communicationType:'service'}),null,
-   'a normal 10-digit caller must not pass the 1601 service route');
+   'a malformed 080 caller must not pass the service route');
+  f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES=serviceSeries;
   f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER=serviceCaller;
 
   const bfsiCaller=f.env.AR3D_PLIVO_BFSI_CALLER_NUMBER;
