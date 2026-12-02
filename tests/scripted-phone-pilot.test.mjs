@@ -952,7 +952,7 @@ test('legacy pending suppression preserves signed hangup before completing STOP'
 });
 
 test('commercial POST rechecks scope-bound expiry after final authorization and preserves no-submission evidence',async()=>{
- for(const expiring of ['consent','dnd',null]){
+ for(const expiring of ['consent','authority','dnd',null]){
   const f=fixture();
   const config={authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+918000000000'};
   try{
@@ -974,7 +974,17 @@ test('commercial POST rechecks scope-bound expiry after final authorization and 
     if(sql.includes('FROM leads l'))return {mobile:internalNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
     return null;
    }})}}};
-   let dndCalls=0;
+   let dndCalls=0,consentCalls=0;
+   const consentBinding={async fetch(req){
+    const body=await req.json();
+    let expiresAt=Date.now()+30000;
+    if(expiring==='authority'){
+     if(consentCalls++===0)expires=expiresAt=Date.now()+1000;
+     else expiresAt=expires;
+    }
+    return Response.json({...body,audience:'ar3d_calling_consent',decision:'allowed',
+     evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt});
+   }};
    const binding={async fetch(req){
     const body=await req.json();
     let expiry=Date.now()+30000;
@@ -991,7 +1001,7 @@ test('commercial POST rechecks scope-bound expiry after final authorization and 
    try{
     result=await submitScriptedPhone(control,config,callId,internalNumber,60,async()=>{
      posted++;throw Error('synthetic unknown carrier outcome');
-    },{commercial:true,dnd:{binding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},beforeSubmit:async()=>{
+    },{commercial:true,dnd:{binding,consentBinding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},beforeSubmit:async()=>{
      checked++;
      if(expiring)Date.now=()=>expires;
      return true;
@@ -1020,9 +1030,10 @@ test('commercial POST rechecks platform-wide DND after the final authorization c
   return null;
  }})}}};
  const binding={async fetch(req){return Response.json({...await req.json(),decision:'allowed',expiresAt:Date.now()+30000})}};
+ const consentBinding={async fetch(req){return Response.json({...await req.json(),audience:'ar3d_calling_consent',decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt:Date.now()+30000})}};
  const result=await submitScriptedPhone(control,{authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+918000000000'},
   callId,internalNumber,60,async()=>{posts++;return accepted()},
-  {commercial:true,dnd:{binding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},
+  {commercial:true,dnd:{binding,consentBinding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},
    beforeSubmit:async()=>true});
  assert.equal(globalReads,2);
  assert.equal(posts,0);
