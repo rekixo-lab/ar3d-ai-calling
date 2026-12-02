@@ -34,7 +34,9 @@ test('only a current Super Admin MFA session can approve a valid purpose-specifi
   assert.equal(result.consentApproved,true);
   assert.equal(result.executionAllowed,false);
   assert.equal(f.r.db.prepare('SELECT review_status,reviewed_by FROM lead_consent_claims WHERE tenant_id=? AND id=?').get(tid,claimId).review_status,'approved');
+  assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM crm_audit_events WHERE tenant_id=? AND action='consent_claim.approved' AND target_id=?").get(tid,claimId).n,1);
   assert.equal((await handleFirstPartyConsentAdmin(request(path,'POST',body),f.env,admin,{now})).status,409);
+  assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM crm_audit_events WHERE tenant_id=? AND action='consent_claim.approved' AND target_id=?").get(tid,claimId).n,1);
  }finally{f.close()}
 });
 
