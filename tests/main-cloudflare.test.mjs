@@ -916,13 +916,16 @@ test('production config retains consent, DND and both industry issuer bindings t
  assert.throws(()=>configuredPrivateServices([{binding:'A',service:'same'},{binding:'B',service:'same'}],{}),/Unsafe duplicate/);
 });
 
-test('production publish keeps official carrier DND as a final external gate while consent is first-party',()=>{
+test('production publish requires both independent consent and official carrier DND bindings before remote writes',()=>{
  const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
- const guard=workflow.indexOf('Require official carrier DND binding before production publish');
+ const consentGuard=workflow.indexOf('Require independent consent authority binding before production publish');
+ const dndGuard=workflow.indexOf('Require official carrier DND binding before production publish');
  const plan=workflow.indexOf('Plan isolated main operation; verify both D1 and R2 identities');
- assert.ok(guard>=0&&plan>guard,'carrier DND gate must run before Cloudflare preflight and remote writes');
- assert.doesNotMatch(workflow,/AR3D_CONSENT_BINDING_READY/);
+ assert.ok(consentGuard>=0&&dndGuard>consentGuard&&plan>dndGuard,
+  'consent and carrier DND gates must run before Cloudflare preflight and remote writes');
+ assert.match(workflow,/AR3D_CONSENT_BINDING_READY:\s*\$\{\{ vars\.AR3D_CONSENT_BINDING_READY \}\}/);
  assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
+ assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
  assert.ok(workflow.includes('if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]'));
 });
 
