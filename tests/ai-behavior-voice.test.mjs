@@ -900,7 +900,7 @@ test('grounded live reply consent is explicit and dynamic speech uses the same r
  const p=await behaviorVoicePlan(c);
  assert.equal(p.prompts[0].id,'system_consent');
  assert.match(p.prompts[0].text,/approved public information/);
- assert.match(p.prompts[0].text,/Press 1 to consent or 2 to opt out/);
+ assert.match(p.prompts[0].text,/Press 1 to consent, or press 2 to stop all future AR3D calls to this number on behalf of any company/);
  const voice=p.voice,text='The showroom is at 10 Market Road.';
  const request=sarvamSpeechRequest({text,estimatedMicros:speechEstimateMicros(text,voice.model)},voice);
  assert.equal(request.model,'bulbul:v4-flash');
