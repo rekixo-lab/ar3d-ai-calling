@@ -645,7 +645,7 @@ try{
  f.r.db.prepare(`INSERT INTO lead_consent_claims
   (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
    expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
-  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',NULL,NULL)`)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',NULL,NULL)`)
   .run(tid,'44444444-4444-4444-8444-444444444444',lead,'+919000000001','yes','explicit','property_information',
    'signed_form','browser-consent-reference',new Date(Date.now()-3600000).toISOString(),null,
    'Signed enquiry form','browser-source-001','client',new Date().toISOString());
