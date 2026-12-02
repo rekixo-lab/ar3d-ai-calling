@@ -684,7 +684,7 @@ async function releasedDispatchFixture(){
 }
 const schoolCdr=async(url,opts)=>{
  assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');
- return Response.json({call_uuid:call,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:60,call_duration:40,total_amount:'0.01234'});
+ return Response.json({call_uuid:call,call_direction:'outbound',from_number:'911401234567',to_number:'919000000001',billed_duration:60,call_duration:40,total_amount:'0.01234'});
 };
 test('explicit batch release creates funding and one-use dialing permission atomically; request itself never calls',async()=>{
  const f=await releasedDispatchFixture();try{
