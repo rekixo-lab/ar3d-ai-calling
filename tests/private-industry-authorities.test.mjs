@@ -113,7 +113,6 @@ test('new notice deployments pin active shards and ignore removed secrets preser
 });
 
 test('partial private deployment still detects reused optional authority credentials',()=>{
- const token='synthetic-shared-upstream-token-123456';
  const notice=roleEnv('record');
  const identity=roleEnv('identity');
  const env={
@@ -121,9 +120,9 @@ test('partial private deployment still detects reused optional authority credent
   AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON:JSON.stringify(identity)
  };
  assert.equal(privateDeploymentPlan('notice-issuers',env,now).length,2);
- const reused={...env,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:JSON.stringify({...gstEnv,AUTHORITY_TOKEN:token,AUTHORITY_APPROVAL_UNTIL:stamp})};
- const sameToken={...gstEnv,AUTHORITY_TOKEN:[...notice.NOTICE_AUTHORITIES_JSON.matchAll(/synthetic-record-unique-authority-credential/g)].length? 'synthetic-record-unique-authority-credential':'synthetic-shared-upstream-token-123456'};
- assert.throws(()=>privateDeploymentPlan('notice-issuers',{...env,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:JSON.stringify({...gstEnv,AUTHORITY_TOKEN:'synthetic-record-unique-authority-credential'})},now),/private_service_credential_reuse/);
+ const reusedToken=JSON.parse(notice.NOTICE_AUTHORITIES_JSON)[0].token;
+ const reused={...env,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:JSON.stringify({...gstEnv,AUTHORITY_TOKEN:reusedToken})};
+ assert.throws(()=>privateDeploymentPlan('notice-issuers',reused,now),/private_service_credential_reuse/);
+ // Missing or malformed inactive config does not prevent commissioning an unrelated group.
  assert.equal(privateDeploymentPlan('notice-issuers',{...env,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:'not-configured'},now).length,2);
- assert.equal(typeof sameToken.AUTHORITY_TOKEN,'string');
 });
