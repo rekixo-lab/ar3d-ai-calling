@@ -417,7 +417,7 @@ function dashboard(){
     Promise.resolve(renderers[key]()).catch(err=>{
      if(areas.get(key)!==area)return;
      loaded.delete(key);
-     area.replaceChildren(node('p',{class:'banner err',role:'alert',text:'Could not load this section.'}),
+     area.replaceChildren(node('p',{class:'banner err',role:'alert',text:'Could not load this section ('+String(err?.message||'unknown')+').'}),
       btn('Retry',()=>{area.replaceChildren();openView(key)},true));
     });
    }
@@ -2368,7 +2368,7 @@ async function renderClient(id,content){
   loaded.add(key);
   Promise.resolve(renderers[key](section)).catch(()=>{
    loaded.delete(key);
-   section.replaceChildren(node('p',{class:'banner err',role:'alert',text:'Could not load this section.'}),
+   section.replaceChildren(node('p',{class:'banner err',role:'alert',text:'Could not load this section ('+String(err?.message||'unknown')+').'}),
     btn('Retry',()=>{section.replaceChildren();selectSection(key)},true));
   });
  }
