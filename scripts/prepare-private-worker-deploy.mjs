@@ -3,12 +3,10 @@
 import {readFileSync,writeFileSync,lstatSync,realpathSync,statSync} from 'node:fs';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {authorityConfig} from '../src/private-authority-relay.mjs';
 import {noticeAuthorityRegistry,gstAuthorityConfig,NOTICE_AUTHORITY_SECRET_NAMES,GST_AUTHORITY_SECRET_NAMES} from '../src/private-industry-authorities.mjs';
 const ROOT=realpathSync(fileURLToPath(new URL('..',import.meta.url)));
-export const privateGroups=Object.freeze({'calling-authorities':['consent','dnd'],'notice-issuers':['notice-record','notice-identity'],'gst-irp':['gst-irp'],all:['consent','dnd','notice-record','notice-identity','gst-irp']});
+export const privateGroups=Object.freeze({'notice-issuers':['notice-record','notice-identity'],'gst-irp':['gst-irp'],all:['notice-record','notice-identity','gst-irp']});
 const secretName=kind=>'AR3D_PRIVATE_'+kind.toUpperCase().replaceAll('-','_')+'_SECRETS_JSON';
-const authNames=['AUTHORITY_URL','AUTHORITY_TOKEN','AUTHORITY_APPROVAL_REF'];
 const exactKeys=(o,keys)=>Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 function validValues(v){
  return !!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length>0&&
@@ -20,8 +18,7 @@ export function privateDeploymentSecrets(kind,raw,now=Date.now()){
  try{v=JSON.parse(raw)}catch{throw Error('private_service_credentials_invalid:'+kind)}
  let ok=false;
  if(validValues(v)&&Number.isSafeInteger(now)){
-  if(kind==='consent'||kind==='dnd')ok=exactKeys(v,authNames)&&!!authorityConfig(v);
-  else if(kind==='notice-record'||kind==='notice-identity'){
+  if(kind==='notice-record'||kind==='notice-identity'){
    const registry=noticeAuthorityRegistry(v);
    ok=Object.keys(v).every(k=>NOTICE_AUTHORITY_SECRET_NAMES.includes(k))&&!!registry&&[...registry.values()].every(x=>x.expires>now);
   }else if(kind==='gst-irp'){
