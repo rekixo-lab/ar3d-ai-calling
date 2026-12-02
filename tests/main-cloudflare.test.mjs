@@ -931,6 +931,9 @@ test('production publish requires both independent consent and official carrier 
  assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
  assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
  assert.ok(workflow.includes('if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]'));
+ const backup=readFileSync('.github/workflows/backup-production.yml','utf8');
+ assert.match(backup,/AR3D_PLIVO_CALLER_NUMBER:\s*\$\{\{ vars\.AR3D_PLIVO_CALLER_NUMBER \}\}/);
+ assert.ok(backup.indexOf('AR3D_PLIVO_CALLER_NUMBER:')<backup.indexOf('node scripts/main-cloudflare.mjs preflight'));
 });
 
 test('grounded voice migration is applied before every post-migration ready check',()=>{
