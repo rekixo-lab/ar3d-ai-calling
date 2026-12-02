@@ -120,9 +120,16 @@ export async function behaviorSessionDoc(j,pack){
  return {behavior:{reviewSha256:j.review_sha256,progress:start.state,claimedRecording:null},phoneMeta:{mode:BEHAVIOR_CALL_MODE,dispatchVersion:1,engine:'sarvam',costMeterVersion,...Object.fromEntries(meters.map(k=>[k,0])),...(realtimeBehaviorPack(pack)?{streamState:'ready'}:{})}};
 }
 export const behaviorDeadline=j=>j.max_seconds*1000+25000;
+const behaviorCommercialCaller=env=>{
+ const type=env.AR3D_AI_BEHAVIOR_COMMUNICATION_TYPE||'promotional';
+ if(type==='promotional')return env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER;
+ if(type==='service')return env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+ if(type==='bfsi_service')return env.AR3D_PLIVO_BFSI_CALLER_NUMBER;
+ return null;
+};
 export async function currentBehaviorJob(env,j,now,{hold=false,session=false,latest=false,pack=false}={}){
  if(!j||!behaviorCallsEnabled(env)||j.revoked_at!==null||!j.actor_id||!Number.isSafeInteger(now)||j.review_expires_at<=now||j.release_expires_at<=now||
-  !purposeCode(j.purpose_code)||!callSeconds(j.max_seconds)||j.provider_account_id!==env.PLIVO_AUTH_ID||j.caller!==env.AR3D_PLIVO_CALLER_NUMBER||
+  !purposeCode(j.purpose_code)||!callSeconds(j.max_seconds)||j.provider_account_id!==env.PLIVO_AUTH_ID||j.caller!==behaviorCommercialCaller(env)||
   await behaviorReviewDigest(j)!==j.review_sha256)return null;
  const live=await env.CRM_DB.prepare("SELECT 1 AS ok FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=? AND state=? AND updated_at=? AND revoked_at IS NULL AND "+behaviorEligibility).bind(j.tenant_id,j.id,j.state,j.updated_at).first();
  if(!live)return null;
