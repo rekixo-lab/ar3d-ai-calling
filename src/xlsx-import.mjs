@@ -214,7 +214,7 @@ export async function parseLeadXlsx(bytes,options){
   const rawStrings=await read('xl/sharedStrings.xml',false);
   const strings=rawStrings?partsXml(rawStrings,'si').map(textRuns):[];
   const sheet=await read(sheetPath);
-  const workbookProperties=[...book.matchAll(/<(?:[\\w-]+:)?workbookPr\\b[^>]*\\/?\\s*>/g)][0]?.[0]||'';
+  const workbookProperties=[...book.matchAll(/<(?:[\w-]+:)?workbookPr\b[^>]*\/?\s*>/g)][0]?.[0]||'';
   const date1904=['1','true'].includes((attr(workbookProperties,'date1904')||'').toLowerCase());
   const cells=normalizeExcelDateCells(sheetCells(sheet,strings),date1904,options);
   const csv=asCsv(cells);
