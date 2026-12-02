@@ -193,5 +193,5 @@ function cli(){
  return task.then(result=>console.log(JSON.stringify(action.startsWith('verify-fresh')?requireFreshBackup(result):result))).finally(()=>key.fill(0));
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- cli().catch(()=>{console.error('Production backup bundle failed. Check private paths, key, paired restore, R2 snapshot and remote identity.');process.exitCode=1});
+ cli().catch(error=>{console.error('Production backup bundle failed. Check private paths, key, paired restore, R2 snapshot and remote identity.');if(error?.diagnostics)console.error('Safe restore diagnostics: '+JSON.stringify(error.diagnostics));process.exitCode=1});
 }
