@@ -8,8 +8,6 @@ const bindings=[
  {name:'CRM_DB',type:'d1',id:credentials.crm},
  {name:'RECORDINGS',type:'r2_bucket',bucket_name:'ar3d-calling-recordings'},
  {name:'BEHAVIOR_TICKS',type:'queue',queue_name:'ar3d-calling-behavior'},
- {name:'CALLING_CONSENT_SERVICE',type:'service',service:'ar3d-calling-consent'},
- {name:'CALLING_DND_SERVICE',type:'service',service:'wrong-private-service'},
  {name:'PLIVO_AUTH_TOKEN',type:'plain_text',text:'do-not-print-credential'},
  {name:'SARVAM_API_KEY',type:'secret_text'},
  {name:'AR3D_NOTICE_ISSUER_KEYS_JSON_01',type:'secret_text'},
@@ -22,9 +20,9 @@ test('fixed inventory distinguishes matching bindings, unsafe secrets, expiry an
  const rows=inspectRuntimeBindings(bindings,credentials,now),status=Object.fromEntries(rows.map(r=>[r.name,r.status]));
  assert.equal(status.CONTROL_DB,'target matched');
  assert.equal(status.CRM_DB,'target matched');
- assert.equal(status.CALLING_CONSENT_SERVICE,'target matched');
- assert.equal(status.CALLING_DND_SERVICE,'target mismatch');
  assert.equal(status.WHATSAPP_TICKS,'missing');
+ assert.equal(Object.hasOwn(status,'CALLING_CONSENT_SERVICE'),false);
+ assert.equal(Object.hasOwn(status,'CALLING_DND_SERVICE'),false);
  assert.equal(status.PLIVO_AUTH_TOKEN,'unsafe plaintext credential');
  assert.equal(status.SARVAM_API_KEY,'secret present; value unverified');
  assert.equal(status['AR3D_NOTICE_ISSUER_KEYS_JSON (or configured shards)'],'secret present; value unverified');
@@ -32,7 +30,7 @@ test('fixed inventory distinguishes matching bindings, unsafe secrets, expiry an
  assert.equal(status.AR3D_GST_IRP_APPROVAL_UNTIL,'expired or invalid');
  assert.equal(status.AR3D_GST_DOCUMENT_APPROVAL_UNTIL,'secret present; value unverified');
  const report=renderRuntimeInventory(rows);
- for(const privateValue of ['do-not-print-credential','wrong-private-service','control-private-id','UNKNOWN_PRIVATE_NAME','unknown-secret-value','provider-secret-value'])assert.ok(!report.includes(privateValue));
+ for(const privateValue of ['do-not-print-credential','control-private-id','UNKNOWN_PRIVATE_NAME','unknown-secret-value','provider-secret-value'])assert.ok(!report.includes(privateValue));
 });
 test('reject duplicate bindings and mismatched database identity',()=>{
  assert.throws(()=>inspectRuntimeBindings([...bindings,bindings[0]],credentials,now),/settings_invalid/);

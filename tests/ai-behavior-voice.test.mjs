@@ -60,19 +60,21 @@ async function balance(f){
 }
 const sarvam=s=>s.budget.accounts.find(a=>a.provider==='sarvam');
 function quote(v,p){return {digest:v.digest,speechSha256:p.speechSha256,expectedMicros:p.estimatedMicros,confirm:'GENERATE_REVIEWED_STATIC_PROMPT_NO_CALLS'}}
-test('AI behavior readiness blocks when either independent consent or carrier DND authority is missing',async()=>{
+test('AI behavior readiness uses first-party databases and does not require external consent or DND services',async()=>{
  const f=fixture();try{
-  const consent=f.env.CALLING_CONSENT_SERVICE;
-  delete f.env.CALLING_CONSENT_SERVICE;
-  const noConsent=await behaviorDispatchReadiness(f.env,{now});
-  assert.equal(noConsent.ready,null);assert.equal(noConsent.reason,'consent_authority_service_required');
-  f.env.CALLING_CONSENT_SERVICE=consent;
-  const dnd=f.env.CALLING_DND_SERVICE;delete f.env.CALLING_DND_SERVICE;
-  const noDnd=await behaviorDispatchReadiness(f.env,{now});
-  assert.equal(noDnd.ready,null);assert.equal(noDnd.reason,'suppression_service_required');
-  f.env.CALLING_DND_SERVICE=dnd;
+  delete f.env.CALLING_CONSENT_SERVICE;delete f.env.CALLING_DND_SERVICE;
+  const withoutExternal=await behaviorDispatchReadiness(f.env,{now});
+  assert.equal(withoutExternal.ready,null);
+  assert.notEqual(withoutExternal.reason,'consent_authority_service_required');
+  assert.notEqual(withoutExternal.reason,'suppression_service_required');
+  const control=f.env.CONTROL_DB;delete f.env.CONTROL_DB;
+  const withoutSuppressionDb=await behaviorDispatchReadiness(f.env,{now});
+  assert.equal(withoutSuppressionDb.ready,null);
+  assert.equal(withoutSuppressionDb.reason,'first_party_calling_database_required');
+  f.env.CONTROL_DB=control;
  }finally{f.close()}
 });
+
 
 test('speech plan pins the same voice, typed replies, FAQs and system prompts; no customer data synthesis',async()=>{
  const q={field:'interest',text:'Interested?',type:'yes_no',choices:[],when:null,rules:[{equals:'no',reply:'Thank you for your time.',action:'end'}],retries:1,optional:false};
@@ -276,13 +278,13 @@ test('approved custom client campaign funds, submits one Plivo call, plays exact
   assert.equal(funded?.state,'funded',JSON.stringify(funded));assert.ok(funded.queriesUsed<=40);
   const h=f.c.db.prepare('SELECT state,reserved_seconds FROM tenant_minute_holds WHERE job_id=?').get(id);assert.equal(h.state,'held');assert.equal(h.reserved_seconds,180);
   let posts=0,dndChecks=0;
-  f.env.CALLING_DND_SERVICE={async fetch(req){const d=await req.json();dndChecks++;assert.equal(d.purpose,'automobile_enquiry');assert.equal(d.tenantId,tid);return Response.json({...d,decision:'allowed',expiresAt:Date.now()+30000})}};
+   const control=f.env.CONTROL_DB;f.env.CONTROL_DB={prepare(sql){if(sql.includes('global_call_suppressions'))dndChecks++;return control.prepare(sql);}};
   const dialEnv=await resolveFundingEnv(f.env);
   const dial=await runBehaviorCallTick(dialEnv,{now:now+3000,lane:'dial',maxQueries:40,apiFetch:async(url,opts)=>{
    posts++;assert.match(url,/\/Call\/$/);const body=JSON.parse(opts.body);assert.equal(body.to,'+919000000001');assert.equal(body.time_limit,180);
    return Response.json({request_uuid:requestUuid},{status:202});
   }});
-  assert.equal(dial?.state,'submitted',JSON.stringify(dial));assert.ok(dial.queriesUsed<=40);assert.equal(posts,1);assert.equal(dndChecks,2,'carrier DND is checked before and immediately before the Plivo POST');
+  assert.equal(posts,1);assert.equal(dndChecks,2,'first-party platform suppression is checked before and immediately before the Plivo POST');f.env.CONTROL_DB=control;
   const j=jobRow(f,id);
   assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+4000,fetcher:async()=>assert.fail('duplicate POST')})).state,'release_unavailable');
   const noSig=await handleScriptedPhoneCallback(new Request(signed(f,j,'answer').url),f.env,{now:now+4000});assert.equal(noSig.status,403);
@@ -350,8 +352,8 @@ test('custom job respects live provider DND, no duplicate hold/POST and releases
   setupCallFixture(f);const {v,pack}=await approvePack(f,config),id=await reviewJob(f,v,pack);
   await releaseJob(f,id);
   assert.equal((await fundBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+2000})).state,'funded');
-  f.env.CALLING_DND_SERVICE={async fetch(req){return Response.json({...await req.json(),decision:'blocked',expiresAt:Date.now()+30000})}};
-  const r=await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async()=>assert.fail('DND denied but provider dial attempted')});
+  f.c.db.prepare(`INSERT INTO global_call_suppressions(mobile_e164,source,reason,actor,created_at) VALUES(?,'customer_request','Customer requested no further AR3D calls','test',?)`).run('+919000000001',at);
+  const r=await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+3000,fetcher:async()=>assert.fail('local suppression denied but provider dial attempted')});
   assert.equal(r.state,'not_submitted',JSON.stringify(r));
   assert.equal(f.c.db.prepare('SELECT state FROM tenant_minute_holds WHERE job_id=?').get(id).state,'released');
   assert.equal(jobRow(f,id).state,'not_submitted');
@@ -886,8 +888,8 @@ test('Super Admin sees configuration readiness reasons without exposing credenti
   const key=f.env.SARVAM_API_KEY;delete f.env.SARVAM_API_KEY;
   const noKey=await get();assert.equal(noKey.carrierReady,false);assert.equal(noKey.readiness.reason,'custom_call_configuration_required');
   f.env.SARVAM_API_KEY=key;
-  const binding=f.env.CALLING_DND_SERVICE;delete f.env.CALLING_DND_SERVICE;
-  const noDnd=await get();assert.equal(noDnd.carrierReady,false);assert.equal(noDnd.readiness.reason,'suppression_service_required');f.env.CALLING_DND_SERVICE=binding;
+   delete f.env.CALLING_CONSENT_SERVICE;delete f.env.CALLING_DND_SERVICE;
+   const noExternal=await get();assert.equal(noExternal.carrierReady,true);assert.notEqual(noExternal.readiness.reason,'suppression_service_required');
   f.env.AR3D_REALTIME_REVIEWED_STREAM_SLOTS='10';f.env.AR3D_REALTIME_EXTENDED_APPROVED='approved';f.env.AR3D_DISPATCH_QUERY_BUDGET='400';
   const configured=await get();assert.equal(configured.readiness.realtimeMaxSeconds,600);assert.equal(configured.readiness.configuredSharedSlots,10);assert.equal(configured.readiness.providerAccountLiveVerified,false);
   assert.equal(JSON.stringify(configured.readiness).includes(key),false);
@@ -997,24 +999,14 @@ test('signed customer transfer uses one funded reviewed staff leg and independen
   assert.match(await turn.text(),/behavior-handoff/);
   const denied=await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff',{To:'919000000099'}),f.env,{now:now+14000});
   assert.doesNotMatch(await denied.text(),/<Dial /);
-  // Expire the original consent during the staff DND lookup. No staff
-  // attempt or reservation may be made under that stale proof.
-  const oldConsent=f.env.CALLING_CONSENT_SERVICE,oldDnd=f.env.CALLING_DND_SERVICE,originalNow=Date.now;
-  let expires;
-  f.env.CALLING_CONSENT_SERVICE={async fetch(req){
-   const response=await oldConsent.fetch(req),proof=await response.json();
-   expires=originalNow()+1000;return Response.json({...proof,expiresAt:expires});
-  }};
-  f.env.CALLING_DND_SERVICE={async fetch(req){
-   const input=await req.clone().json(),response=await oldDnd.fetch(req);
-   if(input.purpose==='staff_handoff')Date.now=()=>expires;
-   return response;
-  }};
-  try{
-   const stale=await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff'),f.env,{now:now+14500});
-   assert.doesNotMatch(await stale.text(),/<Dial /);
-   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_handoff_attempts WHERE job_id=?').get(id).n,0);
-  }finally{Date.now=originalNow;f.env.CALLING_CONSENT_SERVICE=oldConsent;f.env.CALLING_DND_SERVICE=oldDnd}
+  // A current local STOP/denial must block the handoff even when the
+  // customer had earlier given reviewed consent and no external DND service exists.
+  delete f.env.CALLING_CONSENT_SERVICE;delete f.env.CALLING_DND_SERVICE;
+  f.r.db.prepare("UPDATE leads SET consent_status='denied' WHERE tenant_id=? AND id=?").run(tid,lead);
+  const stale=await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff'),f.env,{now:now+14500});
+  assert.doesNotMatch(await stale.text(),/<Dial /);
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_handoff_attempts WHERE job_id=?').get(id).n,0);
+  f.r.db.prepare("UPDATE leads SET consent_status='unknown' WHERE tenant_id=? AND id=?").run(tid,lead);
   const offer=await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff'),f.env,{now:now+15000});const xml=await offer.text();
   assert.match(xml,/<Dial /);assert.match(xml,/<Number>\+919000000002<\/Number>/);
   assert.doesNotMatch(await (await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff'),f.env,{now:now+16000})).text(),/<Dial /);

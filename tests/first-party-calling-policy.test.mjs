@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {firstPartyConsentExpiry,firstPartyDndExpiry,firstPartyCallingPermission} from '../src/first-party-calling-policy.mjs';
+import {firstPartyConsentExpiry,firstPartyDndExpiry,firstPartyNumberSuppressionExpiry,firstPartyCallingPermission} from '../src/first-party-calling-policy.mjs';
 
 const tenantId='22222222-2222-4222-8222-222222222222';
 const leadId='33333333-3333-4333-8333-333333333333';
@@ -49,6 +49,24 @@ test('first-party DND API checks tenant opt-out, erasure and platform-wide suppr
  assert.equal(await firstPartyDndExpiry(control(),crm({local:{mobile:destination,consentStatus:'denied',dndStatus:'blocked',optedOut:0,erased:0}}),scope,{now}),null);
  assert.equal(await firstPartyDndExpiry(control(),crm({local:{mobile:destination,consentStatus:'unknown',dndStatus:'unknown',optedOut:1,erased:0}}),scope,{now}),null);
  assert.equal(await firstPartyDndExpiry(control(),crm({local:{mobile:destination,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:1}}),scope,{now}),null);
+});
+
+test('staff handoff destination uses first-party global and tenant-local suppression without a consent API',async()=>{
+ const staffNumber='+919876543211';
+ assert.equal(await firstPartyNumberSuppressionExpiry(control(),crm({local:{
+  mobile:staffNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0
+ }}),tenantId,staffNumber,{now}),now+60000);
+ assert.equal(await firstPartyNumberSuppressionExpiry(control({blocked:1}),crm(),tenantId,staffNumber,{now}),null);
+ assert.equal(await firstPartyNumberSuppressionExpiry(control(),crm({local:{
+  mobile:staffNumber,consentStatus:'unknown',dndStatus:'blocked',optedOut:0,erased:0
+ }}),tenantId,staffNumber,{now}),null);
+ assert.equal(await firstPartyNumberSuppressionExpiry(control(),crm({local:{
+  mobile:staffNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:1,erased:0
+ }}),tenantId,staffNumber,{now}),null);
+ assert.equal(await firstPartyNumberSuppressionExpiry(control(),crm({local:{
+  mobile:staffNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:1
+ }}),tenantId,staffNumber,{now}),null);
+ assert.equal(await firstPartyNumberSuppressionExpiry(control(),crm(),tenantId,'+915000000001',{now}),null);
 });
 
 test('central calling permission requires both first-party consent and local DND to pass',async()=>{

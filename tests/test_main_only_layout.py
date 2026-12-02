@@ -38,7 +38,7 @@ class MainOnlyDeploymentLayoutTests(unittest.TestCase):
             self.assertIn(required, source)
         for forbidden in ("pull_request:", "  push:", "  schedule:", "d1 execute", "--temporary", "deploy-staging"):
             self.assertNotIn(forbidden, source)
-        kinds = ("consent", "dnd", "notice-record", "notice-identity", "gst-irp")
+        kinds = ("notice-record", "notice-identity", "gst-irp")
         self.assertEqual(
             {p.name for p in (ROOT / "deploy").glob("private-*.jsonc")},
             {"private-" + kind + ".jsonc" for kind in kinds},

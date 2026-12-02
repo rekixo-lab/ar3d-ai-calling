@@ -56,21 +56,18 @@ test('notice claims are one-use and the exact session contains no private record
 import {fundNoticeJob,dispatchNoticeJob,recoverNoticeJob,noticeDispatchConfig} from '../src/industry-notice-dispatch.mjs';
 import {handleScriptedPhoneCallback} from '../src/scripted-phone-pilot.mjs';
 import {createHmac} from 'node:crypto';
-test('notice readiness requires independent consent and carrier DND authorities before review or funding',async()=>{
+test('notice readiness uses first-party CRM and suppression databases without external consent or DND services',async()=>{
  const f=fixture();try{
   configureScriptedCampaign(f);
   Object.assign(f.env,{AR3D_AUTO_CDR_SETTLEMENT:'approved',AR3D_NOTICE_CARRIER_APPROVAL_REFERENCE:'provider-reviewed'});
   const j=await seed(f);
+  delete f.env.CALLING_CONSENT_SERVICE;delete f.env.CALLING_DND_SERVICE;
   assert.ok(await noticeDispatchConfig(f.env,{now}));
   assert.equal(noticeDeliveryAvailable(f.env,j),true);
-  const consent=f.env.CALLING_CONSENT_SERVICE;delete f.env.CALLING_CONSENT_SERVICE;
+  const crm=f.env.CRM_DB;delete f.env.CRM_DB;
   assert.equal(await noticeDispatchConfig(f.env,{now}),null);
   assert.equal(noticeDeliveryAvailable(f.env,j),false);
-  f.env.CALLING_CONSENT_SERVICE=consent;
-  const dnd=f.env.CALLING_DND_SERVICE;delete f.env.CALLING_DND_SERVICE;
-  assert.equal(await noticeDispatchConfig(f.env,{now}),null);
-  assert.equal(noticeDeliveryAvailable(f.env,j),false);
-  f.env.CALLING_DND_SERVICE=dnd;
+  f.env.CRM_DB=crm;
   assert.ok(await noticeDispatchConfig(f.env,{now}));
  }finally{f.close()}
 });

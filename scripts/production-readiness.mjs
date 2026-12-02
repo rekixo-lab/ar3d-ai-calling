@@ -7,11 +7,11 @@ import {privateDeploymentSecrets,privateDeploymentPlan,assertIndependentAuthorit
 import {auditPrivateWorkerRoutes} from './private-worker-route-audit.mjs';
 import {verifyPrivateWorkerServices} from './verify-private-worker-services.mjs';
 import {backupCredentialReuse,backupKeyValid} from './backup-configuration.mjs';
-const kinds=['consent','dnd','notice-record','notice-identity','gst-irp'];
+const kinds=['notice-record','notice-identity','gst-irp'];
 const privateName=k=>'AR3D_PRIVATE_'+k.toUpperCase().replaceAll('-','_')+'_SECRETS_JSON';
 const core=["CLOUDFLARE_API_TOKEN","CLOUDFLARE_ACCOUNT_ID","AR3D_MAIN_CONTROL_DB_ID","AR3D_MAIN_CRM_DB_ID"];
 const backup=["AR3D_BACKUP_ENCRYPTION_KEY_B64","AR3D_CALLING_R2_ACCESS_KEY_ID","AR3D_CALLING_R2_SECRET_ACCESS_KEY","AR3D_BACKUP_R2_ACCESS_KEY_ID","AR3D_BACKUP_R2_SECRET_ACCESS_KEY","AR3D_BACKUP_RESTORE_R2_ACCESS_KEY_ID","AR3D_BACKUP_RESTORE_R2_SECRET_ACCESS_KEY"];
-const bindingFlags=["AR3D_CONSENT_BINDING_READY","AR3D_DND_BINDING_READY","AR3D_NOTICE_BINDINGS_READY","AR3D_GST_IRP_BINDING_READY"];
+const bindingFlags=["AR3D_NOTICE_BINDINGS_READY","AR3D_GST_IRP_BINDING_READY"];
 const present=v=>typeof v==='string'&&v.trim().length>0;
 export function configurationInventory(env,now=Date.now()){
  const rows=[];
@@ -31,9 +31,9 @@ export function configurationInventory(env,now=Date.now()){
   for(const kind of kinds){try{candidates.push({kind,secrets:privateDeploymentSecrets(kind,env[privateName(kind)],0)})}catch{}}
   assertIndependentAuthorityCredentials(candidates);
   if(kinds.every(k=>rows.find(r=>r.name===privateName(k))?.status==='valid format')){
-   privateDeploymentPlan('all',env,now);add('Independent authority credential set','valid');
-  }else add('Independent authority credential set','not verified');
- }catch{add('Independent authority credential set','invalid or reused')}
+   privateDeploymentPlan('all',env,now);add('Optional private issuer credential set','valid');
+  }else add('Optional private issuer credential set','not verified');
+ }catch{add('Optional private issuer credential set','invalid or reused')}
  for(const k of bindingFlags)add(k,env[k]==='true'?'configured (not provider approval)':'not configured');
  add('AR3D_GST_IRP_ENABLED',env.AR3D_GST_IRP_ENABLED==='approved'?'operator marked approved':'not marked approved');
  for(const k of backup){
@@ -72,7 +72,7 @@ export async function readinessReport(env,{now=Date.now(),inspect=inspectCloudfl
   add('Production database and R2 identity/schema','not verified');
   for(const flag of bindingFlags)add(flag+' private Worker presence','not verified');
  }
- const operator=['Provider consent and DND contracts + live acceptance','Plivo and Sarvam live call, approved routes and billing','Industry record and identity source acceptance','Razorpay settlement, GST applicability and GSP acceptance','External CRM credentials and delivery acceptance','Production backup and restore success','Live human handoff, both call legs and opt-out','Independent security and commercial acceptance'];
+ const operator=['Plivo route, telecom preference scrubbing and recording acceptance','Plivo and Sarvam live call, approved routes and billing','Industry record and identity source acceptance','Razorpay settlement, GST applicability and GSP acceptance','External CRM credentials and delivery acceptance','Production backup and restore success','Live human handoff, both call legs and opt-out','Independent security and commercial acceptance'];
  for(const name of operator)add(name,'external acceptance required');
  // No overall READY boolean: even all checks passing does not establish
  // valid provider permission or an end-to-end production release.

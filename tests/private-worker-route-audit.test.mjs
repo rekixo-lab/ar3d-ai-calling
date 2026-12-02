@@ -15,9 +15,9 @@ test('audit scans all visible pages using bounded GETs and returns only known pr
    assert.equal(url.searchParams.get('account.id'),accountId);
    const page=Number(url.searchParams.get('page'));return list(zones.slice((page-1)*50,page*50),page,51);
   }
-  const id=url.pathname.split('/')[4];return routes(id===zones[50].id?[route('ar3d-calling-dnd')]:[route('unrelated-worker')]);
+  const id=url.pathname.split('/')[4];return routes(id===zones[50].id?[route('ar3d-calling-notice-record')]:[route('unrelated-worker')]);
  }});
- assert.deepEqual(result,{complete:true,checkedZones:51,exposed:['ar3d-calling-dnd']});
+ assert.deepEqual(result,{complete:true,checkedZones:51,exposed:['ar3d-calling-notice-record']});
  assert.equal(calls.length,53);assert.ok(!JSON.stringify(result).includes('private-route-name'));
 });
 test('incomplete inventory or unreadable zone never reports a complete clean audit',async()=>{
@@ -40,7 +40,7 @@ test('positive exposure survives a second inaccessible zone',async()=>{
  const result=await auditPrivateWorkerRoutes({accountId,token,fetcher:async(raw)=>{
   const url=new URL(raw);
   if(url.pathname==='/client/v4/zones')return list([zone(1),zone(2)],1,2);
-  return url.pathname.includes(zone(1).id)?routes([route('ar3d-calling-consent')]):new Response(null,{status:403});
+  return url.pathname.includes(zone(1).id)?routes([route('ar3d-calling-notice-record')]):new Response(null,{status:403});
  }});
- assert.deepEqual(result,{complete:false,checkedZones:1,exposed:['ar3d-calling-consent']});
+ assert.deepEqual(result,{complete:false,checkedZones:1,exposed:['ar3d-calling-notice-record']});
 });

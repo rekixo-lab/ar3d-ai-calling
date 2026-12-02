@@ -1,7 +1,7 @@
 // First-party consent and suppression checks for every commercial Plivo path.
 // Client CSV declarations are claims only. A Super Admin must review the
-// evidence reference; the dial path also requires a fresh independent consent
-// authority proof and carrier DND proof before it can submit to Plivo.
+// purpose-bound evidence in AR3D's own immutable consent ledger. The dial path
+// rechecks that ledger and AR3D's own opt-out registry immediately before Plivo.
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
 const mobile=x=>typeof x==='string'&&/^\+91[6-9]\d{9}$/.test(x);
 const purpose=x=>typeof x==='string'&&/^[a-z][a-z0-9_]{2,63}$/.test(x);
@@ -67,6 +67,25 @@ export async function firstPartyDndExpiry(controlDb,crmDb,scope,{now=Date.now(),
    .bind(scope.tenantId,scope.leadId,scope.destination).first();
   if(!local||local.mobile!==scope.destination||local.consentStatus==='denied'||
      local.dndStatus==='blocked'||Number(local.optedOut)!==0||Number(local.erased)!==0)return null;
+  return now+60000;
+ }catch{return null}
+}
+
+export async function firstPartyNumberSuppressionExpiry(controlDb,crmDb,tenantId,destination,{now=Date.now()}={}){
+ if(!controlDb?.prepare||!crmDb?.prepare||!uuid(tenantId)||!mobile(destination)||
+    !Number.isSafeInteger(now)||now<0)return null;
+ try{
+  const globalBlock=await controlDb.prepare('SELECT 1 AS blocked FROM global_call_suppressions WHERE mobile_e164=? LIMIT 1')
+   .bind(destination).first();
+  if(globalBlock)return null;
+  const local=await crmDb.prepare(`SELECT l.mobile_e164 AS mobile,l.consent_status AS consentStatus,l.dnd_status AS dndStatus,
+    EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AS optedOut,
+    EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id
+      AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)) AS erased
+   FROM leads l WHERE l.tenant_id=? AND l.mobile_e164=? LIMIT 1`)
+   .bind(tenantId,destination).first();
+  if(local&&(local.mobile!==destination||local.consentStatus==='denied'||local.dndStatus==='blocked'||
+     Number(local.optedOut)!==0||Number(local.erased)!==0))return null;
   return now+60000;
  }catch{return null}
 }

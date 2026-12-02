@@ -1,6 +1,4 @@
 import {verifiedPlivoGet} from './plivo-signature.mjs';
-import {providerDndExpiry} from './provider-dnd.mjs';
-import {providerConsentExpiry} from './provider-consent.mjs';
 import {firstPartyConsentExpiry,firstPartyDndExpiry} from './first-party-calling-policy.mjs';
 // Shared phone questionnaire with a separately approved internal pilot and customer campaigns.
 import {signalProviderThrottle} from './capacity-signals.mjs';
@@ -135,7 +133,7 @@ function approvedCommercialCaller(env,communicationType){
  return null;
 }
 export async function approvedCampaignPhone(env,{communicationType='promotional'}={}){
- if(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||typeof env.CALLING_CONSENT_SERVICE?.fetch!=='function'||typeof env.CALLING_DND_SERVICE?.fetch!=='function')return null;
+ if(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled')return null;
  const internal=configuration(env),selected=approvedCommercialCaller(env,communicationType);
  if(!internal||!selected)return null;
  // The separately verified internal pilot keeps its existing caller. A
@@ -473,37 +471,22 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
  // ring_timeout stops unanswered ringing; hangup_on_ring schedules a hangup
  // from the start of ringing even if the recipient has answered (6000).
  try{
-  // Keep the expiry, not just a boolean: a proof can expire during the
-  // final durable job authorization. Never POST with a stale proof.
-  let consentUntil=null,authorityConsentUntil=null,localDndUntil=null,carrierDndUntil=null;
+  // Our own immutable consent-claim ledger and local suppression registry
+  // are the source of truth for AR3D's application-level calling decision.
+  // The telecom access provider separately enforces its network preference
+  // scrubbing on the approved numbering route.
+  let consentUntil=null,localDndUntil=null;
   const scope=commercial&&dnd?{tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference}:null;
-  const refreshPermission=async({finalLocalRecheck=false}={})=>{
+  const refreshPermission=async()=>{
    if(!commercial)return true;
    if(!scope)return false;
-   if(finalLocalRecheck){
-    // On the final pre-submit pass, obtain fresh independent proofs first,
-    // then re-read local consent and platform suppression immediately before
-    // Plivo. The local consent query also checks tenant opt-out, erasure and DND.
-    authorityConsentUntil=await providerConsentExpiry(dnd.consentBinding,scope);
-    carrierDndUntil=authorityConsentUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
-    if(!Number.isSafeInteger(authorityConsentUntil)||authorityConsentUntil<=Date.now()||
-       !Number.isSafeInteger(carrierDndUntil)||carrierDndUntil<=Date.now())return false;
-    consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
-    localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock(),localVerified:true});
-   }else{
-    // Initial local review is required before asking independent authorities.
-    consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
-    localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock(),localVerified:true});
-    authorityConsentUntil=localDndUntil===null?null:await providerConsentExpiry(dnd.consentBinding,scope);
-    carrierDndUntil=authorityConsentUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
-   }
-   return Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(authorityConsentUntil)&&authorityConsentUntil>Date.now()&&
-    Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&carrierDndUntil>Date.now()&&
+   consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
+   localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock(),localVerified:true});
+   return Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(localDndUntil)&&
     Math.min(consentUntil,localDndUntil)>clock();
   };
-  const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(authorityConsentUntil)&&
-   authorityConsentUntil>Date.now()&&Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&
-   carrierDndUntil>Date.now()&&Math.min(consentUntil,localDndUntil)>clock());
+  const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(localDndUntil)&&
+   Math.min(consentUntil,localDndUntil)>clock());
   if(commercial)await refreshPermission();
   const gate=commercial?await campaignDispatchInterlock(control):{paused:false,providerBlocked:false};
   if(gate.providerBlocked){
@@ -520,7 +503,7 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
   // Re-read the immutable consent claim, tenant/global opt-out state and the
   // carrier DND authority after all other pre-submit work. This closes the
   // stale-proof window if a customer opts out while a job is being prepared.
-  if(commercial&&(!await refreshPermission({finalLocalRecheck:true})||!permitted()))return await blockBeforePost();
+  if(commercial&&(!await refreshPermission()||!permitted()))return await blockBeforePost();
   const response=await fetcher('https://api.plivo.com/v1/Account/'+config.authId+'/Call/',{
    method:'POST',redirect:'manual',signal:AbortSignal.timeout(8000),
    headers:{Authorization:config.authorization,'Content-Type':'application/json'},body:JSON.stringify({
