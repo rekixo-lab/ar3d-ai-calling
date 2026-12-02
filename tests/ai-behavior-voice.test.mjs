@@ -1031,7 +1031,13 @@ test('signed customer transfer uses one funded reviewed staff leg and independen
   const pending=await readAllCallingReport(f.env.CRM_DB,tid,blank,'shared',latest.deadline+61000);
   assert.equal(pending.staffHandoffs.total,1);assert.equal(pending.staffHandoffs.reviewDue,1);
   assert.equal(pending.totals.total,1,'staff legs must not double-count customer jobs');
-  assert.equal(await recoverHandoffAttempt(f.env,latest,{now:now+110000,fetcher:async url=>url.endsWith('/'+staff+'/')?Response.json({call_uuid:staff,parent_call_uuid:callUuid,call_direction:'outbound',from_number:'911401234567',to_number:'919000000002',billed_duration:30,call_duration:10,total_amount:'0.01'}):syntheticCdr()}),'settled');
+  const handoffCaller=j.caller.startsWith('+')?j.caller.slice(1):j.caller;
+  const handoffPrimaryCdr=()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:handoffCaller,
+   to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'});
+  assert.equal(await recoverHandoffAttempt(f.env,latest,{now:now+110000,fetcher:async url=>url.endsWith('/'+staff+'/')
+   ?Response.json({call_uuid:staff,parent_call_uuid:callUuid,call_direction:'outbound',from_number:handoffCaller,
+     to_number:'919000000002',billed_duration:30,call_duration:10,total_amount:'0.01'})
+   :handoffPrimaryCdr()}),'settled');
   assert.equal(f.c.db.prepare('SELECT charged_seconds FROM tenant_minute_holds WHERE job_id=?').get(a.id).charged_seconds,30);
   assert.equal((await recoverBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+111000,fetcher:syntheticCdr})).state,'settled');
   assert.equal(f.c.db.prepare('SELECT charged_seconds FROM tenant_minute_holds WHERE job_id=?').get(id).charged_seconds,60);
