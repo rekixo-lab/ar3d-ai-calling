@@ -1107,6 +1107,40 @@ test('commercial POST rechecks scope-bound expiry after final authorization and 
  }
 });
 
+test('commercial POST rechecks tenant-local STOP after the final carrier DND lookup',async()=>{
+ let localOptOut=false,dndCalls=0,posts=0,rejected=false;
+ const control={prepare(sql){
+  if(sql.includes('AS paused'))return {first:async()=>({paused:0,providerBlocked:0})};
+  if(sql.includes('global_call_suppressions'))return {bind:()=>({first:async()=>null})};
+  return {bind:()=>({run:async()=>{if(sql.includes("SET phase='rejected'"))rejected=true;return {meta:{changes:1}}}})};
+ }};
+ const crmDb={prepare(sql){return {bind:()=>({first:async()=>{
+  const denied=localOptOut;
+  if(sql.includes('FROM lead_consent_claims'))return {capturedAt:new Date(Date.now()-1000).toISOString(),expiresAt:null,
+   consentType:'explicit',reviewStatus:'approved',declaredStatus:'yes',destination:internalNumber,mobile:internalNumber,
+   consentStatus:denied?'denied':'unknown',dndStatus:denied?'blocked':'unknown',optedOut:denied?1:0,erased:0};
+  if(sql.includes('FROM leads l'))return {mobile:internalNumber,consentStatus:denied?'denied':'unknown',
+   dndStatus:denied?'blocked':'unknown',optedOut:denied?1:0,erased:0};
+  return null;
+ }})}}};
+ const binding={async fetch(req){
+  dndCalls++;
+  if(dndCalls===2)localOptOut=true;
+  return Response.json({...await req.json(),decision:'allowed',expiresAt:Date.now()+30000});
+ }};
+ const consentBinding={async fetch(req){return Response.json({...await req.json(),audience:'ar3d_calling_consent',
+  decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt:Date.now()+30000})}};
+ const result=await submitScriptedPhone(control,{authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,
+  caller:'+911401234567',communicationType:'promotional',callerApprovalReference:'synthetic-140-allocation'},
+  callId,internalNumber,60,async()=>{posts++;return accepted()},
+  {commercial:true,dnd:{binding,consentBinding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',
+   consentReference:'verified-fixture'},beforeSubmit:async()=>true});
+ assert.equal(dndCalls,2);
+ assert.equal(posts,0);
+ assert.equal(rejected,true);
+ assert.equal(result,'cancelled');
+});
+
 test('commercial POST rechecks platform-wide DND after the final authorization callback',async()=>{
  let globalReads=0,posts=0,rejected=false;
  const control={prepare(sql){
