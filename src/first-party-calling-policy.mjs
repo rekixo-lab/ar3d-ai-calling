@@ -46,7 +46,7 @@ export async function firstPartyConsentExpiry(db,scope,{now=Date.now()}={}){
  }catch{return null}
 }
 
-export async function firstPartyDndExpiry(controlDb,crmDb,scope,{now=Date.now()}={}){
+export async function firstPartyDndExpiry(controlDb,crmDb,scope,{now=Date.now(),localVerified=false}={}){
  if(!controlDb?.prepare||!crmDb?.prepare||!scope||!uuid(scope.tenantId)||
     !uuid(scope.leadId)||!mobile(scope.destination)||!purpose(scope.purpose)||
     !Number.isSafeInteger(now)||now<0)return null;
