@@ -61,7 +61,7 @@ test('customer campaign opening ignores legacy R2 MP3 and speaks current platfor
   assert.match(body,/<GetDigits/);
   assert.match(body,/Speak voice="Polly\.Aditi"/);
   assert.match(body,/AR3D की ओर से किसी भी कंपनी के लिए/);
-  assert.match(body,/all future AR3D calls/i);
+  assert.match(body,/सभी आगे की कॉल/);
   assert.doesNotMatch(body,/opening\.mp3|<Play>/);
   const legacy=await handleScriptedPhoneCallback(new Request(origin+'/v1/provider/plivo/scripted-pilot/'+id+'/audio/opening.mp3'),f.env,{now});
   assert.equal(legacy.status,404);
