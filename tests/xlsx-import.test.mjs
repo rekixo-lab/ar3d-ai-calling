@@ -33,8 +33,8 @@ const workbook=`<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://
 const rels=`<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`;
 const strings=`<sst><si><t>Name</t></si><si><t>Preferred Location</t></si><si><r><t>Rita</t></r><r><t> Shah</t></r></si><si><t>Budget Max</t></si></sst>`;
 const sheet=`<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>
-<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>Mobile Number</t></is></c><c r="C1" t="s"><v>1</v></c><c r="D1" t="s"><v>3</v></c></row>
-<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>9876543210</v></c><c r="C2" t="inlineStr"><is><t>Dholera &amp; Park</t></is></c><c r="D2"><v>2500000</v></c></row>
+<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>Mobile Number</t></is></c><c r="C1" t="s"><v>1</v></c><c r="D1" t="s"><v>3</v></c><c r="E1" t="inlineStr"><is><t>Lead Source</t></is></c><c r="F1" t="inlineStr"><is><t>Consent Declared</t></is></c></row>
+<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>9876543210</v></c><c r="C2" t="inlineStr"><is><t>Dholera &amp; Park</t></is></c><c r="D2"><v>2500000</v></c><c r="E2" t="inlineStr"><is><t>Website</t></is></c><c r="F2" t="inlineStr"><is><t>Unknown</t></is></c></row>
 </sheetData></worksheet>`;
 function workbookZip(sheetXml=sheet,compressed=true,extras={}){
   return zip({'xl/workbook.xml':workbook,'xl/_rels/workbook.xml.rels':rels,'xl/sharedStrings.xml':strings,'xl/worksheets/sheet1.xml':sheetXml,...extras},compressed);
@@ -135,7 +135,7 @@ test('XLSX column inspection and explicit mapping share the bounded parser',asyn
  const rows=await parseLeadXlsxBase64(payload.xlsxBase64,{columnMap:{name:0,mobile:1,location:2}});
  assert.equal(rows[0].name,'Rita Shah');assert.equal(rows[0].budgetMaxInr,null);
  const e=env(),r=await worker.fetch(request(payload,'columns'),e.env);
- assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).columns.length,4);
+ assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).columns.length,6);
  assert.ok(!e.log.some(x=>x.sql.includes('INSERT INTO leads')));
 });
 
