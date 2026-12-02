@@ -1086,11 +1086,6 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
               throw Error('CRM_DB.leads has a partial first-party source migration; manual inspection required.');
             allowMissing=missingSource;
           }
-          if(table==='lead_opt_out_events'){
-            if(presentColumns.has('captured_at'))
-              throw Error('CRM_DB.lead_opt_out_events has a partial first-party consent migration; manual inspection required.');
-            allowMissing=['captured_at'];
-          }
         }
         checkColumns(columns.map(x => x.name), binding, table,allowMissing);
       }
