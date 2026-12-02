@@ -550,7 +550,7 @@ async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,custom
  assert.equal(doc().phoneMeta.streamState,'offered');
  assert.doesNotMatch(await (await handleScriptedPhoneCallback(signed(f,j,'behavior-turn/0',{RecordingID:'not-a-stream'}),f.env,{now:now+5600,fetcher:async()=>assert.fail('live session cannot use recorded STT')})).text(),/<Record/);
  let clock=now+6000,requests=0,tick=null;const plivo=new SocketFixture(),sarvam=new SocketFixture();
- const phone={authId:f.env.PLIVO_AUTH_ID,token:f.env.PLIVO_AUTH_TOKEN,caller:f.env.AR3D_PLIVO_CALLER_NUMBER,origin};
+ const phone={authId:f.env.PLIVO_AUTH_ID,token:f.env.PLIVO_AUTH_TOKEN,caller:row().caller,origin};
  const opts={now:clock,clock:()=>clock,finishOptOut:finishCampaignOptOut,makePair:()=>[{},plivo],upgrade:()=>({status:101}),
   schedule:fn=>{tick=fn;return 1},unschedule:()=>{tick=null},fetcher:async(u,o)=>{
    requests++;
