@@ -83,6 +83,46 @@ test('approved campaign phone requires both private consent and carrier DND auth
  }finally{f.close()}
 });
 
+test('commercial caller routing requires exact 140, 1601 and 1600 allocations',async()=>{
+ const f=fixture();try{
+  await setup(f);
+  const promotional=await approvedCampaignPhone(f.env,{communicationType:'promotional'});
+  assert.equal(promotional.caller,'+911401234567');
+  assert.equal(promotional.communicationType,'promotional');
+  assert.equal(promotional.callerApprovalReference,'synthetic-promotional-approval');
+  const service=await approvedCampaignPhone(f.env,{communicationType:'service'});
+  assert.equal(service.caller,'+911601234567');
+  assert.equal(service.serviceCallerSeries,'1601');
+  const bfsi=await approvedCampaignPhone(f.env,{communicationType:'bfsi_service'});
+  assert.equal(bfsi.caller,'+911600123456');
+  assert.equal(bfsi.regulatorLicense,'synthetic-regulator-license');
+
+  const serviceCaller=f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+  f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER='+918000000000';
+  assert.equal(await approvedCampaignPhone(f.env,{communicationType:'service'}),null,
+   'a normal 10-digit caller must not pass the 1601 service route');
+  f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER=serviceCaller;
+
+  const bfsiCaller=f.env.AR3D_PLIVO_BFSI_CALLER_NUMBER;
+  f.env.AR3D_PLIVO_BFSI_CALLER_NUMBER='+911601234567';
+  assert.equal(await approvedCampaignPhone(f.env,{communicationType:'bfsi_service'}),null,
+   'a 1601 non-BFSI service number must not pass the 1600 BFSI route');
+  f.env.AR3D_PLIVO_BFSI_CALLER_NUMBER=bfsiCaller;
+
+  const promoCaller=f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER;
+  f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER='+918000000000';
+  assert.equal(await approvedCampaignPhone(f.env,{communicationType:'promotional'}),null,
+   'a normal mobile caller must not pass the 140 promotional route');
+  f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER=promoCaller;
+
+  const approval=f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE;
+  delete f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE;
+  assert.equal(await approvedCampaignPhone(f.env,{communicationType:'promotional'}),null,
+   'a syntactically valid number without written allocation evidence is not approved');
+  f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE=approval;
+ }finally{f.close()}
+});
+
 for(const channel of ['phone','whatsapp_voice']) test(channel+' internal pilot: consent, fixed prompts, AI answers and one CRM save',async()=>{
  const whatsapp=channel==='whatsapp_voice';
  const f=fixture();
