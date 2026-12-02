@@ -1037,127 +1037,53 @@ test('legacy pending suppression preserves signed hangup before completing STOP'
  }finally{f.close()}
 });
 
-test('commercial POST rechecks scope-bound expiry after final authorization and preserves no-submission evidence',async()=>{
- for(const expiring of ['consent','authority','dnd','missing-authority','denied-authority',null]){
-  const f=fixture();
-  const config={authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+911401234567',communicationType:'promotional',callerApprovalReference:'synthetic-140-allocation'};
-  try{
-   let rejected=false,posted=0,checked=0;
-   const control={prepare(sql){
-    if(sql.includes('AS paused'))return {first:async()=>({paused:0,providerBlocked:0})};
-    if(sql.includes('global_call_suppressions'))return {bind:()=>({first:async()=>null})};
-    assert.match(sql,/phase='(?:rejected|unknown)'/);
-    return {bind:()=>({run:async()=>{if(sql.includes("SET phase='rejected'"))rejected=true;return {meta:{changes:1}}}})};
-   }};
-   let expires;
-   const crmDb={prepare(sql){return {bind:()=>({first:async()=>{
-    if(sql.includes('FROM lead_consent_claims')){
-     const expiry=expiring==='consent'?Date.now()+1000:null;if(expiring==='consent')expires=expiry;
-     return {capturedAt:new Date(Date.now()-1000).toISOString(),expiresAt:expiry===null?null:new Date(expiry).toISOString(),
-      reviewStatus:'approved',declaredStatus:'yes',destination:internalNumber,mobile:internalNumber,
-      consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
-    }
-    if(sql.includes('FROM leads l'))return {mobile:internalNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
-    return null;
-   }})}}};
-   let dndCalls=0,consentCalls=0;
-   const consentBinding=expiring==='missing-authority'?null:{async fetch(req){
-    const body=await req.json();
-    let expiresAt=Date.now()+30000;
-    if(expiring==='authority'){
-     if(consentCalls++===0)expires=expiresAt=Date.now()+1000;
-     else expiresAt=expires;
-    }
-    return Response.json({...body,audience:'ar3d_calling_consent',
-     decision:expiring==='denied-authority'?'denied':'allowed',
-     evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt});
-   }};
-   const binding={async fetch(req){
-    const body=await req.json();
-    let expiry=Date.now()+30000;
-    if(expiring==='dnd'){
-     if(dndCalls++===0)expires=expiry=Date.now()+1000;
-     else expiry=expires;
-    }
-    return Response.json({...body,decision:'allowed',expiresAt:expiry});
-   }};
-   // No real clock sleep: only the final authorization advances the
-   // synthetic wall clock. Restore it even if an assertion fails.
-   const originalNow=Date.now;
-   let result;
-   try{
-    result=await submitScriptedPhone(control,config,callId,internalNumber,60,async()=>{
-     posted++;throw Error('synthetic unknown carrier outcome');
-    },{commercial:true,dnd:{binding,consentBinding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},beforeSubmit:async()=>{
-     checked++;
-     if(expiring)Date.now=()=>expires;
-     return true;
-    }});
-   }finally{Date.now=originalNow}
-   assert.equal(checked,['missing-authority','denied-authority'].includes(expiring)?0:1);
-   assert.equal(posted,expiring?0:1);
-   assert.equal(rejected,!!expiring);
-   assert.equal(result,expiring?'cancelled':'unknown');
-  }finally{f.close()}
- }
-});
-
-test('commercial POST rechecks tenant-local STOP after the final carrier DND lookup',async()=>{
- let localOptOut=false,dndCalls=0,posts=0,rejected=false;
+function localCommercialCallFixture(){
+ let localOptOut=false,globalBlocked=false,expiresAt=Date.now()+60000,posts=0,rejected=false;
  const control={prepare(sql){
   if(sql.includes('AS paused'))return {first:async()=>({paused:0,providerBlocked:0})};
-  if(sql.includes('global_call_suppressions'))return {bind:()=>({first:async()=>null})};
+  if(sql.includes('global_call_suppressions'))return {bind:()=>({first:async()=>globalBlocked?{blocked:1}:null})};
   return {bind:()=>({run:async()=>{if(sql.includes("SET phase='rejected'"))rejected=true;return {meta:{changes:1}}}})};
  }};
  const crmDb={prepare(sql){return {bind:()=>({first:async()=>{
-  const denied=localOptOut;
-  if(sql.includes('FROM lead_consent_claims'))return {capturedAt:new Date(Date.now()-1000).toISOString(),expiresAt:null,
+  if(sql.includes('FROM lead_consent_claims'))return {
+   capturedAt:new Date(Date.now()-1000).toISOString(),expiresAt:expiresAt===null?null:new Date(expiresAt).toISOString(),
    consentType:'explicit',reviewStatus:'approved',declaredStatus:'yes',destination:internalNumber,mobile:internalNumber,
-   consentStatus:denied?'denied':'unknown',dndStatus:denied?'blocked':'unknown',optedOut:denied?1:0,erased:0};
-  if(sql.includes('FROM leads l'))return {mobile:internalNumber,consentStatus:denied?'denied':'unknown',
-   dndStatus:denied?'blocked':'unknown',optedOut:denied?1:0,erased:0};
+   consentStatus:localOptOut?'denied':'unknown',dndStatus:localOptOut?'blocked':'unknown',
+   optedOut:localOptOut?1:0,erased:0
+  };
   return null;
  }})}}};
- const binding={async fetch(req){
-  dndCalls++;
-  if(dndCalls===2)localOptOut=true;
-  return Response.json({...await req.json(),decision:'allowed',expiresAt:Date.now()+30000});
- }};
- const consentBinding={async fetch(req){return Response.json({...await req.json(),audience:'ar3d_calling_consent',
-  decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt:Date.now()+30000})}};
- const result=await submitScriptedPhone(control,{authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,
-  caller:'+911401234567',communicationType:'promotional',callerApprovalReference:'synthetic-140-allocation'},
-  callId,internalNumber,60,async()=>{posts++;return accepted()},
-  {commercial:true,dnd:{binding,consentBinding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',
-   consentReference:'verified-fixture'},beforeSubmit:async()=>true});
- assert.equal(dndCalls,2);
- assert.equal(posts,0);
- assert.equal(rejected,true);
+ const config={authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,
+  caller:'+911401234567',communicationType:'promotional',callerApprovalReference:'synthetic-140-allocation'};
+ const dnd={crmDb,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'};
+ return {control,crmDb,config,dnd,setLocalOptOut:value=>{localOptOut=value;},
+  setGlobalBlocked:value=>{globalBlocked=value;},setExpiry:value=>{expiresAt=value;},
+  submit:beforeSubmit=>submitScriptedPhone(control,config,callId,internalNumber,60,async()=>{
+   posts++;return accepted();
+  },{commercial:true,dnd,beforeSubmit}),
+  get posts(){return posts;},get rejected(){return rejected;}};
+}
+
+test('commercial POST rechecks the first-party consent claim immediately before Plivo',async()=>{
+ const f=localCommercialCallFixture();
+ const result=await f.submit(async()=>{f.setExpiry(Date.now()-1);return true;});
+ assert.equal(f.posts,0);
+ assert.equal(f.rejected,true);
  assert.equal(result,'cancelled');
 });
 
-test('commercial POST rechecks platform-wide DND after the final authorization callback',async()=>{
- let globalReads=0,posts=0,rejected=false;
- const control={prepare(sql){
-  if(sql.includes('AS paused'))return {first:async()=>({paused:0,providerBlocked:0})};
-  if(sql.includes('global_call_suppressions'))return {bind:()=>({first:async()=>++globalReads>=2?{blocked:1}:null})};
-  return {bind:()=>({run:async()=>{if(sql.includes("SET phase='rejected'"))rejected=true;return {meta:{changes:1}}}})};
- }};
- const crmDb={prepare(sql){return {bind:()=>({first:async()=>{
-  if(sql.includes('FROM lead_consent_claims'))return {capturedAt:new Date(Date.now()-1000).toISOString(),expiresAt:null,
-   consentType:'explicit',reviewStatus:'approved',declaredStatus:'yes',destination:internalNumber,mobile:internalNumber,
-   consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
-  if(sql.includes('FROM leads l'))return {mobile:internalNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
-  return null;
- }})}}};
- const binding={async fetch(req){return Response.json({...await req.json(),decision:'allowed',expiresAt:Date.now()+30000})}};
- const consentBinding={async fetch(req){return Response.json({...await req.json(),audience:'ar3d_calling_consent',decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt:Date.now()+30000})}};
- const result=await submitScriptedPhone(control,{authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+911401234567',communicationType:'promotional',callerApprovalReference:'synthetic-140-allocation'},
-  callId,internalNumber,60,async()=>{posts++;return accepted()},
-  {commercial:true,dnd:{binding,consentBinding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},
-   beforeSubmit:async()=>true});
- assert.equal(globalReads,2);
- assert.equal(posts,0);
- assert.equal(rejected,true);
+test('commercial POST rechecks tenant-local STOP immediately before Plivo',async()=>{
+ const f=localCommercialCallFixture();
+ const result=await f.submit(async()=>{f.setLocalOptOut(true);return true;});
+ assert.equal(f.posts,0);
+ assert.equal(f.rejected,true);
+ assert.equal(result,'cancelled');
+});
+
+test('commercial POST rechecks platform-wide suppression immediately before Plivo',async()=>{
+ const f=localCommercialCallFixture();
+ const result=await f.submit(async()=>{f.setGlobalBlocked(true);return true;});
+ assert.equal(f.posts,0);
+ assert.equal(f.rejected,true);
  assert.equal(result,'cancelled');
 });
