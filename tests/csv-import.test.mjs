@@ -57,7 +57,7 @@ test('CSV captures lead source, purpose-specific consent claim and Do Not Call d
   'Name,Mobile,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call',
   'Synthetic lead,9876543210,Website,web-001,2026-11-30,Yes,Explicit,property_information,Website Form,consent-001,2026-11-30T10:00:00Z,,No',
   'Opted out,9876543211,Referral,ref-002,2026-11-29,No,,,,,,,Yes'
- ].join('\\n');
+ ].join('\n');
  const rows=parseLeadCsv(source);
  assert.equal(rows[0].leadSource,'Website');
  assert.equal(rows[0].sourceReference,'web-001');
@@ -71,7 +71,7 @@ test('CSV captures lead source, purpose-specific consent claim and Do Not Call d
  assert.equal(rows[1].doNotCall,true);
 });
 test('CSV rejects incomplete consent claims, inferred claims without expiry and invalid Do Not Call values',()=>{
- const base='Name,Mobile,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call\\n';
+ const base='Name,Mobile,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call\n';
  for(const row of [
   'A,9876543210,Yes,Explicit,property_information,website_form,,, ,No',
   'A,9876543210,Yes,Inferred,property_information,website_form,consent-001,2026-11-30T10:00:00Z,,No',
