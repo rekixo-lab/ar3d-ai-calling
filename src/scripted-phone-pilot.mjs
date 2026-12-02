@@ -118,7 +118,7 @@ export async function approvedCampaignPhone(env){
  const engine='sarvam';
  if(!sarvamConfigured(env)||env.AR3D_CAMPAIGN_SARVAM_DISCLOSURE!=='approved')return null;
  const verified=await env.CONTROL_DB.prepare(`SELECT p.id,t.display_name AS companyName FROM scripted_phone_pilots p
-   JOIN tenants t ON t.id=p.tenant_id AND t.status IN('trial','active')
+   JOIN tenants t ON t.id=p.tenant_id
    WHERE p.job_id IS NULL AND p.phase='completed' AND p.hangup_at IS NOT NULL AND p.provider_account_id=?
    AND p.caller=? AND p.destination=? AND p.tenant_id=? AND p.lead_id=?
    AND CASE WHEN json_valid(p.survey_json) THEN json_extract(p.survey_json,'$.phoneMeta.engine')=? AND json_extract(p.survey_json,'$.phoneMeta.channel') IS NULL ELSE 0 END LIMIT 1`)
