@@ -992,9 +992,16 @@ export async function handleScriptedPhoneCallback(req,env,{now=Date.now(),fetche
  if(!UUID.test(id)||rest.length)return error('not_found',404);
  const control=env.CONTROL_DB;
  try{
-  if(step==='industry-audio')return serveSchoolVoiceAudio(req,env,config,id,arg,now);
-  if(step==='behavior-audio')return serveBehaviorVoiceAudio(req,env,config,id,arg,now);
-  if(step==='behavior-stream'&&!arg)return handleBehaviorStreamUpgrade(req,env,config,id,{now,fetcher,finishOptOut:finishCampaignOptOut});
+  if(['industry-audio','behavior-audio','behavior-stream'].includes(step)){
+   const mediaRow=await control.prepare('SELECT * FROM scripted_phone_pilots WHERE id=?').bind(id).first();
+   if(!mediaRow||mediaRow.provider_account_id!==config.authId)return error('not_found',404);
+   const mediaConfig=callbackPhoneConfiguration(env,mediaRow,config);
+   if(!mediaConfig||mediaRow.caller!==mediaConfig.caller)return error('not_found',404);
+   if(step==='industry-audio')return serveSchoolVoiceAudio(req,env,mediaConfig,id,arg,now);
+   if(step==='behavior-audio')return serveBehaviorVoiceAudio(req,env,mediaConfig,id,arg,now);
+   if(!arg)return handleBehaviorStreamUpgrade(req,env,mediaConfig,id,{now,fetcher,finishOptOut:finishCampaignOptOut});
+   return error('not_found',404);
+  }
   if(step==='audio'){
    if(!arg?.endsWith('.mp3')||!AUDIO_PROMPTS.has(arg.slice(0,-4))||url.search)return error('not_found',404);
    // Scoped to the random pilot ID; serves prerecorded questions only.
