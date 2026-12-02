@@ -257,7 +257,7 @@ async function releaseJob(f,id,time=now+1000){
  const r=await expect(await jobReq(f,{action:'start',jobIds:[id],confirmDialing:true},clientActor,time),202);
  assert.equal(r.authorized,1);assert.equal(r.callsStarted,0);
 }
-const syntheticCdr=async()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'});
+const syntheticCdr=async()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:'911401234567',to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'});
 test('approved custom client campaign funds, submits one Plivo call, plays exact audio, advances signed Sarvam turns and settles verified CRM outcome',async()=>{
  const f=fixture();try{
   setupCallFixture(f);const {v,pack}=await approvePack(f);
@@ -829,7 +829,7 @@ test('funded extended realtime session survives the former 90s ceiling, commits 
   assert.equal(s.row().phase,'completed');assert.equal(s.doc().phoneMeta.sttDurationUnknown,0);
   delete f.env.AR3D_REALTIME_EXTENDED_APPROVED;
   const ended=await handleScriptedPhoneCallback(signed(f,s.j,'hangup',{Duration:'110'}),f.env,{now:now+114000});assert.equal(ended.status,204);
-  const cdr=async()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:120,call_duration:110,total_amount:'0.04'});
+  const cdr=async()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:'911401234567',to_number:'919000000001',billed_duration:120,call_duration:110,total_amount:'0.04'});
   assert.equal((await recoverBehaviorJob(f.env,{tenantId:tid,jobId:s.id,now:now+180000,fetcher:cdr})).state,'settled');
   const job=jobRow(f,s.id);assert.equal(job.result,'completed');assert.equal(Object.keys(JSON.parse(job.result_json).fields).length,12);
  }finally{f.close()}
