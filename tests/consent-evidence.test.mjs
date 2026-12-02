@@ -25,8 +25,8 @@ function stub(role='client_admin',leadFound=true,{optedOut=false,pendingEvidence
   }}}}};
   const CRM_DB={prepare(sql){return {bind(...params){log.push({sql,params,db:'crm'});return {
     async first(){
-      if(sql.includes('FROM leads WHERE'))return leadFound?
-        {id:lead,consent_status:consent,dnd_status:dnd,customer_segment:'unknown_contact'}:null;
+      if(sql.includes('FROM leads'))return leadFound?
+        {id:lead,mobile_e164:'+919876543210',consent_status:consent,dnd_status:dnd,customer_segment:'unknown_contact'}:null;
       if(sql.includes('FROM lead_opt_out_events'))return {total:optedOut?1:0};
       if(sql.includes('FROM lead_consent_evidence'))return {total:pendingEvidence};
       return null
@@ -57,7 +57,7 @@ test('evidence submission forbids grant/dnd flags, invalid source, future time a
     {...body,consentStatus:'granted'},
     {...body,dndStatus:'allowed'},
     {...body,source:'approved'},
-    {...body,purpose:'marketing'},
+    {...body,purpose:'Marketing!!'},
     {...body,reference:'x'},
     {...body,capturedAt:'2035-01-01T00:00:00Z'},
     {...body,capturedAt:'2026-01-01'},
@@ -65,6 +65,35 @@ test('evidence submission forbids grant/dnd flags, invalid source, future time a
   for(const b of wrong)assert.equal((await worker.fetch(req(path,'POST',b),stub().env)).status,400);
   assert.equal((await worker.fetch(req(path,'POST',body),stub('client_admin',false).env)).status,404);
 });
+
+test('manual CRM consent evidence creates a pending first-party claim and never grants calling permission',async()=>{
+ const path='/v1/human/leads/'+lead+'/consent-claims';
+ const {env,log}=stub();
+ const r=await worker.fetch(req(path,'POST',{
+  tenantId:tenant,source:'website_form',purpose:'property_information',
+  reference:'manual-form-123',capturedAt:'2026-11-17T10:00:00+05:30'
+ }),env);
+ assert.equal(r.status,201,await r.clone().text());
+ const result=await r.json();
+ assert.equal(result.reviewStatus,'pending');assert.equal(result.consentGranted,false);assert.equal(result.executionAllowed,false);
+ assert.ok(log.some(x=>x.sql.includes('INSERT OR IGNORE INTO lead_consent_claims')));
+ assert.ok(log.some(x=>x.sql.includes('consent_claim.submitted')));
+ assert.ok(!log.some(x=>/UPDATE leads|INSERT INTO calls/.test(x.sql)));
+});
+
+test('consent purpose codes cover School, appointment, finance, banking, insurance and custom AI',async()=>{
+ const purposes=['school_admission','appointment_reminder_v1','finance_due_notice_v1',
+  'banking_service_v1','insurance_renewal_v1','automobile_enquiry'];
+ for(const purpose of purposes){
+  const {env}=stub();
+  const response=await worker.fetch(req(path.replace('consent-evidence','consent-claims'),'POST',{...body,purpose}),env);
+  assert.equal(response.status,201,purpose+': '+await response.clone().text());
+  const result=await response.json();
+  assert.equal(result.consentGranted,false);
+  assert.equal(result.executionAllowed,false);
+ }
+});
+
 test('signed-in tenant viewer can read evidence; foreign tenant gets 403',async()=>{
   const {env,log}=stub('viewer');
   const res=await worker.fetch(req(path+'?tenantId='+tenant),env);

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture,tid,at,now,admin,client,lead,configureScriptedCampaign} from './helpers/calling-fixture.mjs';
-import {createHmac} from 'node:crypto';
+import {createHmac,randomUUID} from 'node:crypto';
 import {handleBehaviorCallJobs} from '../src/ai-behavior-jobs-routes.mjs';
-import {fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
+import {behaviorDispatchReadiness,fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
 import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE,prioritizeBehaviorRecovery} from '../src/ai-behavior-queue.mjs';
 import {handleScriptedPhoneCallback,finishCampaignOptOut} from '../src/scripted-phone-pilot.mjs';
 import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
@@ -60,6 +60,20 @@ async function balance(f){
 }
 const sarvam=s=>s.budget.accounts.find(a=>a.provider==='sarvam');
 function quote(v,p){return {digest:v.digest,speechSha256:p.speechSha256,expectedMicros:p.estimatedMicros,confirm:'GENERATE_REVIEWED_STATIC_PROMPT_NO_CALLS'}}
+test('AI behavior readiness blocks when either independent consent or carrier DND authority is missing',async()=>{
+ const f=fixture();try{
+  const consent=f.env.CALLING_CONSENT_SERVICE;
+  delete f.env.CALLING_CONSENT_SERVICE;
+  const noConsent=await behaviorDispatchReadiness(f.env,{now});
+  assert.equal(noConsent.ready,null);assert.equal(noConsent.reason,'consent_authority_service_required');
+  f.env.CALLING_CONSENT_SERVICE=consent;
+  const dnd=f.env.CALLING_DND_SERVICE;delete f.env.CALLING_DND_SERVICE;
+  const noDnd=await behaviorDispatchReadiness(f.env,{now});
+  assert.equal(noDnd.ready,null);assert.equal(noDnd.reason,'suppression_service_required');
+  f.env.CALLING_DND_SERVICE=dnd;
+ }finally{f.close()}
+});
+
 test('speech plan pins the same voice, typed replies, FAQs and system prompts; no customer data synthesis',async()=>{
  const q={field:'interest',text:'Interested?',type:'yes_no',choices:[],when:null,rules:[{equals:'no',reply:'Thank you for your time.',action:'end'}],retries:1,optional:false};
  const c={...config,mode:'conversational',language:'hi-en',questions:[q],faq:[{question:'Hours?',answer:'Ten to six.'}],voice:{...config.voice,prosodyVersion:1}};
@@ -196,6 +210,13 @@ test('approved behavior package is complete, tenant scoped, digest pinned and pl
 const clientActor={...client,token_hash:'d'.repeat(64)};
 function setupCallFixture(f){
  configureScriptedCampaign(f);const objects=setup(f);
+ f.r.db.prepare(`INSERT INTO lead_consent_claims
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+   expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  .run(tid,randomUUID(),lead,'+919000000001','yes','explicit','automobile_enquiry','signed_form',
+   'fictional-consent-ref',new Date(now-3600000).toISOString(),new Date(now+86400000).toISOString(),
+   'Synthetic signed form','behavior-form-001','client',at,'approved','admin',at);
  f.env.AR3D_AUTO_CDR_SETTLEMENT='approved';
  f.c.db.prepare('INSERT INTO human_sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)').run(clientActor.token_hash,clientActor.id,at,now+86400000);
  return objects;
@@ -216,7 +237,7 @@ async function approvePack(f,c=interactiveConfig){
 }
 const jobReq=(f,data,user=admin,time=now)=>handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs','POST',{tenantId:tid,...data}),f.env,user,{now:time});
 const reviewData=(v,pack,extra={})=>({action:'review',agentId:v.id,revision:v.revision,configDigest:v.digest,manifestDigest:pack.manifestSha256,purposeCode:'automobile_enquiry',
- maxSeconds:180,leadIds:[lead],consentReference:'fictional-consent-ref',dndReference:'fictional-dnd-ref',providerReference:'fictional-carrier-approval',reviewExpiresAt:now+3600000,confirmReviewedPublicPurpose:true,...extra});
+ maxSeconds:180,leadIds:[lead],dndReference:'fictional-dnd-ref',providerReference:'fictional-carrier-approval',reviewExpiresAt:now+3600000,confirmReviewedPublicPurpose:true,...extra});
 async function reviewJob(f,v,pack){
  const d=await expect(await jobReq(f,reviewData(v,pack)),201);
  assert.equal(d.callsStarted,0);assert.equal(d.reviewed,1);return d.jobIds[0];
@@ -225,7 +246,8 @@ function jobRow(f,id){return f.r.db.prepare('SELECT * FROM ai_behavior_call_jobs
 const callUuid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',requestUuid='synthetic-behavior-request';
 function signed(f,j,step,extra={}){
  const u=new URL(origin+'/v1/provider/plivo/scripted-pilot/'+j.session_id+'/'+step);
- for(const [k,v] of Object.entries({CallUUID:callUuid,RequestUUID:requestUuid,Direction:'outbound',From:'918000000000',To:'919000000001',...extra}))u.searchParams.set(k,v);
+ const caller=f.c.db.prepare('SELECT caller FROM scripted_phone_pilots WHERE id=?').get(j.session_id)?.caller||'+918000000000';
+ for(const [k,v] of Object.entries({CallUUID:callUuid,RequestUUID:requestUuid,Direction:'outbound',From:(caller.startsWith('+')?caller.slice(1):caller),To:'919000000001',...extra}))u.searchParams.set(k,v);
  const nonce='synthetic-behavior-nonce',pairs=[...u.searchParams].sort(([a],[b])=>a<b?-1:a>b?1:0);
  const sig=createHmac('sha256',f.env.PLIVO_AUTH_TOKEN).update(u.origin+u.pathname+'?'+pairs.map(([k,v])=>k+'='+v).join('&')+'.'+nonce).digest('base64');
  return new Request(u,{headers:{'X-Plivo-Signature-V3':sig,'X-Plivo-Signature-V3-Nonce':nonce}});
@@ -235,7 +257,7 @@ async function releaseJob(f,id,time=now+1000){
  const r=await expect(await jobReq(f,{action:'start',jobIds:[id],confirmDialing:true},clientActor,time),202);
  assert.equal(r.authorized,1);assert.equal(r.callsStarted,0);
 }
-const syntheticCdr=async()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'});
+const syntheticCdr=async()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:'911401234567',to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'});
 test('approved custom client campaign funds, submits one Plivo call, plays exact audio, advances signed Sarvam turns and settles verified CRM outcome',async()=>{
  const f=fixture();try{
   setupCallFixture(f);const {v,pack}=await approvePack(f);
@@ -260,7 +282,7 @@ test('approved custom client campaign funds, submits one Plivo call, plays exact
    posts++;assert.match(url,/\/Call\/$/);const body=JSON.parse(opts.body);assert.equal(body.to,'+919000000001');assert.equal(body.time_limit,180);
    return Response.json({request_uuid:requestUuid},{status:202});
   }});
-  assert.equal(dial?.state,'submitted',JSON.stringify(dial));assert.ok(dial.queriesUsed<=40);assert.equal(posts,1);assert.equal(dndChecks,1);
+  assert.equal(dial?.state,'submitted',JSON.stringify(dial));assert.ok(dial.queriesUsed<=40);assert.equal(posts,1);assert.equal(dndChecks,2,'carrier DND is checked before and immediately before the Plivo POST');
   const j=jobRow(f,id);
   assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+4000,fetcher:async()=>assert.fail('duplicate POST')})).state,'release_unavailable');
   const noSig=await handleScriptedPhoneCallback(new Request(signed(f,j,'answer').url),f.env,{now:now+4000});assert.equal(noSig.status,403);
@@ -528,7 +550,7 @@ async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,custom
  assert.equal(doc().phoneMeta.streamState,'offered');
  assert.doesNotMatch(await (await handleScriptedPhoneCallback(signed(f,j,'behavior-turn/0',{RecordingID:'not-a-stream'}),f.env,{now:now+5600,fetcher:async()=>assert.fail('live session cannot use recorded STT')})).text(),/<Record/);
  let clock=now+6000,requests=0,tick=null;const plivo=new SocketFixture(),sarvam=new SocketFixture();
- const phone={authId:f.env.PLIVO_AUTH_ID,token:f.env.PLIVO_AUTH_TOKEN,caller:f.env.AR3D_PLIVO_CALLER_NUMBER,origin};
+ const phone={authId:f.env.PLIVO_AUTH_ID,token:f.env.PLIVO_AUTH_TOKEN,caller:row().caller,origin};
  const opts={now:clock,clock:()=>clock,finishOptOut:finishCampaignOptOut,makePair:()=>[{},plivo],upgrade:()=>({status:101}),
   schedule:fn=>{tick=fn;return 1},unschedule:()=>{tick=null},fetcher:async(u,o)=>{
    requests++;
@@ -807,7 +829,7 @@ test('funded extended realtime session survives the former 90s ceiling, commits 
   assert.equal(s.row().phase,'completed');assert.equal(s.doc().phoneMeta.sttDurationUnknown,0);
   delete f.env.AR3D_REALTIME_EXTENDED_APPROVED;
   const ended=await handleScriptedPhoneCallback(signed(f,s.j,'hangup',{Duration:'110'}),f.env,{now:now+114000});assert.equal(ended.status,204);
-  const cdr=async()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:120,call_duration:110,total_amount:'0.04'});
+  const cdr=async()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:'911401234567',to_number:'919000000001',billed_duration:120,call_duration:110,total_amount:'0.04'});
   assert.equal((await recoverBehaviorJob(f.env,{tenantId:tid,jobId:s.id,now:now+180000,fetcher:cdr})).state,'settled');
   const job=jobRow(f,s.id);assert.equal(job.result,'completed');assert.equal(Object.keys(JSON.parse(job.result_json).fields).length,12);
  }finally{f.close()}
@@ -879,7 +901,7 @@ test('grounded live reply consent is explicit and dynamic speech uses the same r
  const p=await behaviorVoicePlan(c);
  assert.equal(p.prompts[0].id,'system_consent');
  assert.match(p.prompts[0].text,/approved public information/);
- assert.match(p.prompts[0].text,/Press 1 to consent or 2 to opt out/);
+ assert.match(p.prompts[0].text,/Press 1 to consent, or press 2 to stop all future AR3D calls to this number on behalf of any company/);
  const voice=p.voice,text='The showroom is at 10 Market Road.';
  const request=sarvamSpeechRequest({text,estimatedMicros:speechEstimateMicros(text,voice.model)},voice);
  assert.equal(request.model,'bulbul:v4-flash');
@@ -1009,7 +1031,13 @@ test('signed customer transfer uses one funded reviewed staff leg and independen
   const pending=await readAllCallingReport(f.env.CRM_DB,tid,blank,'shared',latest.deadline+61000);
   assert.equal(pending.staffHandoffs.total,1);assert.equal(pending.staffHandoffs.reviewDue,1);
   assert.equal(pending.totals.total,1,'staff legs must not double-count customer jobs');
-  assert.equal(await recoverHandoffAttempt(f.env,latest,{now:now+110000,fetcher:async url=>url.endsWith('/'+staff+'/')?Response.json({call_uuid:staff,parent_call_uuid:callUuid,call_direction:'outbound',from_number:'918000000000',to_number:'919000000002',billed_duration:30,call_duration:10,total_amount:'0.01'}):syntheticCdr()}),'settled');
+  const handoffCaller=j.caller.startsWith('+')?j.caller.slice(1):j.caller;
+  const handoffPrimaryCdr=()=>Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:handoffCaller,
+   to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'});
+  assert.equal(await recoverHandoffAttempt(f.env,latest,{now:now+110000,fetcher:async url=>url.endsWith('/'+staff+'/')
+   ?Response.json({call_uuid:staff,parent_call_uuid:callUuid,call_direction:'outbound',from_number:handoffCaller,
+     to_number:'919000000002',billed_duration:30,call_duration:10,total_amount:'0.01'})
+   :handoffPrimaryCdr()}),'settled');
   assert.equal(f.c.db.prepare('SELECT charged_seconds FROM tenant_minute_holds WHERE job_id=?').get(a.id).charged_seconds,30);
   assert.equal((await recoverBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+111000,fetcher:syntheticCdr})).state,'settled');
   assert.equal(f.c.db.prepare('SELECT charged_seconds FROM tenant_minute_holds WHERE job_id=?').get(id).charged_seconds,60);

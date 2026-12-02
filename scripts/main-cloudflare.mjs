@@ -31,12 +31,12 @@ export const REQUIRED_TABLES = Object.freeze({
     ...CONTROL_WHATSAPP_TABLES,...INDUSTRY_DRAFT_TABLES,...INDUSTRY_SNAPSHOT_TABLES,'ai_behavior_versions','ai_behavior_reviews','ai_behavior_audio_assets','industry_launch_requests','calling_dispatch_pause_events','school_audio_preparations','whatsapp_platform',
     'tenants','tenant_keys','project_links','tenant_numbers','tenant_audit_events',
     'human_users','tenant_memberships','human_sessions','human_invitations',
-    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','tenant_credit_topups','razorpay_topup_links','razorpay_adjustment_events','razorpay_monthly_plans','razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries','credit_gst_documents','razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries','razorpay_chargeback_adjustments','ai_semantic_request_claims','credit_gst_irp_registrations','credit_packages','credit_package_orders','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control','external_crm_connectors','ai_handoff_routes'
+    'human_login_limits','human_bootstrap_claim','human_ip_login_limits','human_mfa_settings','human_mfa_challenges','human_mfa_recovery_codes','provider_event_inbox','calling_script_bindings','calling_script_versions','company_profile_versions','calling_agent_publications','shared_voice_gateway','voice_call_routes','client_account_contacts','company_change_requests','scripted_phone_pilots','tenant_credit_budgets','tenant_credit_audit','tenant_minute_ledger','tenant_minute_holds','provider_financial_journal','tenant_credit_purchases','tenant_credit_topups','razorpay_topup_links','razorpay_adjustment_events','razorpay_monthly_plans','razorpay_subscriptions','razorpay_subscription_charges','razorpay_refund_recoveries','credit_gst_documents','razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries','razorpay_chargeback_adjustments','ai_semantic_request_claims','credit_gst_irp_registrations','credit_packages','credit_package_orders','provider_safety_events','provider_cost_reservations','provider_cost_reconciliations','calling_dispatch_settings','calling_company_settings','calling_capacity_signals','calling_funding_settings','provider_balance_snapshots','provider_balance_covered_calls','provider_manual_funding_control','external_crm_connectors','ai_handoff_routes','global_call_suppressions'
   ]),
   CRM_DB: Object.freeze([
     ...PROPERTY_TABLES,...WHATSAPP_TABLES,...INDUSTRY_CAMPAIGN_TABLES,'industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','ai_behavior_call_jobs','ai_behavior_followups',
     'leads','agents','calls','site_visits','crm_audit_events',
-    'lead_notes','conversation_simulations','lead_opt_out_events','lead_consent_evidence','call_campaign_drafts','call_campaign_candidates','call_intent_proposals','calling_policies','calling_clearances','calling_runs','calling_jobs','scripted_call_results','lead_staff_assignments','verified_provider_call_costs','external_crm_sync_settings','external_crm_outbox','ai_handoff_attempts',
+    'lead_notes','conversation_simulations','lead_opt_out_events','lead_consent_evidence','lead_consent_claims','call_campaign_drafts','call_campaign_candidates','call_intent_proposals','calling_policies','calling_clearances','calling_runs','calling_jobs','scripted_call_results','lead_staff_assignments','verified_provider_call_costs','external_crm_sync_settings','external_crm_outbox','ai_handoff_attempts',
   ]),
 });
 export const REQUIRED_COLUMNS = Object.freeze({
@@ -104,6 +104,7 @@ export const REQUIRED_COLUMNS = Object.freeze({
     provider_balance_covered_calls: Object.freeze(['provider','tenant_id','job_id','snapshot_sequence']),
     provider_manual_funding_control: Object.freeze(['id','enabled','revision','updated_by','updated_at']),
     ai_handoff_routes: Object.freeze(['tenant_id','revision','state','staff_user_id','staff_number','consent_ref','provider_ref','expires_at','actor_id','created_at']),
+    global_call_suppressions: Object.freeze(['mobile_e164','source','reason','actor','created_at']),
     external_crm_connectors: Object.freeze(['tenant_id','provider','state','settings_json','credential_ciphertext','test_state','tested_at','last_success_at','last_error_code','created_by','updated_by','created_at','updated_at']),
   }),
   CRM_DB: Object.freeze({
@@ -130,9 +131,10 @@ export const REQUIRED_COLUMNS = Object.freeze({
     whatsapp_inbound_messages: Object.freeze(['tenant_id','id','lead_id','text','message_type','received_at']),
     whatsapp_event_receipts: Object.freeze(['tenant_id','event_key','payload_json','processed_at','received_at','cursor']),
     leads: Object.freeze(['tenant_id','consent_status','dnd_status','interest_status','followup_at',
-      'customer_segment','plot_size_preference','visit_date_preference']),
+      'customer_segment','plot_size_preference','visit_date_preference','lead_source_detail','lead_source_reference','enquiry_at']),
+    lead_consent_claims: Object.freeze(['tenant_id','id','lead_id','destination','declared_status','consent_type','purpose_code','channel','evidence_reference','captured_at','expires_at','source_name','source_reference','submitted_by','submitted_at','review_status','reviewed_by','reviewed_at','review_reason']),
     conversation_simulations: Object.freeze(['tenant_id','state_json','expires_at']),
-    lead_opt_out_events: Object.freeze(['tenant_id','lead_id','source','created_at']),
+    lead_opt_out_events: Object.freeze(['tenant_id','id','lead_id','source','reason','actor','created_at']),
     lead_consent_evidence: Object.freeze(['tenant_id','lead_id','review_status','submitted_by']),
     call_campaign_drafts: Object.freeze(['tenant_id','status','language_mode']),
     call_campaign_candidates: Object.freeze(['tenant_id','campaign_id','lead_id']),
@@ -168,7 +170,7 @@ export function getCredentials(input) {
   return credentials;
 }
 
-export function makeMainConfig(template, credentials) {
+export function makeMainConfig(template, credentials, internalCaller=template?.vars?.AR3D_PLIVO_CALLER_NUMBER) {
   // Lock this Worker to its one explicitly approved custom hostname only.
   // Never accept wildcard routes or another AR3D project's hostname.
   const domainRoutes = template?.routes;
@@ -176,13 +178,17 @@ export function makeMainConfig(template, credentials) {
     domainRoutes[0]?.pattern === 'aicalling.ar3dstudio.in' &&
     domainRoutes[0]?.custom_domain === true &&
     Object.keys(domainRoutes[0]).length === 2;
+  // The single 080 caller is reserved for the verified internal pilot only.
+  // Commercial customer calls use their separately approved telecom route;
+  // this value never authorizes promotional, BFSI or service dispatch.
   // Enable the deployed School product switch per owner direction.
   // This does not supply carrier, funding or recipient authorization.
   // The shared persistent emergency pause remains effective.
   // Reject any other variable before a remote write.
-  const onlyApprovedCaller = template?.vars &&
+  const verified080InternalCaller = typeof internalCaller==='string'&&/^\+9180\d{8}$/.test(internalCaller);
+  const onlyApprovedCaller = template?.vars && verified080InternalCaller &&
     Object.keys(template.vars).length === 2 &&
-    template.vars.AR3D_PLIVO_CALLER_NUMBER === '+918065491333' &&
+    template.vars.AR3D_PLIVO_CALLER_NUMBER === internalCaller &&
     template.vars.AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED === 'enabled';
   // Reuse the existing minute schedule. WhatsApp runs through one dedicated
   // queue consumer, keeping its D1 budget separate without another cron slot.
@@ -238,6 +244,8 @@ export const REQUIRED_SAFETY_TRIGGERS = Object.freeze({
   trg_agents_block_active_update: ['before update of status on agents','raise(abort'],
   trg_call_intent_proposal_immutable: ['before update on call_intent_proposals','raise(abort'],
   trg_call_intent_proposal_no_provider: ['before insert on call_intent_proposals','raise(abort'],
+  trg_lead_consent_claim_update: ['before update on lead_consent_claims','old.review_status','raise(abort'],
+  trg_lead_consent_claim_no_delete: ['before delete on lead_consent_claims','raise(abort'],
 });
 
 export const REQUIRED_HANDOFF_ATTEMPT_TRIGGERS=Object.freeze({
@@ -691,12 +699,23 @@ export function checkIndustryCampaignTriggers(records){
   if(parts.some(p=>!rows.get(name)?.includes(p)))throw Error('Industry campaign safety trigger missing or invalid: '+name);
  }
 }
-export function checkSafetyTriggers(records,{allowCallIntentUpgrade=false}={}) {
+export const REQUIRED_GLOBAL_SUPPRESSION_TRIGGERS=Object.freeze({
+ trg_global_call_suppressions_no_update:['before update on global_call_suppressions','raise(abort'],
+ trg_global_call_suppressions_no_delete:['before delete on global_call_suppressions','raise(abort']
+});
+export function checkGlobalSuppressionTriggers(records){
+ if(!Array.isArray(records))throw Error('Invalid global suppression trigger inspection.');
+ const triggers=new Map(records.map(row=>[row?.name,String(row?.sql||'').toLowerCase().replace(/\s+/g,' ').trim()]));
+ for(const [name,parts] of Object.entries(REQUIRED_GLOBAL_SUPPRESSION_TRIGGERS))
+  if(parts.some(part=>!triggers.get(name)?.includes(part)))throw Error('Global suppression safety trigger missing or invalid: '+name);
+}
+export function checkSafetyTriggers(records,{allowCallIntentUpgrade=false,allowFirstPartyConsentUpgrade=false}={}) {
   if (!Array.isArray(records)) throw Error('Invalid CRM trigger inspection result.');
   const triggers = new Map(records.map(row => [row?.name, String(row?.sql || '')
     .toLowerCase().replace(/\s+/g, ' ').trim()]));
   for (const [name, signatures] of Object.entries(REQUIRED_SAFETY_TRIGGERS)) {
     if (allowCallIntentUpgrade && name.startsWith('trg_call_intent_')) continue;
+    if (allowFirstPartyConsentUpgrade && name.startsWith('trg_lead_consent_claim_')) continue;
     const sql = triggers.get(name);
     if (!sql || signatures.some(signature => !sql.includes(signature)))
       throw Error('CRM safety trigger missing or invalid: ' + name + '. Deployment refused.');
@@ -745,6 +764,8 @@ export function checkTables(tables, binding, mode) {
   const missing = expected.filter(name => !present.has(name));
   if(mode==='preflight'){
     const exact=names=>missing.length===names.length&&names.every(name=>missing.includes(name));
+    if(binding==='CONTROL_DB'&&exact(['global_call_suppressions']))return 'control_global_suppressions_upgrade';
+    if(binding==='CRM_DB'&&exact(['lead_consent_claims']))return 'crm_first_party_consent_upgrade';
     if(binding==='CONTROL_DB'&&exact(['external_crm_connectors']))return 'control_external_crm_connector_upgrade';
     if(binding==='CRM_DB'&&exact(['external_crm_sync_settings','external_crm_outbox']))return 'crm_external_crm_outbox_upgrade';
     if(binding==='CRM_DB'&&recentReleasePlan(missing,binding)?.includes('handoff_attempts'))return 'crm_recent_release_upgrade';
@@ -835,17 +856,17 @@ export function checkTables(tables, binding, mode) {
   throw Error('Invalid verification mode');
 }
 
-export function checkColumns(columns, binding, tableName) {
+export function checkColumns(columns, binding, tableName, allowMissing=[]) {
   const expected = REQUIRED_COLUMNS[binding]?.[tableName];
-  if (!expected || !Array.isArray(columns)) throw Error('Invalid column inspection input.');
-  const missing = expected.filter(column => !columns.includes(column));
+  if (!expected || !Array.isArray(columns)||!Array.isArray(allowMissing)) throw Error('Invalid column inspection input.');
+  const missing = expected.filter(column => !columns.includes(column)&&!allowMissing.includes(column));
   if (missing.length) throw Error(D1_NAME[binding] + '.' + tableName + ' missing columns: ' + missing.join(', ') + '; existing columns: ' + columns.join(', '));
 }
 
-export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, template }) {
+export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, template, internalCaller=template?.vars?.AR3D_PLIVO_CALLER_NUMBER }) {
   if (!['preflight','fresh','ready'].includes(mode)) throw Error('Choose preflight, fresh or ready.');
   // Fail closed on unexpected Wrangler routing or database identity BEFORE all API calls.
-  const config = makeMainConfig(template, credentials);
+  const config = makeMainConfig(template, credentials, internalCaller);
   const base = 'https://api.cloudflare.com/client/v4/accounts/' + credentials.account + '/d1/database/';
   const headers = { Authorization: 'Bearer ' + credentials.token, 'Content-Type': 'application/json' };
   async function call(url, options = {}) {
@@ -873,13 +894,14 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
       const plan=recentReleasePlan(REQUIRED_TABLES[binding].filter(x=>!names.includes(x)),binding);
       if(plan)pendingRelease.push(...plan);
     }
-    if (['control_recent_release_upgrade','crm_recent_release_upgrade',...messagingUpgradeStates,'control_semantic_irp_upgrade','control_gst_irp_upgrade','control_semantic_claim_upgrade','control_chargeback_adjustment_upgrade','control_billing_reconcile_upgrade','control_gst_document_upgrade','control_razorpay_subscriptions_upgrade','control_razorpay_monthly_upgrade','control_razorpay_adjustment_upgrade','control_credit_packages_upgrade','control_razorpay_upgrade','control_credit_topup_upgrade','control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
+    if (['control_recent_release_upgrade','crm_recent_release_upgrade','control_global_suppressions_upgrade','crm_first_party_consent_upgrade','first_party_calling_upgrade',...messagingUpgradeStates,'control_semantic_irp_upgrade','control_gst_irp_upgrade','control_semantic_claim_upgrade','control_chargeback_adjustment_upgrade','control_billing_reconcile_upgrade','control_gst_document_upgrade','control_razorpay_subscriptions_upgrade','control_razorpay_monthly_upgrade','control_razorpay_adjustment_upgrade','control_credit_packages_upgrade','control_razorpay_upgrade','control_credit_topup_upgrade','control_ai_behavior_voice_upgrade','control_ai_behavior_upgrade','control_industry_drafts_upgrade','control_industry_snapshots_upgrade','control_industry_launch_upgrade','control_dispatch_pause_upgrade','control_school_audio_upgrade','control_whatsapp_platform_upgrade','control_client_accounts_upgrade','control_publication_upgrade','control_profile_upgrade',
          'control_script_upgrade','crm_dispatch_upgrade','ready','crm_call_intent_upgrade',
          'crm_scripted_results_upgrade','crm_industry_campaign_upgrade','crm_industry_jobs_upgrade','crm_industry_admission_upgrade','crm_industry_cdr_upgrade','crm_industry_terminal_upgrade','crm_industry_dispatch_upgrade','crm_notice_jobs_upgrade','crm_behavior_call_upgrade','crm_behavior_followup_upgrade','control_company_change_upgrade','control_external_crm_connector_upgrade','crm_external_crm_outbox_upgrade','external_crm_connectors_upgrade',
          'control_scripted_pilot_upgrade','control_dispatch_settings_upgrade','control_funding_settings_upgrade','control_manual_balances_upgrade','control_credit_upgrade','control_minute_ledger_upgrade','control_minute_holds_upgrade','control_provider_journal_upgrade','control_credit_purchase_upgrade','control_provider_safety_upgrade','control_provider_reserve_upgrade','control_provider_reconcile_upgrade','crm_staff_upgrade','crm_cdr_upgrade','crm_staff_cdr_upgrade'].includes(state)) {
       if (binding === 'CRM_DB') {
         const triggers = await query(id, "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_%'");
-        checkSafetyTriggers(triggers,{allowCallIntentUpgrade:state === 'crm_call_intent_upgrade'});
+        checkSafetyTriggers(triggers,{allowCallIntentUpgrade:state === 'crm_call_intent_upgrade',
+          allowFirstPartyConsentUpgrade:['crm_first_party_consent_upgrade','first_party_calling_upgrade'].includes(state)});
         if(names.includes('industry_campaigns'))checkIndustryCampaignTriggers(triggers);
         if(names.includes('industry_call_jobs'))checkIndustryJobTriggers(triggers);
         if(names.includes('industry_funded_admissions'))checkIndustryAdmissionTriggers(triggers);
@@ -891,6 +913,10 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         if(names.includes('ai_behavior_followups'))checkBehaviorFollowupTriggers(triggers);
         if(names.includes('ai_handoff_attempts'))checkHandoffAttemptTriggers(triggers);
         if(names.includes('external_crm_outbox'))checkExternalCrmTriggers(await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_external_crm_outbox_%'"));
+      }
+      if(binding==='CONTROL_DB'&&names.includes('global_call_suppressions')){
+        const triggers=await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_global_call_suppressions_%'");
+        checkGlobalSuppressionTriggers(triggers);
       }
       if(binding==='CONTROL_DB'&&names.includes('ai_handoff_routes')){
         checkHandoffRouteTriggers(await query(id,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_handoff_route_%'"));
@@ -996,6 +1022,8 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
       }
       for (const table of Object.keys(REQUIRED_COLUMNS[binding])) {
         if(messagingMissingTables(state).includes(table))continue;
+        if(['control_global_suppressions_upgrade','first_party_calling_upgrade'].includes(state)&&binding==='CONTROL_DB'&&table==='global_call_suppressions')continue;
+        if(['crm_first_party_consent_upgrade','first_party_calling_upgrade'].includes(state)&&binding==='CRM_DB'&&table==='lead_consent_claims')continue;
         if(state==='control_recent_release_upgrade'&&!names.includes(table)&&Object.values(recentControlGroups).flat().includes(table))continue;
         if(state==='crm_recent_release_upgrade'&&!names.includes(table)&&['external_crm_sync_settings','external_crm_outbox','ai_handoff_attempts'].includes(table))continue;
         if(state==='control_external_crm_connector_upgrade'&&table==='external_crm_connectors')continue;
@@ -1052,7 +1080,18 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         if (state === 'crm_call_intent_upgrade' && table === 'call_intent_proposals')continue;
         if (state === 'crm_scripted_results_upgrade' && table === 'scripted_call_results')continue;
         const columns = await query(id, 'PRAGMA table_info(' + table + ')');
-        checkColumns(columns.map(x => x.name), binding, table);
+        let allowMissing=[];
+        if(binding==='CRM_DB'&&['crm_first_party_consent_upgrade','first_party_calling_upgrade'].includes(state)){
+          const presentColumns=new Set(columns.map(x=>x.name));
+          if(table==='leads'){
+            const sourceColumns=['lead_source_detail','lead_source_reference','enquiry_at'];
+            const missingSource=sourceColumns.filter(column=>!presentColumns.has(column));
+            if(missingSource.length>0&&missingSource.length!==sourceColumns.length)
+              throw Error('CRM_DB.leads has a partial first-party source migration; manual inspection required.');
+            allowMissing=missingSource;
+          }
+        }
+        checkColumns(columns.map(x => x.name), binding, table,allowMissing);
       }
     }
   }
@@ -1073,6 +1112,9 @@ export function verifiedSchemaState(modes) {
   // These are whole, explicitly reviewed additive groups on the complete
   // prior Calling schema. A completed group can be resumed after a failed
   // deployment; arbitrary partial tables or unrelated upgrades still fail.
+  if(modes?.CONTROL_DB==='control_global_suppressions_upgrade'&&modes?.CRM_DB==='crm_first_party_consent_upgrade')return 'first_party_calling_upgrade';
+  if(modes?.CONTROL_DB==='control_global_suppressions_upgrade'&&modes?.CRM_DB==='ready')return 'control_global_suppressions_upgrade';
+  if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_first_party_consent_upgrade')return 'crm_first_party_consent_upgrade';
   if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'external_crm_connectors_upgrade';
   if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='ready')return 'control_external_crm_connector_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'crm_external_crm_outbox_upgrade';
@@ -1182,7 +1224,11 @@ async function run() {
   const mode = process.argv[2] || 'preflight';
   const credentials = getCredentials(process.env);
   const template = JSON.parse(readFileSync('wrangler.example.jsonc', 'utf8'));
-  const { config, modes, pendingRelease } = await inspectCloudflare({ credentials, mode, template });
+  const internalCaller=String(process.env.AR3D_PLIVO_CALLER_NUMBER||'');
+  if(!/^\+9180\d{8}$/.test(internalCaller))
+    throw Error('Production internal pilot requires the verified 080 caller in AR3D_PLIVO_CALLER_NUMBER (+9180 plus 8 digits).');
+  template.vars.AR3D_PLIVO_CALLER_NUMBER=internalCaller;
+  const { config, modes, pendingRelease } = await inspectCloudflare({ credentials, mode, template, internalCaller });
   const privateServices=configuredPrivateServices(config.services||[],process.env);
   if(privateServices.length)config.services=privateServices;
   const state = verifiedSchemaState(modes);

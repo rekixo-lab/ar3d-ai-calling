@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyPrivateWorkerServices} from '../scripts/verify-private-worker-services.mjs';
+import {verifyPrivateWorkerServices,privateServiceReadinessOverrides} from '../scripts/verify-private-worker-services.mjs';
 
 const accountId='a'.repeat(32),token='synthetic-cloudflare-api-token-for-tests';
 
@@ -42,7 +42,7 @@ test('permission and redirect errors fail closed without exposing provider respo
 test('no optional private service is requested unless its readiness flag is explicit',async()=>{
  let calls=0;
  const result=await verifyPrivateWorkerServices({accountId,token,env:{},fetcher:async()=>{calls++;return new Response('unused')}});
- assert.deepEqual(result,{verified:[]});
+ assert.deepEqual(result,{verified:[],missing:[]});
  assert.equal(calls,0);
 });
 
@@ -92,4 +92,40 @@ test('metadata failure, truncated domain inventory and invalid explicit kind nev
  let calls=0;
  await assert.rejects(verifyPrivateWorkerServices({accountId,token,kind:'unrelated-production',fetcher:async()=>{calls++;throw Error('unexpected')}}),/invalid_private_worker_kind/);
  assert.equal(calls,0);
+});
+
+test('safe publish reports missing optional authorities without trusting or binding them',async()=>{
+ const result=await verifyPrivateWorkerServices({accountId,token,allowMissing:true,env:{
+  AR3D_CONSENT_BINDING_READY:'true',AR3D_DND_BINDING_READY:'true'
+ },fetcher:async url=>{
+  if(url.endsWith('/ar3d-calling-consent'))return new Response('missing',{status:404});
+  if(url.endsWith('/subdomain'))return Response.json({success:true,result:{enabled:false,previews_enabled:false}});
+  if(url.includes('/workers/domains?'))return Response.json({success:true,result:[]});
+  return new Response('synthetic private Worker');
+ }});
+ assert.deepEqual(result,{verified:['ar3d-calling-dnd'],missing:['ar3d-calling-consent']});
+ assert.deepEqual(privateServiceReadinessOverrides(result.missing),{
+  AR3D_CONSENT_BINDING_READY:'false',AR3D_DND_BINDING_READY:'false'
+ });
+});
+
+test('a missing member disables the whole notice authority pair and unapproved GST IRP stays off',()=>{
+ assert.deepEqual(privateServiceReadinessOverrides(['ar3d-calling-notice-record']),{
+  AR3D_NOTICE_BINDINGS_READY:'false'
+ });
+ assert.deepEqual(privateServiceReadinessOverrides(['ar3d-calling-gst-irp']),{
+  AR3D_GST_IRP_BINDING_READY:'false'
+ });
+ assert.throws(()=>privateServiceReadinessOverrides(['ar3d-calling-gst-irp'],{
+  AR3D_GST_IRP_ENABLED:'approved'
+ }),/gst_irp_worker_missing_when_enabled/);
+});
+
+test('existing private Worker exposure or metadata errors still block safe publish',async()=>{
+ await assert.rejects(verifyPrivateWorkerServices({accountId,token,allowMissing:true,env:{
+  AR3D_DND_BINDING_READY:'true'
+ },fetcher:async url=>{
+  if(url.endsWith('/subdomain'))return Response.json({success:true,result:{enabled:true,previews_enabled:false}});
+  return new Response('synthetic private Worker');
+ }}),/private_worker_public_or_preview_url/);
 });

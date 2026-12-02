@@ -13,6 +13,8 @@ const approvals=Object.freeze([
 ]);
 export function schoolDispatchBlockers(env){
  const missing=[];
+ if(typeof env?.CALLING_CONSENT_SERVICE?.fetch!=='function')missing.push('independent_consent_authority_required');
+ if(typeof env?.CALLING_DND_SERVICE?.fetch!=='function')missing.push('carrier_dnd_authority_required');
  // The isolated production template explicitly enables this product switch.
  // Absence means available, not approved. Explicit invalid/off fails closed.
  if(env.AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED!==undefined&&env.AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED!=='enabled')

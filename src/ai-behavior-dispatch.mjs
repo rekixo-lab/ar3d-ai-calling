@@ -16,9 +16,10 @@ const enabled=behaviorCallsEnabled;
 export async function behaviorDispatchReadiness(baseEnv,{now=Date.now()}={}){
  const blocked=reason=>({ready:null,reason,windowOpen:inCallingWindow(now)});
  try{
+  if(typeof baseEnv?.CALLING_CONSENT_SERVICE?.fetch!=='function')return blocked('consent_authority_service_required');
   if(typeof baseEnv?.CALLING_DND_SERVICE?.fetch!=='function')return blocked('suppression_service_required');
   if(!enabled(baseEnv))return blocked('custom_call_configuration_required');
-  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env);
+  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env,{communicationType:env.AR3D_AI_BEHAVIOR_COMMUNICATION_TYPE||'promotional'});
   if(!config)return blocked('carrier_approval_required');
   if(!fundedDispatchApproved(env))return blocked('funding_setup_required');
   if(!automaticMinuteSettlementApproved(env))return blocked('settlement_setup_required');
@@ -107,7 +108,7 @@ export async function dispatchBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Dat
    const changed=await db.prepare("UPDATE ai_behavior_call_jobs SET state='posting',updated_at=? WHERE tenant_id=? AND id=? AND state='claimed' AND updated_at=? AND session_id=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<=? AND "+sharedCapacityCount+"<=?").bind(ts,tid,id,fresh.updated_at,sessionId,ts+behaviorDeadline(j),tid,tid,Math.min(liveCap,settings.maxPerCompany),liveCap).run();
    return changed.meta.changes===1;
   };
-  const result=await submitScriptedPhone(c,config,sessionId,j.destination,j.max_seconds,fetcher,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,consentBinding:env.CALLING_CONSENT_SERVICE,tenantId:tid,leadId:j.lead_id,purpose:j.purpose_code,consentReference:j.consent_ref},beforeSubmit});
+  const result=await submitScriptedPhone(c,config,sessionId,j.destination,j.max_seconds,fetcher,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,consentBinding:env.CALLING_CONSENT_SERVICE,crmDb:db,tenantId:tid,leadId:j.lead_id,purpose:j.purpose_code,consentReference:j.consent_ref},beforeSubmit,clock});
   const latest=await behaviorJob(db,tid,id);if(!latest||latest.session_id!==sessionId)return state('locked');
   if(result==='submitted'&&latest.state==='posting')return state(await move(db,latest,'submitted',clock())?'submitted':'locked');
   if(latest.state==='claimed')return noPost(env,latest,clock());

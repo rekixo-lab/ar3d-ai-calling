@@ -80,7 +80,7 @@ export async function handleCrmRequest(req,env,user){
       if(!isXlsx&&typeof d.csv!=='string')return fail('CSV text required');
       const headersOnly=path.endsWith('/columns');
       if(headersOnly&&(d.columnMap!==undefined||d.campaign!==undefined))return fail('Invalid column inspection request');
-      const options={columnMap:d.columnMap,headersOnly};
+      const options={columnMap:d.columnMap,headersOnly,requireFirstPartyFields:!headersOnly};
       const rows=isXlsx?await parseLeadXlsxBase64(d.xlsxBase64,options):parseLeadCsv(d.csv,options),{db,tid}=access;
       if(headersOnly)return json({...rows,notice:'Map only supported CRM fields. No records, consent or calls are created.'});
       const campaign=d.campaign;
@@ -99,25 +99,61 @@ export async function handleCrmRequest(req,env,user){
           .bind(...(shared?[tid,mobiles,tid,mobiles]:[tid,mobiles])).all();
         const existing=new Set(found.results.filter(row=>!row.suppressed).map(row=>row.mobile));
         const suppressed=new Set(found.results.filter(row=>row.suppressed).map(row=>row.mobile));
+        const consentYes=rows.filter(row=>row.consentDeclared==='yes').length;
+        const consentNo=rows.filter(row=>row.consentDeclared==='no').length;
+        const consentUnknown=rows.length-consentYes-consentNo;
+        const doNotCall=rows.filter(row=>row.doNotCall).length;
         return json({valid:true,rows:rows.length,existingCount:existing.size,suppressedCount:suppressed.size,
+          consentYes,consentNo,consentUnknown,doNotCall,
           wouldInsert:rows.length-existing.size-suppressed.size,preview:rows.slice(0,10).map(row=>({
             ...row,alreadyInCrm:existing.has(row.mobile),suppressed:suppressed.has(row.mobile)
-          })),notice:'Preview is advisory; concurrent CRM imports can change actual inserted count. Consent/DND remains unknown.'});
+          })),notice:'Client declarations are stored as pending claims. No consent is granted and no calls are placed by import.'});
       }
-      const stamp=now(),leadRows=rows.map(row=>({...row,id:crypto.randomUUID(),
-        requirementsJson:JSON.stringify(row.requirement?{raw:row.requirement}:{})}));
-      const chunks=[];for(let i=0;i<leadRows.length;i+=100)chunks.push(leadRows.slice(i,i+100));
+      const stamp=now(),leadRows=rows.map(row=>({...row,id:crypto.randomUUID(),claimId:crypto.randomUUID(),
+        optOutEventId:crypto.randomUUID(),requirementsJson:JSON.stringify(row.requirement?{raw:row.requirement}:{})}));
+      const rowsJson=JSON.stringify(leadRows),chunks=[];for(let i=0;i<leadRows.length;i+=100)chunks.push(leadRows.slice(i,i+100));
       const statements=chunks.map(chunk=>db.prepare(`INSERT INTO leads
         (tenant_id,id,name,mobile_e164,source_type,consent_status,dnd_status,
          preferred_location,budget_min_inr,budget_max_inr,requirements_json,created_at,updated_at,
-         customer_segment,plot_size_preference,visit_date_preference)
+         customer_segment,plot_size_preference,visit_date_preference,lead_source_detail,lead_source_reference,enquiry_at)
         SELECT ?,row.value->>'$.id',row.value->>'$.name',row.value->>'$.mobile','excel','unknown','unknown',
          row.value->>'$.location',row.value->>'$.budgetMinInr',row.value->>'$.budgetMaxInr',
          row.value->>'$.requirementsJson',?,?,row.value->>'$.customerSegment',row.value->>'$.plotSizePreference',
-         row.value->>'$.visitDatePreference'
+         row.value->>'$.visitDatePreference',row.value->>'$.leadSource',row.value->>'$.sourceReference',row.value->>'$.enquiryDate'
         FROM json_each(?) row WHERE ${shared?"NOT EXISTS(SELECT 1 FROM customer_erasure_receipts WHERE tenant_id=? AND mobile_e164=row.value->>'$.mobile')":'1'}
         ON CONFLICT(tenant_id,mobile_e164) DO NOTHING`).bind(tid,stamp,stamp,JSON.stringify(chunk),...(shared?[tid]:[])));
-      // D1.batch is transactional: either the entire file succeeds or none is committed.
+      // A client declaration is immutable intake evidence only. It cannot
+      // grant consent; only a separate Super Admin evidence review can approve it.
+      statements.push(db.prepare(`INSERT OR IGNORE INTO lead_consent_claims
+        (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,
+         evidence_reference,captured_at,expires_at,source_name,source_reference,submitted_by,submitted_at)
+        SELECT ?,row.value->>'$.claimId',l.id,l.mobile_e164,row.value->>'$.consentDeclared',
+         row.value->>'$.consentType',row.value->>'$.consentPurpose',row.value->>'$.consentChannel',
+         row.value->>'$.consentEvidenceReference',row.value->>'$.consentCapturedAt',row.value->>'$.consentExpiresAt',
+         row.value->>'$.leadSource',row.value->>'$.sourceReference',?,?
+        FROM json_each(?) row JOIN leads l ON l.tenant_id=? AND l.mobile_e164=row.value->>'$.mobile'
+        WHERE row.value->>'$.consentDeclared' IN('yes','no')
+        AND ${shared?"NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND e.mobile_e164=l.mobile_e164)":'1'}`)
+        .bind(tid,user.id,stamp,rowsJson,tid));
+      // An explicit Do Not Call declaration is a suppression, not an unverified
+      // consent claim. Record it before updating the lead so the SQL trigger
+      // permanently prevents an accidental reversal.
+      statements.push(db.prepare(`INSERT OR IGNORE INTO lead_opt_out_events
+        (tenant_id,id,lead_id,source,reason,actor,created_at)
+        SELECT l.tenant_id,row.value->>'$.optOutEventId',l.id,'customer_request',
+         'Customer marked Do Not Call in uploaded file','human:'||?,?
+        FROM json_each(?) row JOIN leads l ON l.tenant_id=? AND l.mobile_e164=row.value->>'$.mobile'
+        WHERE json_extract(row.value,'$.doNotCall')=1
+        AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)`)
+        .bind(user.id,stamp,rowsJson,tid));
+      if(leadRows.some(row=>row.doNotCall)){
+        statements.push(db.prepare(`UPDATE leads SET consent_status='denied',dnd_status='blocked',updated_at=?
+          WHERE tenant_id=? AND mobile_e164 IN (
+            SELECT json_extract(value,'$.mobile') FROM json_each(?) WHERE json_extract(value,'$.doNotCall')=1
+          ) AND EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=leads.tenant_id AND o.lead_id=leads.id)`)
+          .bind(stamp,tid,rowsJson));
+      }
+      // D1.batch is transactional: leads, claims, opt-outs and audit commit together.
       statements.push(db.prepare(`INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at)
         VALUES(?,?,'human:'||?,?,?,?)`).bind(tid,crypto.randomUUID(),user.id,isXlsx?'leads.xlsx_import':'leads.csv_import',String(rows.length),stamp));
       let campaignId;
@@ -132,7 +168,9 @@ export async function handleCrmRequest(req,env,user){
             SELECT l.tenant_id,?,l.id,? FROM leads l WHERE l.tenant_id=? AND l.mobile_e164 IN (SELECT value FROM json_each(?))
             AND l.consent_status!='denied' AND l.dnd_status!='blocked'
             AND NOT EXISTS (SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)
-            AND NOT EXISTS (SELECT 1 FROM calling_runs r WHERE r.tenant_id=l.tenant_id AND r.campaign_id=?)`)
+            AND NOT EXISTS (SELECT 1 FROM calling_runs r WHERE r.tenant_id=l.tenant_id AND r.campaign_id=?)
+            AND NOT EXISTS (SELECT 1 FROM lead_consent_claims n WHERE n.tenant_id=l.tenant_id AND n.lead_id=l.id
+              AND n.declared_status='no' AND n.submitted_at=(SELECT MAX(z.submitted_at) FROM lead_consent_claims z WHERE z.tenant_id=n.tenant_id AND z.lead_id=n.lead_id))`)
             .bind(campaignId,stamp,tid,mobiles,campaignId)
         );
       }
@@ -140,9 +178,15 @@ export async function handleCrmRequest(req,env,user){
       const selected=campaignId?await db.prepare('SELECT COUNT(*) AS total FROM call_campaign_candidates WHERE tenant_id=? AND campaign_id=?')
         .bind(tid,campaignId).first():null;
       const inserted=result.slice(0,chunks.length).reduce((sum,row)=>sum+Number(row.meta?.changes||0),0);
-      return json({processed:rows.length,inserted,skipped:rows.length-inserted,
+      const claimsAdded=Number(result[chunks.length]?.meta?.changes||0);
+      const optOutsRecorded=Number(result[chunks.length+1]?.meta?.changes||0);
+      return json({processed:rows.length,inserted,skipped:rows.length-inserted,claimsAdded,optOutsRecorded,
+        consentDeclaredYes:rows.filter(row=>row.consentDeclared==='yes').length,
+        consentDeclaredNo:rows.filter(row=>row.consentDeclared==='no').length,
+        consentUnknown:rows.filter(row=>row.consentDeclared==='unknown').length,
+        doNotCall:rows.filter(row=>row.doNotCall).length,
         ...(campaignId?{campaignId,campaignCustomers:selected.total}:{}),
-        notice:'Imported records have unknown consent and DND status. No calls were placed.'},201);
+        notice:'Consent declarations are pending evidence review. Do Not Call entries were suppressed. No calls were placed.'},201);
     }
     if(path==='/v1/human/leads'&&method==='GET'){
       const access=await resolve(env,user,u.searchParams.get('tenantId'));

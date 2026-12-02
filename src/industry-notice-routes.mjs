@@ -12,7 +12,7 @@ const err=(error,status=400)=>reply({error},status);
 const ids=x=>Array.isArray(x)&&x.length>0&&x.length<=50&&x.every(uuid)&&new Set(x).size===x.length;
 const phone=x=>typeof x==='string'&&/^\+91[6-9]\d{9}$/.test(x);
 const publicJob=j=>({id:j.id,leadId:j.lead_id,templateId:j.template_id,language:j.language,deliveryMode:j.delivery_mode,state:j.state,reviewExpiresAt:j.review_expires_at,releaseExpiresAt:j.release_expires_at,revoked:!!j.revoked_at,connectedSeconds:j.connected_seconds,chargedSeconds:j.billed_seconds,result:j.result,destinationLast4:j.destination.slice(-4)});
-const reviewFields=['tenantId','action','snapshotId','leadIds','consentReference','dndReference','providerReference','privateSpeechReference','deliveryMode','reviewExpiresAt','confirmReviewedRecipients'];
+const reviewFields=['tenantId','action','snapshotId','leadIds','dndReference','providerReference','privateSpeechReference','deliveryMode','reviewExpiresAt','confirmReviewedRecipients'];
 export async function handleIndustryNoticeJobs(req,env,user,{now=Date.now()}={}){
  const url=new URL(req.url);if(url.pathname!==BASE)return null;
  if(!['GET','POST'].includes(req.method))return err('method_not_allowed',405);
@@ -44,7 +44,7 @@ export async function handleIndustryNoticeJobs(req,env,user,{now=Date.now()}={})
   if(!await currentIndustryDispatchAuthorizer(c,user,tid,now))return err('forbidden',403);
   if(d.action==='review'){
    if(!admin)return err('independent_super_admin_required',403);
-   if(!exact(d,reviewFields)||!uuid(d.snapshotId)||!ids(d.leadIds)||d.confirmReviewedRecipients!==true||!reference(d.consentReference)||!reference(d.dndReference)||!reference(d.providerReference,10)||!['general','verified'].includes(d.deliveryMode)||!Number.isSafeInteger(d.reviewExpiresAt)||d.reviewExpiresAt<=now+120000||d.reviewExpiresAt>now+7*86400000|| (d.deliveryMode==='general'?d.privateSpeechReference!==null:!reference(d.privateSpeechReference,10)))return err('invalid_notice_review');
+   if(!exact(d,reviewFields)||!uuid(d.snapshotId)||!ids(d.leadIds)||d.confirmReviewedRecipients!==true||!reference(d.dndReference)||!reference(d.providerReference,10)||!['general','verified'].includes(d.deliveryMode)||!Number.isSafeInteger(d.reviewExpiresAt)||d.reviewExpiresAt<=now+120000||d.reviewExpiresAt>now+7*86400000|| (d.deliveryMode==='general'?d.privateSpeechReference!==null:!reference(d.privateSpeechReference,10)))return err('invalid_notice_review');
    if(!noticeDeliveryAvailable(env,{tenant_id:tid,delivery_mode:d.deliveryMode,provider_ref:d.providerReference.trim(),private_speech_ref:d.privateSpeechReference?.trim()??null}))return err('notice_provider_or_private_setup_required',409);
    const frozen=await readNoticeSnapshot(c,tid,d.snapshotId,{latest:true});
    if(!frozen||frozen.row.created_by===user.id)return err('reviewed_current_announcement_snapshot_required',409);
@@ -55,10 +55,24 @@ export async function handleIndustryNoticeJobs(req,env,user,{now=Date.now()}={})
    if(recipients.size!==d.leadIds.length)return err('recipient_unavailable',409);
    const stamp=clock(),rows=[];
    if(d.reviewExpiresAt<=stamp+120000)return err('invalid_notice_review',409);
+   const consentRows=await db.prepare(`SELECT c.lead_id AS leadId,c.evidence_reference AS consentReference
+    FROM lead_consent_claims c JOIN leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id
+    WHERE c.tenant_id=? AND c.lead_id IN(SELECT value FROM json_each(?)) AND c.destination=l.mobile_e164
+     AND c.purpose_code=? AND c.declared_status='yes' AND c.review_status='approved'
+     AND (c.expires_at IS NULL OR c.expires_at>?)
+     AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)
+     AND c.id=(SELECT x.id FROM lead_consent_claims x WHERE x.tenant_id=c.tenant_id AND x.lead_id=c.lead_id
+       AND x.purpose_code=c.purpose_code ORDER BY x.submitted_at DESC,x.id DESC LIMIT 1)
+     AND NOT EXISTS(SELECT 1 FROM lead_consent_claims n WHERE n.tenant_id=c.tenant_id
+       AND n.lead_id=c.lead_id AND n.declared_status='no'
+       AND n.submitted_at>=c.submitted_at)`)
+    .bind(tid,JSON.stringify(d.leadIds),frozen.row.template_id,new Date(stamp).toISOString()).all();
+   const consentByLead=new Map(consentRows.results.map(row=>[row.leadId,row.consentReference]));
+   if(consentByLead.size!==d.leadIds.length)return err('first_party_consent_claim_not_approved_for_every_recipient',409);
    for(const leadId of d.leadIds){
-    const l=recipients.get(leadId);
-    if(!l||!phone(l.mobile_e164))return err('recipient_unavailable',409);
-    const j={tenant_id:tid,id:crypto.randomUUID(),lead_id:leadId,snapshot_id:d.snapshotId,graph_sha256:frozen.row.graph_sha256,template_id:frozen.row.template_id,language:frozen.language,delivery_mode:d.deliveryMode,destination:l.mobile_e164,lead_updated_at:l.updated_at,consent_ref:d.consentReference.trim(),dnd_ref:d.dndReference.trim(),provider_ref:d.providerReference.trim(),private_speech_ref:d.privateSpeechReference?.trim()??null,reviewed_by:user.id,reviewed_at:stamp,review_expires_at:d.reviewExpiresAt,updated_at:stamp};
+    const l=recipients.get(leadId),consentReference=consentByLead.get(leadId);
+    if(!l||!phone(l.mobile_e164)||!reference(consentReference))return err('recipient_unavailable',409);
+    const j={tenant_id:tid,id:crypto.randomUUID(),lead_id:leadId,snapshot_id:d.snapshotId,graph_sha256:frozen.row.graph_sha256,template_id:frozen.row.template_id,language:frozen.language,delivery_mode:d.deliveryMode,destination:l.mobile_e164,lead_updated_at:l.updated_at,consent_ref:consentReference,dnd_ref:d.dndReference.trim(),provider_ref:d.providerReference.trim(),private_speech_ref:d.privateSpeechReference?.trim()??null,reviewed_by:user.id,reviewed_at:stamp,review_expires_at:d.reviewExpiresAt,updated_at:stamp};
     j.review_sha256=await reviewDigest(j);rows.push(j);
    }
    if(!await currentSuperAdminMfa(c,user,clock()))return err('forbidden',403);

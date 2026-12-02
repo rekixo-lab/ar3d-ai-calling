@@ -118,7 +118,7 @@ export async function dispatchFundedIndustryJob(baseEnv,{tenantId:tid,jobId:id,n
   const r=await load(db,tid,id);
   if(!r||r.state!=='authorized'||r.admission_state!=='funded'||time(r.approved_at)>now)return state('release_unavailable');
   if(time(r.expires_at)<=now+(r.max_seconds+25)*1000)return state('release_expiring');
-  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env);
+  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env,{communicationType:'promotional'});
   if(!config||!fundedDispatchApproved(env)||!automaticMinuteSettlementApproved(env))return state('provider_or_funding_unavailable');
   const g=await campaignDispatchInterlock(env.CONTROL_DB);
   if(g.paused||g.providerBlocked||await providerThrottledUntil(env)>now)return state('dispatch_interlocked');
@@ -152,7 +152,7 @@ export async function dispatchFundedIndustryJob(baseEnv,{tenantId:tid,jobId:id,n
     .bind(iso(ts),tid,id,sessionId,end,end,end,tid,tid,cfg.maxPerCompany,cfg.maxConcurrent).run();
    return change.meta.changes===1;
   };
-  const result=await submitScriptedPhone(c,config,sessionId,p.scope.destination,r.max_seconds,fetcher,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,consentBinding:env.CALLING_CONSENT_SERVICE,tenantId:tid,leadId:p.scope.leadId,purpose:'school_admission',consentReference:p.scope.consentReference},beforeSubmit});
+  const result=await submitScriptedPhone(c,config,sessionId,p.scope.destination,r.max_seconds,fetcher,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,consentBinding:env.CALLING_CONSENT_SERVICE,crmDb:db,tenantId:tid,leadId:p.scope.leadId,purpose:'school_admission',consentReference:p.scope.consentReference},beforeSubmit,clock});
   const latest=await load(db,tid,id);
   if(!latest||latest.session_id!==sessionId)return state('locked');
   if(result==='submitted')return state(await transition(db,latest,'posting','submitted',clock())?'submitted':'locked');

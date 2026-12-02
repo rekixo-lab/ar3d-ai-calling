@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {fixture,tid,lead,admin,client,now,until,route,configureScriptedCampaign,setup,accepted} from './helpers/calling-fixture.mjs';
-import {approvedCampaignPhone,handleScriptedPhoneAdmin,handleScriptedPhoneCallback as realPhoneCallback,scriptedPromptsReady,submitScriptedPhone} from '../src/scripted-phone-pilot.mjs';
+import {fixture,tid,lead,admin,client,now,at,until,route,configureScriptedCampaign,setup,accepted} from './helpers/calling-fixture.mjs';
+import {approvedCampaignPhone,handleScriptedPhoneAdmin,handleScriptedPhoneCallback as realPhoneCallback,scriptedPromptsReady,reserveCampaignQuestionnaire,submitScriptedPhone} from '../src/scripted-phone-pilot.mjs';
 import {tickScriptedTenant} from '../src/scripted-campaign-dispatch.mjs';
 import worker from '../src/index.mjs';
 import {handleCrmRequest} from '../src/crm-routes.mjs';
@@ -36,6 +36,94 @@ function signed(url,params={},secret=token){
   'X-Plivo-Signature-V3':signature,'X-Plivo-Signature-V3-Nonce':nonce
  }});
 }
+
+test('customer campaign opening ignores legacy R2 MP3 and speaks current platform-wide opt-out disclosure',async()=>{
+ const f=fixture();try{
+  configureScriptedCampaign(f);
+  let r2Gets=0;
+  f.env.RECORDINGS={
+   async head(key){return key.endsWith('/opening.mp3')?null:{size:42}},
+   async get(){r2Gets++;return {size:42,body:new Uint8Array([1,2,3])}}
+  };
+  assert.equal(await scriptedPromptsReady(f.env,'hi',tid),true,
+   'tenant campaign readiness must not depend on a legacy opening.mp3');
+  const config=await approvedCampaignPhone(f.env);assert.ok(config);
+  const id=await reserveCampaignQuestionnaire(f.c.wrap,{...config,promptMode:'recorded'},{
+   id:'77777777-7777-4777-8777-777777777777',tenant_id:tid,lead_id:lead,lead_updated_at:at,
+   created_by:'client',language:'hi',destination:internalNumber
+  },now);
+  f.c.db.prepare('UPDATE scripted_phone_pilots SET provider_request_id=? WHERE id=?')
+   .run(requestId,id);
+  const hook=origin+'/v1/provider/plivo/scripted-pilot/'+id+'/answer';
+  const answer=signed(hook,{CallUUID:callId,RequestUUID:requestId,Direction:'outbound',
+   From:config.caller.startsWith('+')?config.caller.slice(1):config.caller,To:'919000000001'},f.env.PLIVO_AUTH_TOKEN);
+  const body=await handleScriptedPhoneCallback(answer,f.env,{now,fetcher:async()=>assert.fail('opening must not fetch external audio')}).then(r=>r.text());
+  assert.match(body,/<GetDigits/);
+  assert.match(body,/Speak voice="Polly\.Aditi"/);
+  assert.match(body,/AR3D की ओर से किसी भी कंपनी के लिए/);
+  assert.match(body,/सभी आगे की कॉल/);
+  assert.doesNotMatch(body,/opening\.mp3|<Play>/);
+  const legacy=await handleScriptedPhoneCallback(new Request(origin+'/v1/provider/plivo/scripted-pilot/'+id+'/audio/opening.mp3'),f.env,{now});
+  assert.equal(legacy.status,404);
+  assert.equal(r2Gets,0);
+ }finally{f.close()}
+});
+
+test('approved campaign phone requires both private consent and carrier DND authority bindings',async()=>{
+ const f=fixture();try{
+  await setup(f);
+  // A legacy override must never replace the one verified 080 internal caller.
+  f.env.AR3D_PLIVO_INTERNAL_PILOT_CALLER_NUMBER='+919876543210';
+  assert.ok(await approvedCampaignPhone(f.env),'campaign acceptance must be bound to the configured 080 internal pilot caller');
+  const consent=f.env.CALLING_CONSENT_SERVICE;delete f.env.CALLING_CONSENT_SERVICE;
+  assert.equal(await approvedCampaignPhone(f.env),null);
+  f.env.CALLING_CONSENT_SERVICE=consent;
+  const dnd=f.env.CALLING_DND_SERVICE;delete f.env.CALLING_DND_SERVICE;
+  assert.equal(await approvedCampaignPhone(f.env),null);
+  f.env.CALLING_DND_SERVICE=dnd;
+  assert.ok(await approvedCampaignPhone(f.env));
+ }finally{f.close()}
+});
+
+test('commercial caller routing requires exact 140, 1601 and 1600 allocations',async()=>{
+ const f=fixture();try{
+  await setup(f);
+  const promotional=await approvedCampaignPhone(f.env,{communicationType:'promotional'});
+  assert.equal(promotional.caller,'+911401234567');
+  assert.equal(promotional.communicationType,'promotional');
+  assert.equal(promotional.callerApprovalReference,'synthetic-promotional-approval');
+  const service=await approvedCampaignPhone(f.env,{communicationType:'service'});
+  assert.equal(service.caller,'+911601234567');
+  assert.equal(service.serviceCallerSeries,'1601');
+  const bfsi=await approvedCampaignPhone(f.env,{communicationType:'bfsi_service'});
+  assert.equal(bfsi.caller,'+911600123456');
+  assert.equal(bfsi.regulatorLicense,'synthetic-regulator-license');
+
+  const serviceCaller=f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+  f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER='+918000000000';
+  assert.equal(await approvedCampaignPhone(f.env,{communicationType:'service'}),null,
+   'a normal 10-digit caller must not pass the 1601 service route');
+  f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER=serviceCaller;
+
+  const bfsiCaller=f.env.AR3D_PLIVO_BFSI_CALLER_NUMBER;
+  f.env.AR3D_PLIVO_BFSI_CALLER_NUMBER='+911601234567';
+  assert.equal(await approvedCampaignPhone(f.env,{communicationType:'bfsi_service'}),null,
+   'a 1601 non-BFSI service number must not pass the 1600 BFSI route');
+  f.env.AR3D_PLIVO_BFSI_CALLER_NUMBER=bfsiCaller;
+
+  const promoCaller=f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER;
+  f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER='+918000000000';
+  assert.equal(await approvedCampaignPhone(f.env,{communicationType:'promotional'}),null,
+   'a normal mobile caller must not pass the 140 promotional route');
+  f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER=promoCaller;
+
+  const approval=f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE;
+  delete f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE;
+  assert.equal(await approvedCampaignPhone(f.env,{communicationType:'promotional'}),null,
+   'a syntactically valid number without written allocation evidence is not approved');
+  f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE=approval;
+ }finally{f.close()}
+});
 
 for(const channel of ['phone','whatsapp_voice']) test(channel+' internal pilot: consent, fixed prompts, AI answers and one CRM save',async()=>{
  const whatsapp=channel==='whatsapp_voice';
@@ -131,7 +219,7 @@ test('Sarvam microphone transcription requires writable membership, origin and e
  }finally{f.close()}
 });
 
-test('queued customer call uses signed callbacks, scoped audio and durable opt-out',async()=>{
+test('queued customer call uses current disclosure, scoped question audio and durable opt-out',async()=>{
  const f=fixture();
  try{
   await setup(f);
@@ -148,10 +236,13 @@ test('queued customer call uses signed callbacks, scoped audio and durable opt-o
   const answer=await handleScriptedPhoneCallback(request('answer',{
    ALegRequestUUID:'synthetic-plivo-request-123',To:internalNumber,From:config.caller,Direction:'outbound'
   }),env,{now});
-  assert.match(await answer.text(),/GetDigits/);
+  const opening=await answer.text();
+  assert.match(opening,/GetDigits/);
+  assert.match(opening,/Speak voice="Polly\.Aditi"/);
+  assert.match(opening,/सभी आगे की कॉल/);
   const audio=await handleScriptedPhoneCallback(new Request(hook+'/audio/opening.mp3'),env,{now});
-  assert.equal(audio.status,200);
-  assert.deepEqual(audioKeys,['scripted-phone-campaigns/'+tid+'/hi/opening.mp3']);
+  assert.equal(audio.status,404,'legacy customer campaign opening.mp3 must never be replayed');
+  assert.deepEqual(audioKeys,[]);
   for(let i=0;i<2;i++){
    const stopped=await handleScriptedPhoneCallback(request('consent',{Digits:'2'}),env,{now});
    assert.match(await stopped.text(),/<Hangup/);
@@ -179,7 +270,7 @@ test('CSV campaign → approved dial → seven signed answers → client CRM res
  for(const editDuringCall of [false,true]){
   const f=fixture();
   try{
-   const csv='Name,Mobile,Preferred Location\nNew CSV customer,9000000005,Old city';
+   const csv='Name,Mobile,Preferred Location,Lead Source,Consent Declared\nNew CSV customer,9000000005,Old city,Website,Unknown';
    const batch={tenantId:tid,csv,campaign:{name:'November CSV',language:'en',requestId:crypto.randomUUID()}};
    const commit=user=>handleCrmRequest(new Request(origin+'/v1/human/import/commit',{
     method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(batch)
@@ -206,8 +297,15 @@ test('CSV campaign → approved dial → seven signed answers → client CRM res
    const env=f.env,config=await approvedCampaignPhone(env);
    const waiting=await tickScriptedTenant(env,f.r.wrap,tid,config,{now,apiFetch:()=>assert.fail('clearance is required')});
    assert.equal(waiting.state,'idle_or_clearance_required');
+   const capturedAt=new Date(now-3600000).toISOString(),reviewedAt=new Date(now).toISOString();
+   f.r.db.prepare(`INSERT INTO lead_consent_claims
+    (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+     source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(tid,crypto.randomUUID(),csvLead,'+919000000005','yes','explicit','property_information','website_form',
+     'consent-ref',capturedAt,'Website form','lead-0005','client',reviewedAt,'approved',admin.id,reviewedAt);
    const clearance=await route(f,'clearances',{tenantId:tid,leadIds:[csvLead],purpose:'property_information',
-    consentReference:'consent-ref',dndReference:'dnd-ref',expiresAt:until},admin);
+    dndReference:'dnd-ref',expiresAt:until},admin);
    assert.equal(clearance.status,200,await clearance.text());
    let hook;
    const responses=['flat','Raipur','Shankar Nagar','3BHK','35 lakh','yes','2027-01-12'];
@@ -940,31 +1038,52 @@ test('legacy pending suppression preserves signed hangup before completing STOP'
   const row=f.c.db.prepare('SELECT phase,hangup_at,duration_seconds FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get();
   assert.equal(row.phase,'declined');assert.equal(row.hangup_at,now);assert.equal(row.duration_seconds,10);
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM lead_opt_out_events').get().n,1);
+  assert.equal(f.c.db.prepare('SELECT mobile_e164 FROM global_call_suppressions').get().mobile_e164,internalNumber);
  }finally{f.close()}
 });
 
 test('commercial POST rechecks scope-bound expiry after final authorization and preserves no-submission evidence',async()=>{
- for(const expiring of ['consent','dnd',null]){
+ for(const expiring of ['consent','authority','dnd','missing-authority','denied-authority',null]){
   const f=fixture();
-  const config={authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+918000000000'};
+  const config={authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+911401234567',communicationType:'promotional',callerApprovalReference:'synthetic-140-allocation'};
   try{
    let rejected=false,posted=0,checked=0;
    const control={prepare(sql){
     if(sql.includes('AS paused'))return {first:async()=>({paused:0,providerBlocked:0})};
+    if(sql.includes('global_call_suppressions'))return {bind:()=>({first:async()=>null})};
     assert.match(sql,/phase='(?:rejected|unknown)'/);
     return {bind:()=>({run:async()=>{if(sql.includes("SET phase='rejected'"))rejected=true;return {meta:{changes:1}}}})};
    }};
    let expires;
-   const consentBinding={async fetch(req){
+   const crmDb={prepare(sql){return {bind:()=>({first:async()=>{
+    if(sql.includes('FROM lead_consent_claims')){
+     const expiry=expiring==='consent'?Date.now()+1000:null;if(expiring==='consent')expires=expiry;
+     return {capturedAt:new Date(Date.now()-1000).toISOString(),expiresAt:expiry===null?null:new Date(expiry).toISOString(),
+      reviewStatus:'approved',declaredStatus:'yes',destination:internalNumber,mobile:internalNumber,
+      consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
+    }
+    if(sql.includes('FROM leads l'))return {mobile:internalNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
+    return null;
+   }})}}};
+   let dndCalls=0,consentCalls=0;
+   const consentBinding=expiring==='missing-authority'?null:{async fetch(req){
     const body=await req.json();
-    const expiry=Date.now()+(expiring==='consent'?1000:30000);
-    if(expiring==='consent')expires=expiry;
-    return Response.json({version:1,audience:'ar3d_calling_consent',...body,decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt:expiry});
+    let expiresAt=Date.now()+30000;
+    if(expiring==='authority'){
+     if(consentCalls++===0)expires=expiresAt=Date.now()+1000;
+     else expiresAt=expires;
+    }
+    return Response.json({...body,audience:'ar3d_calling_consent',
+     decision:expiring==='denied-authority'?'denied':'allowed',
+     evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt});
    }};
    const binding={async fetch(req){
     const body=await req.json();
-    const expiry=Date.now()+(expiring==='dnd'?1000:30000);
-    if(expiring==='dnd')expires=expiry;
+    let expiry=Date.now()+30000;
+    if(expiring==='dnd'){
+     if(dndCalls++===0)expires=expiry=Date.now()+1000;
+     else expiry=expires;
+    }
     return Response.json({...body,decision:'allowed',expiresAt:expiry});
    }};
    // No real clock sleep: only the final authorization advances the
@@ -974,16 +1093,76 @@ test('commercial POST rechecks scope-bound expiry after final authorization and 
    try{
     result=await submitScriptedPhone(control,config,callId,internalNumber,60,async()=>{
      posted++;throw Error('synthetic unknown carrier outcome');
-    },{commercial:true,dnd:{binding,consentBinding,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},beforeSubmit:async()=>{
+    },{commercial:true,dnd:{binding,consentBinding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},beforeSubmit:async()=>{
      checked++;
      if(expiring)Date.now=()=>expires;
      return true;
     }});
    }finally{Date.now=originalNow}
-   assert.equal(checked,1);
+   assert.equal(checked,['missing-authority','denied-authority'].includes(expiring)?0:1);
    assert.equal(posted,expiring?0:1);
    assert.equal(rejected,!!expiring);
    assert.equal(result,expiring?'cancelled':'unknown');
   }finally{f.close()}
  }
+});
+
+test('commercial POST rechecks tenant-local STOP after the final carrier DND lookup',async()=>{
+ let localOptOut=false,dndCalls=0,posts=0,rejected=false;
+ const control={prepare(sql){
+  if(sql.includes('AS paused'))return {first:async()=>({paused:0,providerBlocked:0})};
+  if(sql.includes('global_call_suppressions'))return {bind:()=>({first:async()=>null})};
+  return {bind:()=>({run:async()=>{if(sql.includes("SET phase='rejected'"))rejected=true;return {meta:{changes:1}}}})};
+ }};
+ const crmDb={prepare(sql){return {bind:()=>({first:async()=>{
+  const denied=localOptOut;
+  if(sql.includes('FROM lead_consent_claims'))return {capturedAt:new Date(Date.now()-1000).toISOString(),expiresAt:null,
+   consentType:'explicit',reviewStatus:'approved',declaredStatus:'yes',destination:internalNumber,mobile:internalNumber,
+   consentStatus:denied?'denied':'unknown',dndStatus:denied?'blocked':'unknown',optedOut:denied?1:0,erased:0};
+  if(sql.includes('FROM leads l'))return {mobile:internalNumber,consentStatus:denied?'denied':'unknown',
+   dndStatus:denied?'blocked':'unknown',optedOut:denied?1:0,erased:0};
+  return null;
+ }})}}};
+ const binding={async fetch(req){
+  dndCalls++;
+  if(dndCalls===2)localOptOut=true;
+  return Response.json({...await req.json(),decision:'allowed',expiresAt:Date.now()+30000});
+ }};
+ const consentBinding={async fetch(req){return Response.json({...await req.json(),audience:'ar3d_calling_consent',
+  decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt:Date.now()+30000})}};
+ const result=await submitScriptedPhone(control,{authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,
+  caller:'+911401234567',communicationType:'promotional',callerApprovalReference:'synthetic-140-allocation'},
+  callId,internalNumber,60,async()=>{posts++;return accepted()},
+  {commercial:true,dnd:{binding,consentBinding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',
+   consentReference:'verified-fixture'},beforeSubmit:async()=>true});
+ assert.equal(dndCalls,2);
+ assert.equal(posts,0);
+ assert.equal(rejected,true);
+ assert.equal(result,'cancelled');
+});
+
+test('commercial POST rechecks platform-wide DND after the final authorization callback',async()=>{
+ let globalReads=0,posts=0,rejected=false;
+ const control={prepare(sql){
+  if(sql.includes('AS paused'))return {first:async()=>({paused:0,providerBlocked:0})};
+  if(sql.includes('global_call_suppressions'))return {bind:()=>({first:async()=>++globalReads>=2?{blocked:1}:null})};
+  return {bind:()=>({run:async()=>{if(sql.includes("SET phase='rejected'"))rejected=true;return {meta:{changes:1}}}})};
+ }};
+ const crmDb={prepare(sql){return {bind:()=>({first:async()=>{
+  if(sql.includes('FROM lead_consent_claims'))return {capturedAt:new Date(Date.now()-1000).toISOString(),expiresAt:null,
+   consentType:'explicit',reviewStatus:'approved',declaredStatus:'yes',destination:internalNumber,mobile:internalNumber,
+   consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
+  if(sql.includes('FROM leads l'))return {mobile:internalNumber,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0};
+  return null;
+ }})}}};
+ const binding={async fetch(req){return Response.json({...await req.json(),decision:'allowed',expiresAt:Date.now()+30000})}};
+ const consentBinding={async fetch(req){return Response.json({...await req.json(),audience:'ar3d_calling_consent',decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt:Date.now()+30000})}};
+ const result=await submitScriptedPhone(control,{authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+911401234567',communicationType:'promotional',callerApprovalReference:'synthetic-140-allocation'},
+  callId,internalNumber,60,async()=>{posts++;return accepted()},
+  {commercial:true,dnd:{binding,consentBinding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},
+   beforeSubmit:async()=>true});
+ assert.equal(globalReads,2);
+ assert.equal(posts,0);
+ assert.equal(rejected,true);
+ assert.equal(result,'cancelled');
 });

@@ -24,7 +24,7 @@ function fakeEnvironment(role='client_admin'){
   }}}},async batch(statements){return statements.map((_,i)=>({meta:{changes:i===1?0:1}}))}};
   return {env:{CONTROL_DB,CRM_DB},log};
 }
-const csv='Name,Mobile Number,Preferred Location,Budget Min,Budget Max,Requirements\n"Rita, Shah",9876543210,Dholera,"1,000,000","2,000,000","Corner plot, near park"\nAman,9123456780,Korba,,,"Needs 2 sites"';
+const csv='Name,Mobile Number,Preferred Location,Budget Min,Budget Max,Requirements,Lead Source,Consent Declared\n"Rita, Shah",9876543210,Dholera,"1,000,000","2,000,000","Corner plot, near park",Website,Unknown\nAman,9123456780,Korba,,,"Needs 2 sites",Referral,Unknown';
 test('Excel-exported CSV: quoting, commas, blanks and budgets parse safely',()=>{
   const rows=parseLeadCsv('\uFEFF'+csv+'\r\n');
   assert.equal(rows.length,2);
@@ -51,6 +51,44 @@ test('CSV fails closed for malformed input, duplicate numbers and invalid moneta
   ])assert.throws(()=>parseLeadCsv(source));
 });
 
+
+test('CSV captures lead source, purpose-specific consent claim and Do Not Call declaration',()=>{
+ const source=[
+  'Name,Mobile,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call',
+  'Synthetic lead,9876543210,Website,web-001,2026-11-30,Yes,Explicit,property_information,Website Form,consent-001,2026-11-30T10:00:00Z,,No',
+  'Opted out,9876543211,Referral,ref-002,2026-11-29,No,,,,,,,Yes'
+ ].join('\n');
+ const rows=parseLeadCsv(source);
+ assert.equal(rows[0].leadSource,'Website');
+ assert.equal(rows[0].sourceReference,'web-001');
+ assert.equal(rows[0].consentDeclared,'yes');
+ assert.equal(rows[0].consentType,'explicit');
+ assert.equal(rows[0].consentPurpose,'property_information');
+ assert.equal(rows[0].consentChannel,'website_form');
+ assert.equal(rows[0].consentEvidenceReference,'consent-001');
+ assert.equal(rows[0].doNotCall,false);
+ assert.equal(rows[1].consentDeclared,'no');
+ assert.equal(rows[1].doNotCall,true);
+});
+test('Date-only consent capture and expiry use India-local calendar days',()=>{
+ const rows=parseLeadCsv([
+  'Name,Mobile,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At',
+  'India date lead,9876543210,Yes,Explicit,property_information,website_form,evidence-001,2026-11-30,2026-12-01'
+ ].join('\n'));
+ assert.equal(rows[0].consentCapturedAt,'2026-11-29T18:30:00.000Z');
+ assert.equal(rows[0].consentExpiresAt,'2026-12-01T18:29:59.999Z');
+});
+
+test('CSV rejects incomplete consent claims, inferred claims without expiry and invalid Do Not Call values',()=>{
+ const base='Name,Mobile,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call\n';
+ for(const row of [
+  'A,9876543210,Yes,Explicit,property_information,website_form,,, ,No',
+  'A,9876543210,Yes,Inferred,property_information,website_form,consent-001,2026-11-30T10:00:00Z,,No',
+  'A,9876543210,Yes,Explicit,property_information,bogus,consent-001,2026-11-30T10:00:00Z,,No',
+  'A,9876543210,Unknown,,,,,,,,maybe'
+ ])assert.throws(()=>parseLeadCsv(base+row));
+});
+
 test('1000 unique customers per CSV accepted; 1001 rejected before preview or commit',async()=>{
  assert.equal(MAX_CSV_ROWS,1000);
  const rows=Array.from({length:1001},(_,i)=>'Buyer '+(i+1)+','+String(9000000000+i));
@@ -65,6 +103,18 @@ test('1000 unique customers per CSV accepted; 1001 rejected before preview or co
  }
  assert.ok(!e.log.some(entry=>entry.sql.includes('INSERT INTO leads')),
   'oversized campaigns cannot write customer records');
+});
+
+test('client import mode requires a source and an explicit Yes, No or Unknown consent declaration',()=>{
+ const missingSource='Name,Mobile,Consent Declared\nA,9876543210,Unknown';
+ const missingConsent='Name,Mobile,Lead Source\nA,9876543210,Website';
+ const blankSource='Name,Mobile,Lead Source,Consent Declared\nA,9876543210,,Unknown';
+ const blankConsent='Name,Mobile,Lead Source,Consent Declared\nA,9876543210,Website,';
+ assert.throws(()=>parseLeadCsv(missingSource,{requireFirstPartyFields:true}),/Missing Lead Source column/);
+ assert.throws(()=>parseLeadCsv(missingConsent,{requireFirstPartyFields:true}),/Missing Consent Declared column/);
+ assert.throws(()=>parseLeadCsv(blankSource,{requireFirstPartyFields:true}),/Lead Source is required/);
+ assert.throws(()=>parseLeadCsv(blankConsent,{requireFirstPartyFields:true}),/Consent Declared is required/);
+ assert.equal(parseLeadCsv('Name,Mobile,Lead Source,Consent Declared\nA,9876543210,Website,Unknown',{requireFirstPartyFields:true})[0].consentDeclared,'unknown');
 });
 
 test('CSV max bytes is enforced',()=>assert.throws(()=>parseLeadCsv('x'.repeat(512001))));
@@ -141,13 +191,13 @@ test('explicit CRM column mapping supports arbitrary headings without inferring 
 });
 test('mapped CSV preview and commit use identical validation; inspection cannot write CRM',async()=>{
  const e=fakeEnvironment();
- const data={tenantId,format:'csv',csv:'Guardian,Contact\nSynthetic guardian,9876543210'};
+ const data={tenantId,format:'csv',csv:'Guardian,Contact,Lead Source,Consent Declared\nSynthetic guardian,9876543210,Website,Unknown'};
  let r=await worker.fetch(request('/v1/human/import/columns','POST',data),e.env);
  assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).columns[1].label,'Contact');
  assert.ok(!e.log.some(x=>/INSERT INTO leads/i.test(x.sql)));
  for(const action of ['preview','commit']){
   r=await worker.fetch(request('/v1/human/import/'+action,'POST',{...data,columnMap:{name:0,mobile:0}}),e.env);assert.equal(r.status,400);
  }
- r=await worker.fetch(request('/v1/human/import/preview','POST',{...data,columnMap:{name:0,mobile:1}}),e.env);
+ r=await worker.fetch(request('/v1/human/import/preview','POST',{...data,columnMap:{name:0,mobile:1,leadSource:2,consentDeclared:3}}),e.env);
  assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).preview[0].name,'Synthetic guardian');
 });

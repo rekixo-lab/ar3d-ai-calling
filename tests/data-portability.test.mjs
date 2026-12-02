@@ -41,7 +41,7 @@ function fixture(role='client_admin'){
 }
 test('CSV import preview counts existing mobiles without modifying lead flags or writes',async()=>{
   const {env,log}=fixture();
-  const csv='Name,Mobile\nDemo,9876543210\nNew,9123456780';
+  const csv='Name,Mobile,Lead Source,Consent Declared\nDemo,9876543210,Website,Unknown\nNew,9123456780,Referral,Unknown';
   const r=await worker.fetch(req('/v1/human/import/preview','POST',{tenantId:tenant,csv}),env);
   assert.equal(r.status,200);
   const body=await r.json();

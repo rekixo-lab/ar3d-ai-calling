@@ -17,15 +17,21 @@ export const fundedDispatchApproved=env=>(env.AR3D_FUNDED_CAMPAIGN_DISPATCH==='a
 export const creditOnlyCallingApproved=env=>fundedDispatchApproved(env)&&env.AR3D_CREDIT_ONLY_CALLING==='approved';
 export async function scriptedCampaignConfiguration(env){
  env=await resolveFundingEnv(env);
- const carrier=Boolean(await approvedCampaignPhone(env)),funded=fundedDispatchApproved(env);
- const gate=carrier&&funded?await campaignDispatchInterlock(env.CONTROL_DB):{paused:false,providerBlocked:false};
+ const carrier=Boolean(await approvedCampaignPhone(env,{communicationType:'promotional'})),funded=fundedDispatchApproved(env);
+ const consentAuthorityReady=typeof env.CALLING_CONSENT_SERVICE?.fetch==='function';
+ const dndAuthorityReady=typeof env.CALLING_DND_SERVICE?.fetch==='function';
+ const gate=carrier&&funded&&consentAuthorityReady&&dndAuthorityReady?await campaignDispatchInterlock(env.CONTROL_DB):{paused:false,providerBlocked:false};
  const blocked=gate.paused||gate.providerBlocked;
- const missing=[...(!carrier?['Plivo setup, a completed internal pilot and campaign authorization']:[]),...(!funded?[
+ const missing=[...(!carrier?['Plivo setup, a completed internal pilot, an allocated 140-series promotional caller and its written approval reference are required']:[]),
+  ...(!consentAuthorityReady?['Independent consent authority service binding is required']:[]),
+  ...(!dndAuthorityReady?['Carrier DND suppression service binding is required']:[]),...(!funded?[
   resolvedFunding(env)?.source==='manual_balance'?'Sync both current provider balances on Super Admin Dashboard. Available funds must cover one billing pulse.':
   'Reviewed provider funding setup and dispatch approval are required. Check Super Admin → Credit transactions → Provider funding setup.']:[])];
  if(gate.paused)missing.push('New campaign calls paused by Super Admin');
  if(gate.providerBlocked)missing.push('Provider billing or authentication fault requires Super Admin review');
- return {ready:carrier&&funded&&!blocked,carrierReady:carrier,dispatchPaused:gate.paused,missing,creditOnly:carrier&&!blocked&&creditOnlyCallingApproved(env),
+ return {ready:carrier&&funded&&consentAuthorityReady&&dndAuthorityReady&&!blocked,carrierReady:carrier,
+  consentAuthorityReady,dndAuthorityReady,dispatchPaused:gate.paused,missing,
+  creditOnly:carrier&&consentAuthorityReady&&dndAuthorityReady&&!blocked&&creditOnlyCallingApproved(env),
   funding:{source:resolvedFunding(env).source,status:resolvedFunding(env).status}};
 }
 // A definitive provider rejection is the only automatic no-submission release.
@@ -260,7 +266,7 @@ export async function dialNextForTenant(env,db,tid,config,{apiFetch=fetch,now=Da
    return {state:'locked'};
   }
   const id=await reserveCampaignQuestionnaire(env.CONTROL_DB,{...config,promptMode},job,now);
-  const outcome=await submitScriptedPhone(env.CONTROL_DB,config,id,job.destination,needed,apiFetch,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,consentBinding:env.CALLING_CONSENT_SERVICE,tenantId:tid,leadId:job.lead_id,purpose:job.purpose,consentReference:job.consent_reference},beforeSubmit:()=>stillEligibleForSubmission(env,db,job,policy,needed,at,now+Math.max(0,Date.now()-started))});
+  const outcome=await submitScriptedPhone(env.CONTROL_DB,config,id,job.destination,needed,apiFetch,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,consentBinding:env.CALLING_CONSENT_SERVICE,crmDb:db,tenantId:tid,leadId:job.lead_id,purpose:job.purpose,consentReference:job.consent_reference},beforeSubmit:()=>stillEligibleForSubmission(env,db,job,policy,needed,at,now+Math.max(0,Date.now()-started)),clock:()=>now+Math.max(0,Date.now()-started)});
   if(outcome==='rejected'||outcome==='cancelled'){
    const rejected=await env.CONTROL_DB.prepare('SELECT id,phase,provider_call_id,provider_request_id,survey_json FROM scripted_phone_pilots WHERE tenant_id=? AND job_id=? AND id=?').bind(tid,job.id,id).first();
    await releaseRejectedHold(env,job,rejected,now);
@@ -312,7 +318,7 @@ export async function runScriptedCampaignCron(baseEnv,{now=Date.now(),apiFetch=f
  if(baseEnv.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled')return {processed:0};
  // Bad schedule inputs fail closed before making any provider or CRM request.
  if(!Number.isSafeInteger(now)||now<0)throw Error('invalid Calling cron time');
- const config=await approvedCampaignPhone(baseEnv);
+ const config=await approvedCampaignPhone(baseEnv,{communicationType:'promotional'});
  if(!config)return {processed:0};
  const cfg=settings||await dispatchSettings(baseEnv);
  let {env,meter}=budgetedEnv(baseEnv,cfg.queryBudget);

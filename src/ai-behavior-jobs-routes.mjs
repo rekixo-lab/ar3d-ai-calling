@@ -22,7 +22,7 @@ const view=(j,voiceEvidence=null)=>({id:j.id,leadId:j.lead_id,agentId:j.agent_id
  handoff:j.handoff_state?{state:j.handoff_state,billedSeconds:j.handoff_billed_seconds,connectedSeconds:j.handoff_connected_seconds}:null,
  followup:j.followup_kind?{kind:j.followup_kind,state:j.followup_state,createdAt:j.followup_created_at,closedAt:j.followup_closed_at,resolution:j.followup_resolution,contactBlocked:j.followup_contact_blocked===1}:null});
 const taskContactScope="EXISTS(SELECT 1 FROM leads l WHERE l.tenant_id=j.tenant_id AND l.id=j.lead_id AND l.mobile_e164=j.destination AND l.consent_status<>'denied' AND l.dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)))";
-const reviewFields=['tenantId','action','agentId','revision','configDigest','manifestDigest','purposeCode','maxSeconds','leadIds','consentReference','dndReference','providerReference','reviewExpiresAt','confirmReviewedPublicPurpose'];
+const reviewFields=['tenantId','action','agentId','revision','configDigest','manifestDigest','purposeCode','maxSeconds','leadIds','dndReference','providerReference','reviewExpiresAt','confirmReviewedPublicPurpose'];
 export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
  const url=new URL(req.url);if(url.pathname!==BASE)return null;
  if(!['GET','POST'].includes(req.method))return err('method_not_allowed',405);
@@ -75,9 +75,9 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
   if(d.action==='review'){
    if(!admin)return err('super_admin_required',403);
    if(!exact(d,reviewFields)||!uuid(d.agentId)||!Number.isInteger(d.revision)||d.revision<1||d.revision>100||!digest(d.configDigest)||!digest(d.manifestDigest)||
-    !purposeCode(d.purposeCode)||!callSeconds(d.maxSeconds)||!ids(d.leadIds)||d.confirmReviewedPublicPurpose!==true||!reference(d.consentReference)||!reference(d.dndReference)||
+    !purposeCode(d.purposeCode)||!callSeconds(d.maxSeconds)||!ids(d.leadIds)||d.confirmReviewedPublicPurpose!==true||!reference(d.dndReference)||
     !reference(d.providerReference,10)||!Number.isSafeInteger(d.reviewExpiresAt)||d.reviewExpiresAt<=now+d.maxSeconds*1000+30000||d.reviewExpiresAt>now+7*86400000)return err('invalid_behavior_recipient_review');
-   const phoneConfig=await approvedCampaignPhone(env);
+   const phoneConfig=await approvedCampaignPhone(env,{communicationType:env.AR3D_AI_BEHAVIOR_COMMUNICATION_TYPE||'promotional'});
    if(!phoneConfig)return err('approved_carrier_setup_required',409);
    const pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId:tid,agentId:d.agentId,revision:d.revision,configDigest:d.configDigest,manifestDigest:d.manifestDigest}));
    await assertCurrentPropertyKnowledge(db,tid,pack.config);
@@ -91,10 +91,25 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    const found=await db.prepare("SELECT id,mobile_e164,updated_at FROM leads l WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?)) AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164))").bind(tid,JSON.stringify(d.leadIds)).all();
    const recipients=new Map(found.results.map(l=>[l.id,l])),stamp=clock(),rows=[];
    if(recipients.size!==d.leadIds.length||d.reviewExpiresAt<=stamp+d.maxSeconds*1000+30000)return err('recipient_or_review_changed',409);
+   const consentRows=await db.prepare(`SELECT c.lead_id AS leadId,c.evidence_reference AS consentReference
+    FROM lead_consent_claims c JOIN leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id
+    WHERE c.tenant_id=? AND c.lead_id IN(SELECT value FROM json_each(?)) AND c.destination=l.mobile_e164
+     AND c.purpose_code=? AND c.declared_status='yes' AND c.review_status='approved'
+     AND (c.expires_at IS NULL OR c.expires_at>?)
+     AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)
+     AND c.id=(SELECT x.id FROM lead_consent_claims x WHERE x.tenant_id=c.tenant_id AND x.lead_id=c.lead_id
+       AND x.purpose_code=c.purpose_code ORDER BY x.submitted_at DESC,x.id DESC LIMIT 1)
+     AND NOT EXISTS(SELECT 1 FROM lead_consent_claims n WHERE n.tenant_id=c.tenant_id
+       AND n.lead_id=c.lead_id AND n.declared_status='no'
+       AND n.submitted_at>=c.submitted_at)`)
+    .bind(tid,JSON.stringify(d.leadIds),d.purposeCode,new Date(stamp).toISOString()).all();
+   const consentByLead=new Map(consentRows.results.map(row=>[row.leadId,row.consentReference]));
+   if(consentByLead.size!==d.leadIds.length)return err('first_party_consent_claim_not_approved_for_every_recipient',409);
    for(const leadId of d.leadIds){
-    const l=recipients.get(leadId);if(!l||!phone(l.mobile_e164))return err('recipient_unavailable',409);
+    const l=recipients.get(leadId),consentReference=consentByLead.get(leadId);
+    if(!l||!phone(l.mobile_e164)||!reference(consentReference))return err('recipient_unavailable',409);
     const j={tenant_id:tid,id:crypto.randomUUID(),lead_id:leadId,agent_id:d.agentId,revision:d.revision,config_sha256:pack.manifest.configDigest,manifest_sha256:pack.manifestSha256,
-     purpose_code:d.purposeCode,max_seconds:d.maxSeconds,language:pack.config.language==='en'?'en':'hi',destination:l.mobile_e164,lead_updated_at:l.updated_at,consent_ref:d.consentReference.trim(),dnd_ref:d.dndReference.trim(),
+     purpose_code:d.purposeCode,max_seconds:d.maxSeconds,language:pack.config.language==='en'?'en':'hi',destination:l.mobile_e164,lead_updated_at:l.updated_at,consent_ref:consentReference,dnd_ref:d.dndReference.trim(),
      provider_ref:d.providerReference.trim(),provider_account_id:phoneConfig.authId,caller:phoneConfig.caller,reviewed_by:user.id,reviewed_at:stamp,review_expires_at:d.reviewExpiresAt,updated_at:stamp};
     j.review_sha256=await behaviorReviewDigest(j);rows.push(j);
    }

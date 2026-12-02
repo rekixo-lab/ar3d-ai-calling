@@ -1,7 +1,7 @@
 // Bounded, dependency-free XLSX reader for small lead sheets.
 // Reads the first visible worksheet; never evaluates formulas or executes macros.
-// ZIP (stored/deflate) and XML inputs are untrusted. Production usage requires
-// a Cloudflare Workers staging smoke test of DecompressionStream('deflate-raw').
+// ZIP (stored/deflate) and XML inputs are untrusted. Cloudflare Workers documents
+// DecompressionStream('deflate-raw') support; no staging service is required.
 import {parseLeadCsv,MAX_CSV_ROWS} from './csv-import.mjs';
 
 export const MAX_XLSX_BYTES=1024*1024;
@@ -154,6 +154,48 @@ function sheetCells(sheet,strings){
   while(rows.length&&rows.at(-1).every(v=>v===undefined||v===''))rows.pop();
   return rows;
 }
+const EXCEL_DATE_HEADERS=Object.freeze({
+  visitDate:['visit date preference','preferred visit date','visit date'],
+  enquiryDate:['enquiry date','inquiry date','lead date','customer enquiry date'],
+  consentCapturedAt:['consent captured at','consent date','permission date','consent given at'],
+  consentExpiresAt:['consent expires at','consent expiry','permission expiry'],
+});
+function normalizedHeader(value){return String(value||'').trim().toLowerCase().replace(/[\s_-]+/g,' ')}
+function excelSerialDate(raw,date1904,kind){
+ if(!/^\d+(?:\.\d+)?$/.test(raw))return raw;
+ const serial=Number(raw),whole=Math.floor(serial),fraction=serial-whole;
+ if(!Number.isFinite(serial)||serial<0||serial>2958465||(!date1904&&whole===60))
+  fail('invalid Excel date serial');
+ const days=date1904?whole:whole-(whole>60?1:0);
+ const base=date1904?Date.UTC(1904,0,1):Date.UTC(1899,11,31);
+ const date=new Date(base+days*86400000+Math.round(fraction*86400000));
+ if(!Number.isFinite(date.getTime()))fail('invalid Excel date serial');
+ const day=date.toISOString().slice(0,10),time=date.toISOString().slice(11,23);
+ if(kind==='visitDate'||kind==='enquiryDate')return day;
+ if(kind==='consentExpiresAt'&&fraction===0)return day+'T23:59:59.999+05:30';
+ return day+'T'+time+'+05:30';
+}
+function normalizeExcelDateCells(rows,date1904,options={}){
+ if(!rows.length)return rows;
+ const columns=new Map();
+ if(options.columnMap&&typeof options.columnMap==='object'){
+  for(const field of Object.keys(EXCEL_DATE_HEADERS)){
+   const index=options.columnMap[field];
+   if(Number.isInteger(index)&&index>=0&&index<rows[0].length)columns.set(index,field);
+  }
+ }else{
+  for(let i=0;i<rows[0].length;i++){
+   const header=normalizedHeader(rows[0][i]);
+   for(const [field,aliases] of Object.entries(EXCEL_DATE_HEADERS))
+    if(aliases.includes(header)){columns.set(i,field);break}
+  }
+ }
+ for(let row=1;row<rows.length;row++)for(const [column,kind] of columns){
+  const value=rows[row][column];
+  if(value!==undefined&&value!=='')rows[row][column]=excelSerialDate(String(value),date1904,kind);
+ }
+ return rows;
+}
 function asCsv(rows){
   return rows.filter((row,i)=>i===0||row.some(v=>v!==undefined&&v!==''))
     .map(row=>{const width=rows[0].length;return Array.from({length:width},(_,i)=>{
@@ -172,7 +214,10 @@ export async function parseLeadXlsx(bytes,options){
   const rawStrings=await read('xl/sharedStrings.xml',false);
   const strings=rawStrings?partsXml(rawStrings,'si').map(textRuns):[];
   const sheet=await read(sheetPath);
-  const csv=asCsv(sheetCells(sheet,strings));
+  const workbookProperties=[...book.matchAll(/<(?:[\w-]+:)?workbookPr\b[^>]*\/?\s*>/g)][0]?.[0]||'';
+  const date1904=['1','true'].includes((attr(workbookProperties,'date1904')||'').toLowerCase());
+  const cells=normalizeExcelDateCells(sheetCells(sheet,strings),date1904,options);
+  const csv=asCsv(cells);
   try{return parseLeadCsv(csv,options)}catch(e){fail(e.message)}
 }
 export async function parseLeadXlsxBase64(raw,options){

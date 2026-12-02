@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHmac} from 'node:crypto';
+import {createHmac,randomUUID} from 'node:crypto';
 import {fixture,tid,lead,admin,client,now,at,configureScriptedCampaign} from './helpers/calling-fixture.mjs';
 import {compileDraftToFlow} from '../src/call-flow-dsl.mjs';
 import {defaultIndustryAgentDraft} from '../src/industry-template-catalog.mjs';
@@ -44,8 +44,15 @@ async function launch(f){
  res=await api('/'+id+'/recipients',{tenantId:tid,leadIds:[lead]});assert.equal(res.status,201);
  res=await api('/'+id+'/recipients',{tenantId:tid},admin,'GET');assert.equal(res.status,200);
  const x=(await res.json()).recipients[0];
+ f.r.db.prepare(`INSERT INTO lead_consent_claims
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+   expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  .run(tid,randomUUID(),lead,'+919000000001','yes','explicit','school_admission','signed_form',
+   'fictional-guardian-evidence',new Date(now-3600000).toISOString(),iso(now+86400000),
+   'Guardian admission form','guardian-form-001','client',at,'approved',admin.id,at);
  res=await api('/'+id+'/review',{tenantId:tid,leadId:lead,baseRevision:0,decision:'cleared',
-  consentReference:'fictional-guardian-evidence',dndReference:'fictional-dnd-evidence',expiresAt:iso(now+3600000),reviewTarget:x.reviewTarget,
+  dndReference:'fictional-dnd-evidence',expiresAt:iso(now+3600000),reviewTarget:x.reviewTarget,
   acknowledgeGuardianAndPurpose:true},admin);assert.equal(res.status,200);
  return readIndustryRecipientScope(f.env,{tenantId:tid,campaignId:id,leadId:lead,now});
 }
@@ -69,7 +76,8 @@ async function setup({held=true,enabled=true}={}){
 }
 function signed(f,step,changes={},sessionId=session){
  const url=new URL(origin+hook+'/'+sessionId+'/'+step);
- const values={CallUUID:call,RequestUUID:request,Direction:'outbound',From:'918000000000',To:'919000000001',...changes};
+ const caller=f.c.db.prepare('SELECT caller FROM scripted_phone_pilots WHERE id=?').get(sessionId)?.caller||'+918000000000';
+ const values={CallUUID:call,RequestUUID:request,Direction:'outbound',From:(caller.startsWith('+')?caller.slice(1):caller),To:'919000000001',...changes};
  for(const [k,v] of Object.entries(values))url.searchParams.set(k,String(v));
  const nonce='school-fictional-nonce',pairs=[...url.searchParams].sort(([a],[b])=>a<b?-1:a>b?1:0);
  const canonical=url.origin+url.pathname+'?'+pairs.map(([k,v])=>k+'='+v).join('&')+'.'+nonce;
@@ -674,9 +682,13 @@ async function releasedDispatchFixture(){
   return {...f,id,body,release,read,hold,dispatch,recover};
  }catch(e){f.close();throw e}
 }
-const schoolCdr=async(url,opts)=>{
+const schoolCdr=(f,sessionId)=>async(url,opts)=>{
  assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');
- return Response.json({call_uuid:call,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:60,call_duration:40,total_amount:'0.01234'});
+ const caller=f.c.db.prepare('SELECT caller FROM scripted_phone_pilots WHERE id=?').get(sessionId)?.caller;
+ assert.ok(caller,'School session caller must be present for CDR verification');
+ return Response.json({call_uuid:call,call_direction:'outbound',
+  from_number:caller.startsWith('+')?caller.slice(1):caller,to_number:'919000000001',
+  billed_duration:60,call_duration:40,total_amount:'0.01234'});
 };
 test('explicit batch release creates funding and one-use dialing permission atomically; request itself never calls',async()=>{
  const f=await releasedDispatchFixture();try{
@@ -712,7 +724,7 @@ test('integrated School workflow claims funds, submits once, accepts signed hang
   const id=f.read().session_id,created=Date.parse(f.c.db.prepare('SELECT created_at FROM scripted_phone_pilots WHERE id=?').get(id).created_at);
   const answer=await route(f,signed(f,'answer',{},id),none,created+1000);assert.match(await answer.text(),/GetDigits/);
   const ended=await route(f,signed(f,'hangup',{Duration:'40'},id),none,created+40000);assert.equal(ended.status,204);
-  const closed=await f.recover(created+120000,schoolCdr);assert.equal(closed.state,'closed',JSON.stringify(closed));
+  const closed=await f.recover(created+120000,schoolCdr(f,id));assert.equal(closed.state,'closed',JSON.stringify(closed));
   assert.equal(f.hold().charged_seconds,60);assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ('+commercialCapacityRows+')').get().n,0);
   const path='/v1/human/industry-results/'+f.id;
   const response=await handleIndustryResult(req(path,{tenantId:tid},'GET'),f.env,client,{now:created+120000});
@@ -737,7 +749,7 @@ test('funding-only permission remains non-dialable; lost carrier response never 
   assert.equal(f.c.db.prepare('SELECT provider_request_id FROM scripted_phone_pilots WHERE id=?').get(id).provider_request_id,null);
   const hang=await route(f,signed(f,'hangup',{Duration:'40'},id),none,created+40000);assert.equal(hang.status,204);
   assert.equal(f.c.db.prepare('SELECT provider_request_id FROM scripted_phone_pilots WHERE id=?').get(id).provider_request_id,request);
-  assert.equal((await f.recover(created+120000,schoolCdr)).state,'closed');
+  assert.equal((await f.recover(created+120000,schoolCdr(f,id))).state,'closed');
  }finally{f.close()}
 });
 test('expired or rejected authorization releases only proven unused reserve; consent and emergency pause prevent POST',async()=>{
@@ -782,6 +794,14 @@ test('School feature defaults available without bypassing independent approvals,
   delete f.env.AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED;
   assert.equal(industryDispatchEnabled(f.env),true);
   const status=await inspectSchoolDispatchReadiness(f.env,{now});assert.equal(status.ready,true,JSON.stringify(status));
+  const consentBinding=f.env.CALLING_CONSENT_SERVICE,dndBinding=f.env.CALLING_DND_SERVICE;
+  delete f.env.CALLING_CONSENT_SERVICE;
+  const noConsentAuthority=await inspectSchoolDispatchReadiness(f.env,{now});
+  assert.equal(noConsentAuthority.ready,false);assert.ok(noConsentAuthority.blockers.includes('independent_consent_authority_required'));
+  f.env.CALLING_CONSENT_SERVICE=consentBinding;delete f.env.CALLING_DND_SERVICE;
+  const noDndAuthority=await inspectSchoolDispatchReadiness(f.env,{now});
+  assert.equal(noDndAuthority.ready,false);assert.ok(noDndAuthority.blockers.includes('carrier_dnd_authority_required'));
+  f.env.CALLING_DND_SERVICE=dndBinding;
   const queue=await (await f.queue()).json();assert.equal(queue.dispatchEnabled,true);assert.equal(queue.dispatchReadiness.ready,true);
   assert.equal((await f.dispatch()).state,'release_unavailable');
   assert.equal((await f.authorize()).status,201);
@@ -831,7 +851,7 @@ test('active client admin can queue exact reviewed School jobs and complete fund
   // Removal of an actor must not prevent settlement of an already placed call.
   f.c.db.prepare("UPDATE tenant_memberships SET status='disabled' WHERE tenant_id=? AND user_id='client'").run(tid);
   const ended=await route(f,signed(f,'hangup',{Duration:'40'},id),none,created+40000);assert.equal(ended.status,204);
-  const closed=await f.recover(created+120000,schoolCdr);assert.equal(closed.state,'closed',JSON.stringify(closed));
+  const closed=await f.recover(created+120000,schoolCdr(f,id));assert.equal(closed.state,'closed',JSON.stringify(closed));
   assert.equal(f.hold().charged_seconds,60);assert.equal(posts,1);
  }finally{f.close()}
 });

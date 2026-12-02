@@ -53,12 +53,14 @@ test('fresh migrations satisfy every new deployment column guard and can be reap
 
 test('one existing schedule and the bounded WhatsApp queue are required; unrelated resources are refused',()=>{
  const template=JSON.parse(readFileSync('wrangler.example.jsonc','utf8'));
+ const internalCaller='+918012345678';
+ template.vars.AR3D_PLIVO_CALLER_NUMBER=internalCaller;
  const creds=getCredentials({CLOUDFLARE_API_TOKEN:'synthetic-token-for-tests-only',CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),
   CONTROL_DB_ID:'11111111-1111-4111-8111-111111111111',CRM_DB_ID:'22222222-2222-4222-8222-222222222222'});
- assert.deepEqual(makeMainConfig(template,creds).triggers.crons,['* * * * *']);
- assert.equal(makeMainConfig(template,creds).queues.consumers[0].queue,'ar3d-calling-whatsapp');
+ assert.deepEqual(makeMainConfig(template,creds,internalCaller).triggers.crons,['* * * * *']);
+ assert.equal(makeMainConfig(template,creds,internalCaller).queues.consumers[0].queue,'ar3d-calling-whatsapp');
  for(const crons of [[],['*/2 * * * *'],['* * * * *','* * * * *'],['* * * * *','*/2 * * * *']])
-  assert.throws(()=>makeMainConfig({...template,triggers:{crons}},creds),/Unsafe/);
+  assert.throws(()=>makeMainConfig({...template,triggers:{crons}},creds,internalCaller),/Unsafe/);
  for(const change of [
   t=>{delete t.queues;},
   t=>{t.queues.producers[0].queue='another-app';},
@@ -66,7 +68,7 @@ test('one existing schedule and the bounded WhatsApp queue are required; unrelat
   t=>{t.queues.consumers[0].max_batch_size=100;},
   t=>{t.queues.consumers[0].max_concurrency=10;},
   t=>{t.queues.consumers.push({...t.queues.consumers[0]});},
- ]){const t=structuredClone(template);change(t);assert.throws(()=>makeMainConfig(t,creds),/Unsafe/);}
+ ]){const t=structuredClone(template);change(t);assert.throws(()=>makeMainConfig(t,creds,internalCaller),/Unsafe/);}
  const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
  for(const file of ['0032_whatsapp_connections.sql','0023_property_catalog.sql','0024_whatsapp_followups.sql'])
   assert.equal(workflow.split(file).length-1,2,'fresh initialization and reviewed upgrade both need '+file);

@@ -53,8 +53,8 @@ async function current(env,row,now){
 }
 function notice(config,row,c){
  const hindi=row.language==='hi',text=hindi?
-  'नमस्ते। मैं '+c.company+' की ओर से ए आर थ्री डी की ए आई सहायक हूँ। यह स्कूल एडमिशन संबंधी कॉल है। आपके जवाब रिकॉर्ड होकर सर्वम ए आई से प्रोसेस होंगे। कृपया निजी पहचान, बैंक या बच्चे की निजी जानकारी न दें। सहमति देकर आगे बढ़ने के लिए 1 दबाएँ। आगे कॉल नहीं चाहिए तो 2 दबाएँ।':
-  'Hello. I am the AR3D AI assistant calling on behalf of '+c.company+' about school admissions. Short answers will be recorded and processed by Sarvam AI. Please do not share personal identity, banking or private child information. Press 1 to consent and continue, or 2 to opt out of future calls.';
+  'नमस्ते। मैं '+c.company+' की ओर से ए आर थ्री डी की ए आई सहायक हूँ। यह स्कूल एडमिशन संबंधी कॉल है। आपके जवाब रिकॉर्ड होकर सर्वम ए आई से प्रोसेस होंगे। कृपया निजी पहचान, बैंक या बच्चे की निजी जानकारी न दें। सहमति देकर आगे बढ़ने के लिए 1 दबाएँ। अगर आप AR3D की ओर से किसी भी कंपनी के लिए इस नंबर पर आने वाली सभी आगे की कॉल रोकना चाहते हैं, तो 2 दबाएँ।':
+  'Hello. I am the AR3D AI assistant calling on behalf of '+c.company+' about school admissions. Short answers will be recorded and processed by Sarvam AI. Please do not share personal identity, banking or private child information. Press 1 to consent and continue, or press 2 to stop all future AR3D calls to this number on behalf of any company.';
  return xml('<GetDigits action="'+escape(href(config,row,'consent'))+'" method="GET" numDigits="1" retries="1" timeout="8">'+say(row.language,text)+'</GetDigits><Hangup/>');
 }
 async function mediaKey(config,uses){return crypto.subtle.importKey('raw',enc.encode(config.token),{name:'HMAC',hash:'SHA-256'},false,uses)}

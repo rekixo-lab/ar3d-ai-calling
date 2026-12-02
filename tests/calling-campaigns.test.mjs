@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fixture,tid,cid,lead,now,at,until,admin,client,route,setup,accepted} from './helpers/calling-fixture.mjs';
+import {fixture,tid,cid,lead,now,at,until,admin,client,route,setup,accepted,seedFirstPartyConsent} from './helpers/calling-fixture.mjs';
 import {scriptedCampaignConfiguration,inCallingWindow,runScriptedCampaignCron,tickScriptedTenant} from '../src/scripted-campaign-dispatch.mjs';
 import {approvedCampaignPhone,SCRIPTED_CALLING_POLICY} from '../src/scripted-phone-pilot.mjs';
 async function tickTenant(env,db,tid,options){
@@ -64,6 +64,7 @@ test('no per-company daily cap: prepaid minutes are the only volume limit',async
  await tickTenant(f.env,f.r.wrap,tid,{now,apiFetch:async()=>new Response('',{status:400})});
  const second='44444444-4444-4444-8444-444444444444';
  f.r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,'Second fictional','+919000000002','excel',?,?)").run(tid,second,at,at);
+ seedFirstPartyConsent(f,{leadId:second,destination:'+919000000002'});
  f.r.db.prepare("INSERT INTO calling_clearances SELECT tenant_id,?,purpose,consent_reference,dnd_reference,expires_at,reviewed_by,reviewed_at FROM calling_clearances WHERE lead_id=?").run(second,lead);
  const run=f.r.db.prepare('SELECT id FROM calling_runs').get();
  f.r.db.prepare("INSERT INTO calling_jobs(tenant_id,id,run_id,lead_id,state,flow_id,created_at,updated_at) VALUES(?,'cccccccccccccccccccccccccccccccc',?,?,'queued',?,?,?)").run(tid,run.id,second,SCRIPTED_CALLING_POLICY,at,at);
@@ -166,6 +167,7 @@ test('explicitly approved credit-only mode bypasses business daily cap, not fund
   await tickTenant(f.env,f.r.wrap,tid,{now,apiFetch:async()=>new Response('',{status:400})});
   const second='44444444-4444-4444-8444-444444444444',job='b'.repeat(32);
   f.r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,'Second fictional','+919000000002','excel',?,?)").run(tid,second,at,at);
+ seedFirstPartyConsent(f,{leadId:second,destination:'+919000000002'});
   f.r.db.prepare("INSERT INTO calling_clearances SELECT tenant_id,?,purpose,consent_reference,dnd_reference,expires_at,reviewed_by,reviewed_at FROM calling_clearances WHERE lead_id=?").run(second,lead);
   const run=f.r.db.prepare('SELECT id FROM calling_runs').get();
   f.r.db.prepare("INSERT INTO calling_jobs(tenant_id,id,run_id,lead_id,state,flow_id,created_at,updated_at) VALUES(?,?,?,?,'queued',?,?,?)").run(tid,job,run.id,second,SCRIPTED_CALLING_POLICY,at,at);

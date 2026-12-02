@@ -226,14 +226,14 @@ try{
  await page.getByRole('heading',{name:'Request Changes'}).locator('..').screenshot({path:'artifacts/script-editor-'+viewport.width+'.png'});
 
  await page.getByRole('link',{name:'Customers / Excel',exact:true}).click();
- await page.getByRole('button',{name:'Download customer Excel template (CSV)',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Download CSV / Excel-compatible template',exact:true}).waitFor();
  await page.screenshot({path:'artifacts/calling-customers-'+viewport.width+'.png',fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- const file=page.locator('input[type=file]');await file.setInputFiles({name:'customers.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Mobile\r\nFictional buyer,9000000001\r\n')});
- await page.getByRole('button',{name:'Validate & Preview',exact:true}).click();await page.getByText(/1 valid rows; 1 existing in CRM/).waitFor();
- await page.getByRole('button',{name:'Save customers only',exact:true}).click();await page.getByText('Import finished: 0 new, 1 duplicates. No calls placed.',{exact:true}).waitFor();
+ const file=page.locator('input[type=file]');await file.setInputFiles({name:'customers.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Mobile,Lead Source,Consent Declared\r\nFictional buyer,9000000001,Website,Unknown\r\n')});
+ await page.getByRole('button',{name:'Validate & Preview',exact:true}).click();await page.getByText(/1 valid rows; 1 existing; /).waitFor();
+ await page.getByRole('button',{name:'Save customers only',exact:true}).click();await page.getByText('Import finished: 0 new, 1 duplicates, 0 consent claims pending review, 0 Do Not Call entries blocked. No calls placed.',{exact:true}).waitFor();
  await page.locator('input[type=file]').setInputFiles({name:'campaign.csv',mimeType:'text/csv',
-  buffer:Buffer.from('Name,Mobile\r\nUploaded buyer,9000000005\r\n')});
+  buffer:Buffer.from('Name,Mobile,Lead Source,Consent Declared\r\nUploaded buyer,9000000005,Website,Unknown\r\n')});
  await page.getByRole('button',{name:'Validate & Preview',exact:true}).click();
  assert.equal(await page.getByLabel('Campaign name for this file').isVisible(),false);
  await page.getByText('Prepare a calling campaign',{exact:true}).click();
@@ -418,6 +418,7 @@ try{
  await adminPage.getByRole('link',{name:'Company details',exact:true}).click();
  await adminPage.getByRole('heading',{name:'Demo',exact:true}).waitFor();
  await adminPage.getByRole('heading',{name:'Company Knowledge',exact:true}).waitFor();
+
  await adminPage.getByRole('link',{name:'Calling Setup',exact:true}).click();
  await adminPage.getByRole('heading',{name:'Client calling activation',exact:true}).waitFor();
  await adminPage.getByRole('button',{name:'Change client'}).click();
@@ -639,8 +640,23 @@ try{
  await adminPage.getByLabel('Customer consent mode',{exact:true}).selectOption('reviewed');
  await adminPage.getByRole('button',{name:'Save company calling settings',exact:true}).click();
  await adminPage.getByText('Company calling settings saved.',{exact:true}).waitFor();
- await adminPage.getByLabel('Consent evidence reference',{exact:true}).fill('browser-consent-reference');
- await adminPage.getByLabel('DND verification reference',{exact:true}).fill('browser-dnd-reference');
+ // Seed a synthetic pending consent claim and approve it through the real
+ // Super Admin review queue before granting the separate campaign clearance.
+ f.r.db.prepare(`INSERT INTO lead_consent_claims
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+   expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',NULL,NULL)`)
+  .run(tid,'44444444-4444-4444-8444-444444444444',lead,'+919000000001','yes','explicit','property_information',
+   'signed_form','browser-consent-reference',new Date(Date.now()-3600000).toISOString(),null,
+   'Signed enquiry form','browser-source-001','client',new Date().toISOString());
+ await adminPage.getByText('Customer consent evidence review (Super Admin)',{exact:true}).click();
+ const approveClaim=adminPage.getByRole('button',{name:'Approve consent evidence',exact:true});
+ await approveClaim.waitFor();
+ adminPage.once('dialog',dialog=>dialog.accept());
+ await approveClaim.click();
+ await adminPage.getByText('Consent evidence approved. Telecom DND and campaign checks remain required.',{exact:true}).waitFor();
+ assert.equal(f.r.db.prepare("SELECT review_status FROM lead_consent_claims WHERE tenant_id=? AND evidence_reference='browser-consent-reference'").get(tid).review_status,'approved');
+ await adminPage.getByLabel('Provider DND verification reference',{exact:true}).fill('browser-dnd-reference');
  await adminPage.getByLabel('Fictional buyer — '+lead.slice(0,8),{exact:true}).check();
  await adminPage.getByRole('button',{name:'Approve selected customers',exact:true}).click();
  await adminPage.getByText('1 customer approvals saved.',{exact:true}).waitFor();
@@ -651,6 +667,8 @@ try{
  Object.assign(f.env,{AR3D_SCRIPTED_CAMPAIGNS_ENABLED:'enabled',AR3D_SCRIPTED_PILOT_ENABLED:'enabled',
   PLIVO_AUTH_ID:'SYNTHETIC123',PLIVO_AUTH_TOKEN:'syntheticdashboardtesttoken123',
   AR3D_PLIVO_CALLER_NUMBER:'+918000000000',AR3D_PLIVO_RECORDING_AUTH:'confirmed',
+   AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER:'+911401234567',
+   AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE:'synthetic-owner-approved-140-route',
   AR3D_SCRIPTED_PILOT_ORIGIN:'https://app.example.invalid',AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER:'+919000000009',
   AR3D_SCRIPTED_PILOT_TENANT_ID:tid,AR3D_SCRIPTED_PILOT_LEAD_ID:'88888888-8888-4888-8888-888888888888',
   SARVAM_API_KEY:'synthetic-key',AR3D_CAMPAIGN_SARVAM_DISCLOSURE:'approved',
@@ -666,9 +684,18 @@ try{
  await adminPage.getByRole('link',{name:'Dashboard',exact:true}).click();
  const activation=adminPage.getByRole('region',{name:'Client calling activation'});
  await activation.getByRole('button',{name:'Enable client calling',exact:true}).click();
- await activation.getByText('Calling enabled for '+clientCount+' client companies. Clients can start calls from their own panel.',{exact:true}).waitFor();
+ await activation.getByText('Enabling client calling…',{exact:true}).waitFor({state:'detached'});
+ const activationStatus=activation.getByRole('status');
+ const activationMessage=(await activationStatus.innerText()).trim();
+ const activationMatch=activationMessage.match(/^Calling enabled for (\d+) client compan(?:y|ies)\./);
+ assert.ok(activationMatch,'Client activation did not complete successfully: '+activationMessage);
+ const enabledCount=Number(activationMatch[1]);
+ assert.ok(Number.isSafeInteger(enabledCount)&&enabledCount>=0&&enabledCount<=clientCount);
  assert.equal(f.c.db.prepare('SELECT enabled FROM provider_manual_funding_control').get().enabled,1);
- assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM calling_policies WHERE enabled=1 AND approval_reference='owner-dashboard-activation'").get().n,clientCount);
+ assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM calling_policies WHERE enabled=1 AND approval_reference='owner-dashboard-activation'").get().n,enabledCount);
+ const activationResults=await activation.locator('details p').allTextContents();
+ assert.equal(activationResults.length,clientCount,'Every active/trial company must have a visible activation result');
+ assert.ok(activationResults.every(x=>/: (?:enabled|already_enabled|blocked)/.test(x)),activationResults.join(' | '));
  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM call_campaign_drafts').get().n,draftCount);
  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM calling_jobs').get().n,jobCount);
  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);

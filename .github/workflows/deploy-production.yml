@@ -55,6 +55,7 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      AR3D_PLIVO_CALLER_NUMBER: ${{ vars.AR3D_PLIVO_CALLER_NUMBER }}
       AR3D_CONSENT_BINDING_READY: ${{ vars.AR3D_CONSENT_BINDING_READY }}
       AR3D_DND_BINDING_READY: ${{ vars.AR3D_DND_BINDING_READY }}
       AR3D_NOTICE_BINDINGS_READY: ${{ vars.AR3D_NOTICE_BINDINGS_READY }}
@@ -96,17 +97,29 @@ jobs:
             echo "::error::GST IRP is marked approved but the private GSP/IRP service binding is not ready."
             exit 1
           fi
-      - name: Require verified consent and carrier DND bindings before production publish
+      - name: Report consent authority readiness without enabling commercial dispatch
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
         shell: bash
         run: |
           set -euo pipefail
           if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]; then
-            echo "::error::Production publish blocked: independent consent verifier binding is not ready."
-            exit 1
+            echo "::warning::Independent consent authority is not configured; commercial dispatch will remain disabled."
           fi
+      - name: Report carrier DND readiness without enabling commercial dispatch
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        shell: bash
+        run: |
+          set -euo pipefail
           if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]; then
-            echo "::error::Production publish blocked: carrier DND suppression binding is not ready."
+            echo "::warning::Carrier DND authority is not configured; commercial dispatch will remain disabled."
+          fi
+      - name: Require verified 080 internal pilot caller before production publish
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "${AR3D_PLIVO_CALLER_NUMBER:-}" =~ ^\+9180[0-9]{8}$ ]]; then
+            echo "::error::Production publish blocked: set the verified 080 internal caller as AR3D_PLIVO_CALLER_NUMBER (+9180 plus 8 digits)."
             exit 1
           fi
       - name: Verify selected private authority review and exact production target
@@ -172,9 +185,9 @@ jobs:
       - name: Remove temporary private authority secrets before main deployment
         if: always() && github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && inputs.private_authorities != 'none'
         run: rm -rf "$RUNNER_TEMP/ar3d-private-authority-deploy"
-      - name: Verify required private Worker services exist before production migrations
+      - name: Verify available private Workers and disable incomplete dispatch lanes
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
-        run: node scripts/verify-private-worker-services.mjs
+        run: node scripts/verify-private-worker-services.mjs --allow-missing
       - name: Plan isolated main operation; verify both D1 and R2 identities
         id: schema
         env:
@@ -223,6 +236,12 @@ jobs:
       - name: Install independent funded staff handoff attempts
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.needs_handoff_attempts == 'true'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0036_ai_handoff_attempts.sql
+      - name: Install first-party customer source and consent claims
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && contains(fromJSON('["crm_first_party_consent_upgrade","first_party_calling_upgrade"]'), steps.schema.outputs.schema_state)
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0037_first_party_consent_claims.sql
+      - name: Install append-only platform-wide Do Not Call registry
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && contains(fromJSON('["control_global_suppressions_upgrade","first_party_calling_upgrade"]'), steps.schema.outputs.schema_state)
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0059_global_call_suppressions.sql
       - name: Install recurring subscription and atomic renewal settlement schema (no payment activation)
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'control_razorpay_subscriptions_upgrade'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0050_razorpay_subscriptions.sql
@@ -475,12 +494,16 @@ jobs:
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0034_ai_behavior_followups.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0035_external_crm_outbox.sql
           npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0036_ai_handoff_attempts.sql
+          npx --yes wrangler@4.169.0 d1 execute ar3d-calling-shared-crm --remote --yes --config wrangler.jsonc --file migrations/crm/0037_first_party_consent_claims.sql
       - name: Install Super Admin team tables in verified Calling Control
         if: github.event_name == 'push' || inputs.operation == 'initialize' || inputs.operation == 'deploy'
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0029_super_admin_team.sql
       - name: Install grounded natural voice reply request and usage bounds
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.operation == 'initialize' || inputs.operation == 'deploy'))
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0058_ai_grounded_voice_replies.sql
+      - name: Install append-only platform-wide Do Not Call registry for new databases
+        if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0059_global_call_suppressions.sql
       - name: Verify post-initialization schema before proceeding
         if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: node scripts/main-cloudflare.mjs ready

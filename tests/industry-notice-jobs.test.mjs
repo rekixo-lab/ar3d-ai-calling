@@ -1,9 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture,configureScriptedCampaign,tid,lead,now,at} from './helpers/calling-fixture.mjs';
-import {reviewDigest,noticeSessionDoc,exactNoticeSession} from '../src/industry-notice-common.mjs';
+import {randomUUID} from 'node:crypto';
+import {reviewDigest,noticeSessionDoc,exactNoticeSession,noticeDeliveryAvailable} from '../src/industry-notice-common.mjs';
 const id='77777777-7777-4777-8777-777777777777',snapshot='88888888-8888-4888-8888-888888888888';
+function seedConsent(f,leadId,destination,purpose,reference){
+ const capturedAt=new Date(now-3600000).toISOString();
+ f.r.db.prepare(`INSERT INTO lead_consent_claims
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+   expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  .run(tid,randomUUID(),leadId,destination,'yes','explicit',purpose,'website_form',reference,capturedAt,
+   new Date(now+86400000).toISOString(),'Website enquiry','notice-source-'+leadId,'client',at,'approved','admin',at);
+}
 async function seed(f,template='finance_due_notice_v1'){
+ seedConsent(f,lead,'+919000000001',template,'consent-ref');
  const j={tenant_id:tid,id,lead_id:lead,snapshot_id:snapshot,graph_sha256:'a'.repeat(64),template_id:template,language:'hi',delivery_mode:'general',destination:'+919000000001',lead_updated_at:at,consent_ref:'consent-ref',dnd_ref:'dnd-ref',provider_ref:'provider-reviewed',private_speech_ref:null,reviewed_by:'admin',reviewed_at:now,review_expires_at:now+3600000,updated_at:now};
  j.review_sha256=await reviewDigest(j);
  const keys=Object.keys(j);
@@ -42,9 +53,28 @@ test('notice claims are one-use and the exact session contains no private record
  }finally{f.close()}
 });
 
-import {fundNoticeJob,dispatchNoticeJob,recoverNoticeJob} from '../src/industry-notice-dispatch.mjs';
+import {fundNoticeJob,dispatchNoticeJob,recoverNoticeJob,noticeDispatchConfig} from '../src/industry-notice-dispatch.mjs';
 import {handleScriptedPhoneCallback} from '../src/scripted-phone-pilot.mjs';
 import {createHmac} from 'node:crypto';
+test('notice readiness requires independent consent and carrier DND authorities before review or funding',async()=>{
+ const f=fixture();try{
+  configureScriptedCampaign(f);
+  Object.assign(f.env,{AR3D_AUTO_CDR_SETTLEMENT:'approved',AR3D_NOTICE_CARRIER_APPROVAL_REFERENCE:'provider-reviewed'});
+  const j=await seed(f);
+  assert.ok(await noticeDispatchConfig(f.env,{now}));
+  assert.equal(noticeDeliveryAvailable(f.env,j),true);
+  const consent=f.env.CALLING_CONSENT_SERVICE;delete f.env.CALLING_CONSENT_SERVICE;
+  assert.equal(await noticeDispatchConfig(f.env,{now}),null);
+  assert.equal(noticeDeliveryAvailable(f.env,j),false);
+  f.env.CALLING_CONSENT_SERVICE=consent;
+  const dnd=f.env.CALLING_DND_SERVICE;delete f.env.CALLING_DND_SERVICE;
+  assert.equal(await noticeDispatchConfig(f.env,{now}),null);
+  assert.equal(noticeDeliveryAvailable(f.env,j),false);
+  f.env.CALLING_DND_SERVICE=dnd;
+  assert.ok(await noticeDispatchConfig(f.env,{now}));
+ }finally{f.close()}
+});
+
 test('reviewed general notice shares wallet, submits once, handles signed consent and settles exact CDR',async()=>{
  const f=fixture();try{
   configureScriptedCampaign(f);
@@ -60,7 +90,8 @@ test('reviewed general notice shares wallet, submits once, handles signed consen
   const call='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const signed=(step,extra={})=>{
    const u=new URL('https://app.example.invalid/v1/provider/plivo/scripted-pilot/'+j.session_id+'/'+step);
-   for(const [k,v] of Object.entries({CallUUID:call,RequestUUID:'synthetic-notice-request',Direction:'outbound',From:'918000000000',To:'919000000001',...extra}))u.searchParams.set(k,v);
+   const caller=f.c.db.prepare('SELECT caller FROM scripted_phone_pilots WHERE id=?').get(j.session_id)?.caller||'+918000000000';
+   for(const [k,v] of Object.entries({CallUUID:call,RequestUUID:'synthetic-notice-request',Direction:'outbound',From:(caller.startsWith('+')?caller.slice(1):caller),To:'919000000001',...extra}))u.searchParams.set(k,v);
    const nonce='synthetic-notice-nonce',pairs=[...u.searchParams].sort(([a],[b])=>a<b?-1:a>b?1:0);
    const sig=createHmac('sha256',f.env.PLIVO_AUTH_TOKEN).update(u.origin+u.pathname+'?'+pairs.map(([k,v])=>k+'='+v).join('&')+'.'+nonce).digest('base64');
    return new Request(u,{headers:{'X-Plivo-Signature-V3':sig,'X-Plivo-Signature-V3-Nonce':nonce}});
@@ -69,7 +100,12 @@ test('reviewed general notice shares wallet, submits once, handles signed consen
   const consent=await handleScriptedPhoneCallback(signed('notice-consent',{Digits:'1'}),f.env,{now:now+4000});assert.match(await consent.text(),/<Speak/);
   const repeat=await handleScriptedPhoneCallback(signed('notice-consent',{Digits:'1'}),f.env,{now:now+5000});assert.doesNotMatch(await repeat.text(),/<Speak/);
   const ended=await handleScriptedPhoneCallback(signed('hangup',{Duration:'35'}),f.env,{now:now+40000});assert.equal(ended.status,204);
-  const settled=await recoverNoticeJob(f.env,{...scope,now:now+110000,fetcher:async()=>Response.json({call_uuid:call,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'})});
+  const settled=await recoverNoticeJob(f.env,{...scope,now:now+110000,fetcher:async()=>{
+   const sessionCaller=f.c.db.prepare('SELECT caller FROM scripted_phone_pilots WHERE id=?').get(j.session_id)?.caller||f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+   return Response.json({call_uuid:call,call_direction:'outbound',
+    from_number:sessionCaller.startsWith('+')?sessionCaller.slice(1):sessionCaller,
+    to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'});
+  }});
   assert.equal(settled.state,'settled',JSON.stringify(settled));
   const {readAllCallingReport}=await import('../src/operations-report-routes.mjs');
   const report=await readAllCallingReport(f.env.CRM_DB,tid,{queued:0,reserved:0,submitted:0,completed:0,failed:0,blocked:0,unknown:0});
@@ -94,7 +130,7 @@ test('provider authorization is checked against the supplied exact review refere
  const f=fixture();try{
   configureScriptedCampaign(f);
   f.env.AR3D_NOTICE_CARRIER_APPROVAL_REFERENCE='provider-reviewed';
-  const body={action:'review',snapshotId:snapshot,leadIds:[lead],consentReference:'consent-ref',dndReference:'dnd-ref',providerReference:'provider-reviewed',privateSpeechReference:null,deliveryMode:'general',reviewExpiresAt:now+3600000,confirmReviewedRecipients:true};
+  const body={action:'review',snapshotId:snapshot,leadIds:[lead],dndReference:'dnd-ref',providerReference:'provider-reviewed',privateSpeechReference:null,deliveryMode:'general',reviewExpiresAt:now+3600000,confirmReviewedRecipients:true};
   const response=await handleIndustryNoticeJobs(noticeReq(body),f.env,admin,{now});
   assert.equal(response.status,409);
   assert.equal((await response.json()).error,'reviewed_current_announcement_snapshot_required');
@@ -126,7 +162,8 @@ test('real review and release APIs atomically authorize all 50 reviewed recipien
    const next=crypto.randomUUID();leadIds.push(next);
    f.r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,?,?,'excel',?,?)").run(tid,next,'Synthetic recipient '+i,'+919000000'+String(i).padStart(3,'0'),at,at);
   }
-  const review={action:'review',snapshotId,leadIds,consentReference:'synthetic-consent-reference',dndReference:'synthetic-DND-reference',providerReference:'provider-reviewed',privateSpeechReference:null,deliveryMode:'general',reviewExpiresAt:now+3600000,confirmReviewedRecipients:true};
+  for(const leadId of leadIds){const row=f.r.db.prepare('SELECT mobile_e164 FROM leads WHERE tenant_id=? AND id=?').get(tid,leadId);seedConsent(f,leadId,row.mobile_e164,'finance_due_notice_v1','notice-consent-'+leadId)}
+  const review={action:'review',snapshotId,leadIds,dndReference:'synthetic-DND-reference',providerReference:'provider-reviewed',privateSpeechReference:null,deliveryMode:'general',reviewExpiresAt:now+3600000,confirmReviewedRecipients:true};
   const result=await handleIndustryNoticeJobs(noticeReq(review),f.env,admin,{now});assert.equal(result.status,201,await result.clone().text());
   const ids=(await result.json()).jobIds;assert.equal(ids.length,50);
   const start={action:'start',jobIds:ids,confirmDialing:true};

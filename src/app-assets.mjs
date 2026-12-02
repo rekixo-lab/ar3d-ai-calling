@@ -3057,7 +3057,7 @@ async function callingAdminPanel(main,client=null){
  const consentModeSel=node('select',{class:'field','aria-label':'Customer consent mode'},[
   node('option',{value:'reviewed',text:'Independently reviewed consent (Customer clearance below)'})]);
  const policyForm=node('form',{class:'stack'},[title('Company calling','h3'),lab('Calling activation reference',approval),div('formrow',lab('Activation days (1–365)',days),lab('Maximum call seconds (180–300)',seconds)),lab('Customer consent',consentModeSel),lab('Enable company calling',enabled),node('button',{class:'btn',type:'submit',text:'Save company calling settings'})]);
- const consent=input('consent','text','Purpose-specific opt-in evidence reference'),dnd=input('dnd','text','Provider DND check reference');
+ const dnd=input('dnd','text','Provider DND check reference');
  const choices=div('stack approval-list');
  const draft=node('select',{class:'field','aria-label':'Uploaded campaign'});
  let clearanceOffset=0,requestGeneration=0;
@@ -3065,11 +3065,11 @@ async function callingAdminPanel(main,client=null){
  const newer=btn('Previous customers',()=>{clearanceOffset=Math.max(0,clearanceOffset-200);refresh().catch(asError)},true);
  older.disabled=true;newer.disabled=true;
  const purpose=node('select',{class:'field'},['property_information','site_visit'].map(x=>node('option',{value:x,text:x})));
- const clearanceForm=node('form',{class:'stack'},[title('Customer clearance','h3'),node('p',{class:'note',text:'Select only customers covered by the consent evidence and current provider DND check. Excel upload alone does not supply these checks. Opted-out customers cannot be approved.'}),lab('Uploaded campaign',draft),lab('Purpose',purpose),lab('Consent evidence reference',consent),lab('DND verification reference',dnd),choices,div('formrow',newer,older),node('button',{class:'btn',type:'submit',text:'Approve selected customers'})]);
+ const clearanceForm=node('form',{class:'stack'},[title('Customer clearance','h3'),node('p',{class:'note',text:'Consent references are taken automatically from each customer’s individually approved first-party claim for this purpose. Enter only the current official provider DND verification reference. Opted-out customers cannot be approved.'}),lab('Uploaded campaign',draft),lab('Purpose',purpose),lab('Provider DND verification reference',dnd),choices,div('formrow',newer,older),node('button',{class:'btn',type:'submit',text:'Approve selected customers'})]);
  const status=div(''),clearanceHistory=div('stack'),recovery=div('stack');
  const expires=()=>{const n=Number(days.value);if(!Number.isInteger(n)||n<1||n>365)throw Error('Approval days must be 1–365');return new Date(Date.now()+n*86400000).toISOString()};
  policyForm.addEventListener('submit',async e=>{e.preventDefault();try{await api('/v1/human/calling/policy','POST',{tenantId:company.value,enabled:enabled.checked,approvalReference:approval.value,expiresAt:expires(),maxSeconds:Number(seconds.value),consentMode:'reviewed'});notice('Company calling settings saved.');await refresh()}catch(e){asError(e)}});
- clearanceForm.addEventListener('submit',async e=>{e.preventDefault();try{const leadIds=[...choices.querySelectorAll('input:checked')].map(x=>x.value);const r=await api('/v1/human/calling/clearances','POST',{tenantId:company.value,leadIds,purpose:purpose.value,consentReference:consent.value,dndReference:dnd.value,expiresAt:expires()});notice(r.reviewed+' customer approvals saved.');await refresh()}catch(e){asError(e)}});
+ clearanceForm.addEventListener('submit',async e=>{e.preventDefault();try{const leadIds=[...choices.querySelectorAll('input:checked')].map(x=>x.value);const r=await api('/v1/human/calling/clearances','POST',{tenantId:company.value,leadIds,purpose:purpose.value,dndReference:dnd.value,expiresAt:expires()});notice(r.reviewed+' customer approvals saved.');await refresh()}catch(e){asError(e)}});
  async function refresh(){
   const generation=++requestGeneration,tenantId=company.value;
   choices.replaceChildren();status.replaceChildren();recovery.replaceChildren();clearanceHistory.replaceChildren();
@@ -3113,13 +3113,12 @@ async function callingAdminPanel(main,client=null){
    }
   }catch(e){if(generation===requestGeneration)status.append(node('p',{class:'err',text:e.message+' — use a current Super Admin MFA login.'}))}
  }
- // Optional central-operator evidence queue. It is collapsed and never
- // shown in the client's one-click campaign workflow. This view cannot approve
- // evidence, clear DND or start calls.
+ // Central operator review queue for first-party consent claims. Approval
+ // is purpose-specific and does not replace carrier DND scrubbing.
  const queuePanel=node('details',{class:'card'},
-  node('summary',{text:'Pending customer consent references (operator only)'}));
+  node('summary',{text:'Customer consent evidence review (Super Admin)'}));
  const queueContent=div('stack',
-  node('p',{class:'muted',text:'For AR3D review only. These references are not verified permissions; customer calling remains blocked until external approvals.'}));
+  node('p',{class:'muted',text:'Client-uploaded consent is a claim, not automatic permission. Review the evidence reference and customer relationship before approving. Official telecom DND remains a separate final gate.'}));
  const queueData=div('stack'),queueControls=div('formrow');
  let queueOffset=0,queueRequest=0;
  const prevQueue=btn('Previous',()=>{queueOffset=Math.max(0,queueOffset-25);loadQueue().catch(asError)},true);
@@ -3140,14 +3139,51 @@ async function callingAdminPanel(main,client=null){
    const data=await api('/v1/human/consent-review-queue?'+params);
    if(generation!==queueRequest||tenantId!==company.value)return;
    queueData.append(node('p',{class:'note',
-    text:String(data.total)+' reference(s) pending review — 0 approved by this screen.'}));
-   if(data.items.length)queueData.append(
-    table(['Customer','Purpose','Reference','Captured','Lead status'],
-     data.items.map(row=>[row.leadName||row.leadId.slice(0,8),row.purpose,
-      row.reference,row.capturedAt,
-      row.optedOut?'Do Not Call':row.consentStatus+' / '+row.dndStatus])));
+    text:String(data.claimsTotal||0)+' consent claim(s) pending review; '+String(data.total||0)+' legacy evidence reference(s) pending. No claim is approved by upload.'}));
+   if(data.claims?.length){
+    queueData.append(title('Imported consent claims','h3'));
+    for(const claim of data.claims){
+     const item=div('card stack');
+     item.append(node('strong',{text:(claim.leadName||claim.leadId.slice(0,8))+' · ending '+claim.destinationLast4}),
+      node('p',{class:'muted',text:'Declared: '+claim.declaredStatus+' · Type: '+(claim.consentType||'—')+' · Purpose: '+claim.purpose+' · Channel: '+(claim.channel||'—')}),
+      node('p',{class:'muted',text:'Evidence: '+(claim.evidenceReference||'—')+' · Captured: '+(claim.capturedAt||'—')+' · Expires: '+(claim.expiresAt||'No recorded expiry')}),
+      node('p',{class:'muted',text:'Source: '+(claim.sourceName||'—')+' · Source reference: '+(claim.sourceReference||'—')}));
+     const actions=div('formrow');
+     const approve=btn('Approve consent evidence',async()=>{
+      if(claim.optedOut)return notice('Opted-out customer cannot be approved.',true);
+      if(!window.confirm('Approve this purpose-specific consent claim after checking the real evidence? This does not clear telecom DND or start calls.'))return;
+      approve.disabled=true;reject.disabled=true;
+      try{await api('/v1/human/consent-claims/'+claim.id+'/review','POST',{tenantId,decision:'approve'});
+       notice('Consent evidence approved. Telecom DND and campaign checks remain required.');await loadQueue();await refresh();
+      }catch(err){asError(err)}finally{approve.disabled=false;reject.disabled=false}
+     },true);
+     const reject=btn('Reject claim',async()=>{
+      const reason=window.prompt('Reason for rejecting this consent evidence (4-500 characters):');
+      if(reason===null)return;
+      if(reason.trim().length<4||reason.length>500)return notice('Enter a rejection reason between 4 and 500 characters.',true);
+      approve.disabled=true;reject.disabled=true;
+      try{await api('/v1/human/consent-claims/'+claim.id+'/review','POST',{tenantId,decision:'reject',reason});
+       notice('Consent claim rejected.');await loadQueue();
+      }catch(err){asError(err)}finally{approve.disabled=false;reject.disabled=false}
+     },true);
+     if(claim.declaredStatus!=='yes'){
+      approve.disabled=true;
+      item.append(node('p',{class:'err',text:'Customer declared no consent. This claim cannot be approved; reject it or leave it pending. Calling remains blocked.'}));
+     }
+     if(claim.optedOut){approve.disabled=true;item.append(node('p',{class:'err',text:'Customer has opted out; this claim cannot be approved.'}))}
+     actions.append(approve,reject);item.append(actions);queueData.append(item);
+    }
+   }
+   if(data.items.length){
+    queueData.append(title('Legacy evidence references (not approval-ready)','h3'),
+     node('p',{class:'note',text:'These older records are retained for audit only. They do not bind the evidence to the current mobile number or contain all required purpose, consent type and channel details. They cannot be auto-converted or approved. Ask the client to submit a new consent claim for the current number with its evidence reference and capture date/time. Legacy records never authorize calls.'}),
+     table(['Customer','Purpose','Reference','Captured','Lead status'],
+      data.items.map(row=>[row.leadName||row.leadId.slice(0,8),row.purpose,
+       row.reference,row.capturedAt,
+       row.optedOut?'Do Not Call':row.consentStatus+' / '+row.dndStatus])));
+   }
    prevQueue.disabled=queueOffset===0;
-   nextQueue.disabled=queueOffset+data.items.length>=data.total;
+   nextQueue.disabled=queueOffset+Math.max(data.items.length,(data.claims||[]).length)>=Math.max(data.total||0,data.claimsTotal||0);
   }catch(err){
    if(generation===queueRequest)queueData.append(node('p',{class:'err',
     text:'Pending references unavailable. Current Super Admin MFA is required.'}));
@@ -3155,10 +3191,31 @@ async function callingAdminPanel(main,client=null){
   }finally{if(generation===queueRequest)refreshQueue.disabled=false}
  }
  queuePanel.addEventListener('toggle',()=>{if(queuePanel.open)loadQueue().catch(asError)});
+ const globalDndMobile=input('globalDndMobile','tel','Customer mobile, e.g. +919876543210');
+ const globalDndReason=input('globalDndReason','text','Reason (optional)');
+ const globalDndStatus=node('p',{class:'muted',role:'status',text:'Global suppression status has not been checked.'});
+ const checkGlobalDnd=btn('Check global DND',async()=>{
+  try{if(!/^\+91[6-9]\d{9}$/.test(globalDndMobile.value.trim()))throw Error('Enter a valid +91 mobile number');
+   const result=await api('/v1/human/global-dnd?mobile='+encodeURIComponent(globalDndMobile.value.trim()));
+   globalDndStatus.textContent=result.blocked?'Blocked across all AR3D clients since '+result.createdAt:'No platform-wide block record found. Client-level and telecom DND checks still apply.';
+  }catch(err){asError(err)}
+ },true);
+ const addGlobalDnd=btn('Block across all AR3D clients',async()=>{
+  try{if(!/^\+91[6-9]\d{9}$/.test(globalDndMobile.value.trim()))throw Error('Enter a valid +91 mobile number');
+   if(!window.confirm('Permanently block this number from all AR3D client calling campaigns? This cannot be undone here.'))return;
+   const result=await api('/v1/human/global-dnd','POST',{mobile:globalDndMobile.value.trim(),reason:globalDndReason.value});
+   globalDndStatus.textContent=result.created?'Number added to global Do Not Call.':'Number was already globally blocked.';
+   notice('Global Do Not Call suppression saved.');
+  }catch(err){asError(err)}
+ },true);
+ const globalDndCard=div('card stack',title('Platform-wide Do Not Call','h3'),
+  node('p',{class:'muted',text:'Use only when the customer asks AR3D to stop calls from every client. A client-only opt-out stays in that client CRM.'}),
+  lab('Customer mobile',globalDndMobile),lab('Reason',globalDndReason),div('formrow',checkGlobalDnd,addGlobalDnd),globalDndStatus);
+ queueContent.append(globalDndCard);
  company.addEventListener('change',()=>{
   queueOffset=0;
   if(queuePanel.open)loadQueue().catch(asError);
-  draft.value='';clearanceOffset=0;approval.value='';enabled.checked=false;consent.value='';dnd.value='';refresh().catch(asError);
+  draft.value='';clearanceOffset=0;approval.value='';enabled.checked=false;dnd.value='';refresh().catch(asError);
  });
  draft.addEventListener('change',()=>{clearanceOffset=0;refresh().catch(asError)});
  const find=btn('Find company',async()=>{try{await findCompany();await refresh()}catch(e){asError(e)}},true);
@@ -3330,9 +3387,9 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
   const workflow=div('card',title('Customer list'));workflow.id='customer-workflow';
   if(editable){
     const upload=div('card import-card',title('Upload customer file'),
-      node('p',{class:'muted',text:'CSV or Excel (.xlsx) · up to 1,000 customers per file · Name and Mobile columns'}));
+      node('p',{class:'muted',text:'CSV or Excel (.xlsx) · up to 1,000 customers per file · Name, Mobile, Lead Source and Consent Declared are required. Use Unknown when consent is not known.'}));
     content.prepend(upload);
-    const template=btn('Download customer Excel template (CSV)',()=>{const href=URL.createObjectURL(new Blob(['Name,Mobile\r\n'],{type:'text/csv;charset=utf-8'}));const a=node('a',{href,download:'ar3d-customer-template.csv'});document.body.append(a);a.click();a.remove();URL.revokeObjectURL(href)},true);upload.append(template);
+    const template=btn('Download CSV / Excel-compatible template',()=>{const header='Name,Mobile,Location,Budget Min,Budget Max,Requirements,Customer Segment,Plot Size,Visit Date,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call';const href=URL.createObjectURL(new Blob([header+'\r\n'],{type:'text/csv;charset=utf-8'}));const a=node('a',{href,download:'ar3d-customer-template.csv'});document.body.append(a);a.click();a.remove();URL.revokeObjectURL(href)},true);upload.append(template);
     const picker=node('input',{class:'field',type:'file',accept:'.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),previewBox=div(''),csvBox=div('formrow',lab('Excel .xlsx or CSV file',picker));
     let importData=null,requestId=null,columnSelects=null;
     const mapBox=div('stack');
@@ -3360,12 +3417,12 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         const file=picker.files?.[0];if(!file)throw Error('Choose an Excel or CSV file');
         const result=await api('/v1/human/import/columns','POST',await makeImportPayload(file));
         columnSelects=new Map();
-        const labels={name:'Customer name (required)',mobile:'Mobile number (required)',location:'Location',budgetMin:'Minimum budget',budgetMax:'Maximum budget',requirement:'Requirements',customerSegment:'Customer type',plotSize:'Plot size',visitDate:'Visit preference'};
+        const labels={name:'Customer name (required)',mobile:'Mobile number (required)',location:'Location',budgetMin:'Minimum budget',budgetMax:'Maximum budget',requirement:'Requirements',customerSegment:'Customer type',plotSize:'Plot size',visitDate:'Visit preference',leadSource:'Lead source (required)',sourceReference:'Source reference',enquiryDate:'Enquiry date',consentDeclared:'Consent declared (required: Yes / No / Unknown)',consentType:'Consent type',consentPurpose:'Consent purpose code',consentChannel:'Consent channel',consentEvidenceReference:'Consent evidence reference',consentCapturedAt:'Consent captured date/time',consentExpiresAt:'Consent expiry',doNotCall:'Customer Do Not Call (Yes / No)'};
         for(const field of result.fields){
           const select=node('select',{class:'field','aria-label':labels[field]||field},[node('option',{value:'',text:'Not mapped'}),...result.columns.map(c=>node('option',{value:String(c.index),text:(c.index+1)+'. '+c.label}))]);
           columnSelects.set(field,select);select.addEventListener('change',invalidateImport);mapBox.append(lab(labels[field]||field,select));
         }
-        mapBox.prepend(node('p',{class:'note',text:'Choose Name and Mobile, plus optional fields. Unmapped columns are ignored; do not import private bank, account or identity details as contact requirements.'}));
+        mapBox.prepend(node('p',{class:'note',text:'Map Name, Mobile, Lead Source and Consent Declared for every customer. Enter Yes, No or Unknown; choose Unknown when consent is not known. Consent=Yes is only the client declaration and remains pending AR3D evidence review; Do Not Call=Yes blocks the number. Unmapped columns are ignored. Never import private bank, account or identity details.'}));
       }catch(e){columnSelects=null;mapBox.replaceChildren();asError(e)}
       finally{inspectBtn.disabled=false;previewBtn.disabled=false;picker.disabled=false}
     },true);
@@ -3377,9 +3434,10 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         importData=await makeImportPayload(file);
         if(columnSelects){const mapping=Object.fromEntries([...columnSelects].filter(([,select])=>select.value!=='').map(([field,select])=>[field,Number(select.value)]));importData.columnMap=mapping;}
         const result=await api('/v1/human/import/preview','POST',importData);
-        previewBox.replaceChildren(node('p',{class:'success',text:result.rows+' valid rows; '+result.existingCount+' existing in CRM; '+(result.suppressedCount||0)+' suppressed; '+result.wouldInsert+' potentially new.'}),
-          table(['Name','Mobile','Customer type','Plot size','Visit preference'],result.preview.map(r=>
-            [r.name,r.mobile,r.customerSegment,r.plotSizePreference||'—',r.visitDatePreference||'—'])));
+        previewBox.replaceChildren(node('p',{class:'success',text:result.rows+' valid rows; '+result.existingCount+' existing; '+(result.suppressedCount||0)+' erased/suppressed; '+result.wouldInsert+' potentially new.'}),
+          node('p',{class:'note',text:'Consent declarations: '+(result.consentYes||0)+' Yes (pending review), '+(result.consentNo||0)+' No, '+(result.consentUnknown||0)+' Unknown. Do Not Call: '+(result.doNotCall||0)+' will be blocked.'}),
+          table(['Name','Mobile','Source','Consent','Purpose','Do Not Call'],result.preview.map(r=>
+            [r.name,r.mobile,r.leadSource||'—',r.consentDeclared,r.consentPurpose||'—',r.doNotCall?'Yes':'No'])));
         requestId=crypto.randomUUID();importActions.hidden=false;commitBtn.disabled=false;campaignBtn.disabled=false;
       }catch(e){importData=null;importActions.hidden=true;commitBtn.disabled=true;campaignBtn.disabled=true;previewBox.replaceChildren();asError(e)}
       finally{previewBtn.disabled=false;inspectBtn.disabled=false;picker.disabled=false}
@@ -3395,7 +3453,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         if(result.campaignId){
           state.importCampaign={tenantId,id:result.campaignId};state.clientTab='calling';
           notice('Campaign prepared with '+result.campaignCustomers+' customers from this file. Review calling approvals before Start.');
-        }else notice('Import finished: '+result.inserted+' new, '+result.skipped+' duplicates. No calls placed.');
+        }else notice('Import finished: '+result.inserted+' new, '+result.skipped+' duplicates, '+(result.claimsAdded||0)+' consent claims pending review, '+(result.optOutsRecorded||0)+' Do Not Call entries blocked. No calls placed.');
         await renderClient(tenantId,refreshContent);
       }catch(e){asError(e);commitBtn.disabled=false;campaignBtn.disabled=false}
       finally{previewBtn.disabled=false;inspectBtn.disabled=false;picker.disabled=false}
@@ -3410,7 +3468,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
       importData=null;requestId=null;columnSelects=null;mapBox.replaceChildren();prepare.open=false;importActions.hidden=true;commitBtn.disabled=true;campaignBtn.disabled=true;previewBox.replaceChildren();
     });
     csvBox.append(inspectBtn,previewBtn);upload.append(csvBox,mapBox,previewBox,importActions);
-    upload.append(node('p',{class:'muted',text:'A prepared campaign needs calling clearance before any customer is dialed.'}));
+    upload.append(node('p',{class:'muted',text:'A CSV/Excel upload never grants call permission by itself. Consent evidence must be reviewed, customer opt-outs are blocked, and the official telecom DND check remains a separate final gate.'}));
   }
   content.append(workflow);
   const search=input('search','search','Name, number or location');search.required=false;
@@ -3579,9 +3637,9 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
       .catch(asError);
 
     const evidenceCard=div('card',title('Consent evidence / अनुमति का रिकॉर्ड','h3'),
-      node('p',{class:'note',text:'Evidence references are PENDING REVIEW only. No consent is granted and no DND check has been made.'}));
+      node('p',{class:'note',text:'Consent evidence is saved as a PENDING first-party claim. It is not calling permission until Super Admin review and official telecom DND checks.'}));
     const evidenceHistory=div('');evidenceCard.append(evidenceHistory);details.append(evidenceCard);
-    const evidenceUrl='/v1/human/leads/'+lead.id+'/consent-evidence';
+    const evidenceUrl='/v1/human/leads/'+lead.id+'/consent-claims';
     const reloadEvidence=async()=>{const out=await api(evidenceUrl+'?tenantId='+encodeURIComponent(tenantId));
       evidenceHistory.replaceChildren(table(['Source','Purpose','Reference','Review'],
         out.items.map(item=>[item.source,item.purpose,item.reference,item.reviewStatus])))};
@@ -3601,7 +3659,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         if(!evidenceAt.value)throw Error('Choose capture date/time');
         await api(evidenceUrl,'POST',{tenantId,source:evidenceSource.value,purpose:evidencePurpose.value,
           reference:evidenceRef.value,capturedAt:new Date(evidenceAt.value).toISOString()});
-        notice('Evidence reference saved as pending; calling is still blocked.');
+        notice('Consent claim saved as pending review; calling remains blocked.');
         evidenceRef.value='';await reloadEvidence();
       }catch(err){asError(err)}});
       evidenceCard.insertBefore(f,evidenceHistory);

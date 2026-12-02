@@ -6,7 +6,7 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
  const versions=node('select',{class:'field','aria-label':'Custom calling agent version'});
  const field=(label,max,placeholder='')=>node('input',{class:'field',type:'text','aria-label':label,maxlength:String(max),placeholder});
  const search=field('Find custom calling contacts',80,'Name or mobile'),purpose=field('Approved provider purpose code',64,'Exact carrier/DND purpose code');
- const consent=field('Custom call consent reference',160),dnd=field('Custom call DND reference',160),provider=field('Custom call carrier approval reference',160);
+ const dnd=field('Custom call DND reference',160),provider=field('Custom call carrier approval reference',160);
  const seconds=node('select',{class:'field','aria-label':'Custom call duration limit'},[90,120,180,240,300,420,600].map(v=>node('option',{value:String(v),text:v+' seconds'})));
  seconds.value='180';
  const expiry=node('input',{class:'field',type:'datetime-local','aria-label':'Custom calling review expiry'});
@@ -32,11 +32,11 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
   pack=r;if(pack.deliveryMode==='realtime')seconds.value='90';status.textContent='Exact saved script and approved audio package verified. No calls started.';
  }),true);
  const review=btn('Review selected custom recipients',()=>work(async()=>{
-  if(!pack||!selectedLeads.size||selectedLeads.size>50||!attest.checked||!purpose.value.trim()||consent.value.trim().length<4||dnd.value.trim().length<4||provider.value.trim().length<10)throw Error('Verify the package, select up to 50 contacts, and enter actual consent, DND and carrier approval evidence.');
+  if(!pack||!selectedLeads.size||selectedLeads.size>50||!attest.checked||!purpose.value.trim()||dnd.value.trim().length<4||provider.value.trim().length<10)throw Error('Verify the package, select up to 50 contacts with approved first-party consent claims, and enter current DND and carrier approval references.');
   if(!confirm('Review these '+selectedLeads.size+' recipients for the exact purpose and caller route? This step does not start a call.'))return;
   const expiresAt=Date.parse(expiry.value);
   const r=await api(base,'POST',{tenantId,action:'review',agentId:pack.id,revision:pack.revision,configDigest:pack.configDigest,manifestDigest:pack.manifestDigest,purposeCode:purpose.value.trim(),
-   maxSeconds:Number(seconds.value),leadIds:[...selectedLeads],consentReference:consent.value.trim(),dndReference:dnd.value.trim(),providerReference:provider.value.trim(),reviewExpiresAt:expiresAt,confirmReviewedPublicPurpose:true});
+   maxSeconds:Number(seconds.value),leadIds:[...selectedLeads],dndReference:dnd.value.trim(),providerReference:provider.value.trim(),reviewExpiresAt:expiresAt,confirmReviewedPublicPurpose:true});
   if(!connected())return;
   offset=0;await load();status.textContent=r.reviewed+' reviewed custom recipient jobs saved. No calls started.';
  }));
@@ -157,8 +157,8 @@ function behaviorCallJobsPanel(tenantId,content,{admin=false,editable=false}={})
  versions.addEventListener('change',()=>{clearPack();checkPack.disabled=!versions.value});
  if(admin){
   body.append(lab('Custom calling agent version',versions),checkPack,packInfo,lab('Find custom calling contacts',search),btn('Search custom contacts',()=>work(load),true),leads,
-   lab('Approved provider purpose code',purpose),node('p',{class:'muted',text:'Use the exact carrier/DND service purpose code from the approved route. A business category name alone does not establish permission.'}),
-   lab('Custom call consent reference',consent),lab('Custom call DND reference',dnd),lab('Custom call carrier approval reference',provider),lab('Custom call duration limit',seconds),
+   lab('Approved provider purpose code',purpose),node('p',{class:'muted',text:'Use the exact purpose code from the approved route. Consent references are selected from each recipient’s individually approved first-party claim; a business category name alone does not establish permission.'}),
+   lab('Custom call DND reference',dnd),lab('Custom call carrier approval reference',provider),lab('Custom call duration limit',seconds),
    lab('Custom calling review expiry',expiry),node('label',{class:'row'},[attest,'I reviewed this exact public/static script and audio, and verified current purpose-specific consent, DND and provider route authorization for every selected recipient. No private customer data will be spoken.']),review);
  }
  if(admin||editable)body.append(behaviorHandoffRoutePanel(tenantId,{admin}));

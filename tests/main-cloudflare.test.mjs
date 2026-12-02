@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-  REQUIRED_HANDOFF_ATTEMPT_TRIGGERS, checkHandoffAttemptTriggers, REQUIRED_HANDOFF_ROUTE_TRIGGERS, checkHandoffRouteTriggers, REQUIRED_GST_IRP_TRIGGERS, checkGstIrpTriggers, REQUIRED_EXTERNAL_CRM_TRIGGERS, checkExternalCrmTriggers, REQUIRED_SEMANTIC_CLAIM_TRIGGERS, checkSemanticClaimTriggers, REQUIRED_CHARGEBACK_ADJUSTMENT_TRIGGERS, checkChargebackAdjustmentTriggers, REQUIRED_BILLING_RECONCILE_TRIGGERS, checkBillingReconcileTriggers, REQUIRED_GST_DOCUMENT_TRIGGERS, checkGstDocumentTriggers, REQUIRED_RAZORPAY_SUBSCRIPTION_TRIGGERS, checkRazorpaySubscriptionTriggers, REQUIRED_RAZORPAY_MONTHLY_PLAN_TRIGGERS, checkRazorpayMonthlyPlanTriggers, REQUIRED_RAZORPAY_ADJUSTMENT_TRIGGERS, checkRazorpayAdjustmentTriggers, REQUIRED_CREDIT_PACKAGE_TRIGGERS, checkCreditPackageTriggers, REQUIRED_RAZORPAY_TRIGGERS, checkRazorpayTriggers, REQUIRED_TOPUP_TRIGGERS, checkTopupTriggers, REQUIRED_BEHAVIOR_FOLLOWUP_TRIGGERS, checkBehaviorFollowupTriggers, REQUIRED_BEHAVIOR_CALL_JOB_TRIGGERS, checkBehaviorCallJobTriggers, REQUIRED_AI_BEHAVIOR_VOICE_TRIGGERS, checkAiBehaviorVoiceTriggers, REQUIRED_AI_BEHAVIOR_TRIGGERS, checkAiBehaviorTriggers, REQUIRED_COLUMNS, REQUIRED_TABLES, REQUIRED_SAFETY_TRIGGERS, INDUSTRY_SNAPSHOT_TABLES, REQUIRED_INDUSTRY_SNAPSHOT_TRIGGERS, checkIndustrySnapshotTriggers, REQUIRED_INDUSTRY_LAUNCH_TRIGGERS, checkIndustryLaunchTriggers, REQUIRED_DISPATCH_PAUSE_TRIGGERS, checkDispatchPauseTriggers, REQUIRED_SCHOOL_AUDIO_TRIGGERS, checkSchoolAudioTriggers, INDUSTRY_CAMPAIGN_TABLES, REQUIRED_INDUSTRY_CAMPAIGN_TRIGGERS, checkIndustryCampaignTriggers, REQUIRED_INDUSTRY_JOB_TRIGGERS, checkIndustryJobTriggers, REQUIRED_INDUSTRY_ADMISSION_TRIGGERS, checkIndustryAdmissionTriggers, REQUIRED_INDUSTRY_CDR_TRIGGERS, checkIndustryCdrTriggers, REQUIRED_INDUSTRY_TERMINAL_TRIGGERS, checkIndustryTerminalTriggers, REQUIRED_INDUSTRY_DISPATCH_TRIGGERS, checkIndustryDispatchTriggers, REQUIRED_NOTICE_JOB_TRIGGERS, checkNoticeJobTriggers, REQUIRED_MINUTE_LEDGER_TRIGGERS, REQUIRED_HOLD_TRIGGERS, REQUIRED_PROVIDER_JOURNAL_TRIGGERS, REQUIRED_PURCHASE_TRIGGERS, REQUIRED_PROVIDER_SAFETY_TRIGGERS, REQUIRED_PROVIDER_RESERVE_TRIGGERS, REQUIRED_PROVIDER_RECONCILE_TRIGGERS, REQUIRED_FUNDING_SETTINGS_TRIGGERS, REQUIRED_MANUAL_BALANCE_TRIGGERS, checkManualBalanceTriggers, checkFundingSettingsTriggers, checkProviderReconcileTriggers, checkProviderReserveTriggers, checkProviderSafetyTriggers, checkPurchaseTriggers, checkProviderJournalTriggers, checkHoldTriggers, checkMinuteLedgerTriggers, getCredentials, makeMainConfig, configuredPrivateServices, checkTables, checkColumns, checkSafetyTriggers, inspectCloudflare, verifiedSchemaState,
+  REQUIRED_HANDOFF_ATTEMPT_TRIGGERS, checkHandoffAttemptTriggers, REQUIRED_HANDOFF_ROUTE_TRIGGERS, checkHandoffRouteTriggers, REQUIRED_GST_IRP_TRIGGERS, checkGstIrpTriggers, REQUIRED_EXTERNAL_CRM_TRIGGERS, checkExternalCrmTriggers, REQUIRED_SEMANTIC_CLAIM_TRIGGERS, checkSemanticClaimTriggers, REQUIRED_CHARGEBACK_ADJUSTMENT_TRIGGERS, checkChargebackAdjustmentTriggers, REQUIRED_BILLING_RECONCILE_TRIGGERS, checkBillingReconcileTriggers, REQUIRED_GST_DOCUMENT_TRIGGERS, checkGstDocumentTriggers, REQUIRED_RAZORPAY_SUBSCRIPTION_TRIGGERS, checkRazorpaySubscriptionTriggers, REQUIRED_RAZORPAY_MONTHLY_PLAN_TRIGGERS, checkRazorpayMonthlyPlanTriggers, REQUIRED_RAZORPAY_ADJUSTMENT_TRIGGERS, checkRazorpayAdjustmentTriggers, REQUIRED_CREDIT_PACKAGE_TRIGGERS, checkCreditPackageTriggers, REQUIRED_RAZORPAY_TRIGGERS, checkRazorpayTriggers, REQUIRED_TOPUP_TRIGGERS, checkTopupTriggers, REQUIRED_BEHAVIOR_FOLLOWUP_TRIGGERS, checkBehaviorFollowupTriggers, REQUIRED_BEHAVIOR_CALL_JOB_TRIGGERS, checkBehaviorCallJobTriggers, REQUIRED_AI_BEHAVIOR_VOICE_TRIGGERS, checkAiBehaviorVoiceTriggers, REQUIRED_AI_BEHAVIOR_TRIGGERS, checkAiBehaviorTriggers, REQUIRED_COLUMNS, REQUIRED_TABLES, REQUIRED_SAFETY_TRIGGERS, REQUIRED_GLOBAL_SUPPRESSION_TRIGGERS, checkGlobalSuppressionTriggers, INDUSTRY_SNAPSHOT_TABLES, REQUIRED_INDUSTRY_SNAPSHOT_TRIGGERS, checkIndustrySnapshotTriggers, REQUIRED_INDUSTRY_LAUNCH_TRIGGERS, checkIndustryLaunchTriggers, REQUIRED_DISPATCH_PAUSE_TRIGGERS, checkDispatchPauseTriggers, REQUIRED_SCHOOL_AUDIO_TRIGGERS, checkSchoolAudioTriggers, INDUSTRY_CAMPAIGN_TABLES, REQUIRED_INDUSTRY_CAMPAIGN_TRIGGERS, checkIndustryCampaignTriggers, REQUIRED_INDUSTRY_JOB_TRIGGERS, checkIndustryJobTriggers, REQUIRED_INDUSTRY_ADMISSION_TRIGGERS, checkIndustryAdmissionTriggers, REQUIRED_INDUSTRY_CDR_TRIGGERS, checkIndustryCdrTriggers, REQUIRED_INDUSTRY_TERMINAL_TRIGGERS, checkIndustryTerminalTriggers, REQUIRED_INDUSTRY_DISPATCH_TRIGGERS, checkIndustryDispatchTriggers, REQUIRED_NOTICE_JOB_TRIGGERS, checkNoticeJobTriggers, REQUIRED_MINUTE_LEDGER_TRIGGERS, REQUIRED_HOLD_TRIGGERS, REQUIRED_PROVIDER_JOURNAL_TRIGGERS, REQUIRED_PURCHASE_TRIGGERS, REQUIRED_PROVIDER_SAFETY_TRIGGERS, REQUIRED_PROVIDER_RESERVE_TRIGGERS, REQUIRED_PROVIDER_RECONCILE_TRIGGERS, REQUIRED_FUNDING_SETTINGS_TRIGGERS, REQUIRED_MANUAL_BALANCE_TRIGGERS, checkManualBalanceTriggers, checkFundingSettingsTriggers, checkProviderReconcileTriggers, checkProviderReserveTriggers, checkProviderSafetyTriggers, checkPurchaseTriggers, checkProviderJournalTriggers, checkHoldTriggers, checkMinuteLedgerTriggers, getCredentials, makeMainConfig, configuredPrivateServices, checkTables, checkColumns, checkSafetyTriggers, inspectCloudflare, verifiedSchemaState,
 } from '../scripts/main-cloudflare.mjs';
 
 test('new CDR cost observation is additive only and guarded by exact Calling CRM state',async()=>{
@@ -83,13 +83,14 @@ test('conversation script upgrade only accepts the complete previous control sch
 
 const env = {
   CLOUDFLARE_API_TOKEN: 'top-secret-api-token-placeholder-1234',
+  AR3D_PLIVO_CALLER_NUMBER: '+918012345678',
   CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
   CONTROL_DB_ID: '11111111-1111-4111-8111-111111111111',
   CRM_DB_ID: '22222222-2222-4222-8222-222222222222',
 };
 const template = {
   name:'ar3d-ai-calling', main:'./src/index.mjs', workers_dev:false,
-  vars:{AR3D_PLIVO_CALLER_NUMBER:'+918065491333',AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED:'enabled'},
+  vars:{AR3D_PLIVO_CALLER_NUMBER:'+918012345678',AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED:'enabled'},
   routes:[{pattern:'aicalling.ar3dstudio.in',custom_domain:true}],
   triggers:{crons:['* * * * *']},
   queues:{producers:[{binding:'WHATSAPP_TICKS',queue:'ar3d-calling-whatsapp'},{binding:'BEHAVIOR_TICKS',queue:'ar3d-calling-behavior'}],
@@ -106,16 +107,19 @@ test('validates account and two independent D1 IDs', () => {
   assert.equal(credentials.account, 'a'.repeat(32));
   assert.throws(() => getCredentials({...env, CLOUDFLARE_ACCOUNT_ID:env.CONTROL_DB_ID}), /invalid/);
   assert.throws(() => getCredentials({...env, CRM_DB_ID:env.CONTROL_DB_ID}), /invalid/);
+
 });
 test('config binds only main Calling resources and exact approved custom domain', () => {
   const config = makeMainConfig(template,getCredentials(env));
+  assert.throws(()=>makeMainConfig(template,getCredentials(env),'+919876543210'),/Unsafe/);
+  assert.throws(()=>makeMainConfig(template,getCredentials(env),''),/Unsafe/);
   assert.equal(config.name,'ar3d-ai-calling');
   assert.equal(config.workers_dev,true);
   assert.equal(config.d1_databases[0].database_id, env.CONTROL_DB_ID);
   assert.equal(config.r2_buckets[0].bucket_name,'ar3d-calling-recordings');
   assert.deepEqual(config.routes,[{pattern:'aicalling.ar3dstudio.in',custom_domain:true}]);
   assert.deepEqual(config.triggers,{crons:['* * * * *']});
-  assert.deepEqual(config.vars,{AR3D_PLIVO_CALLER_NUMBER:'+918065491333',AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED:'enabled'});
+  assert.deepEqual(config.vars,{AR3D_PLIVO_CALLER_NUMBER:'+918012345678',AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED:'enabled'});
   assert.equal(config.vars.AR3D_SCRIPTED_CAMPAIGNS_ENABLED,undefined);
 });
 test('rejects existing production Cloudflare routes and wrong database/bucket names', () => {
@@ -128,7 +132,7 @@ test('rejects existing production Cloudflare routes and wrong database/bucket na
   assert.throws(() => makeMainConfig({...template,vars:{...template.vars,AR3D_SCRIPTED_CAMPAIGNS_ENABLED:'enabled'}},getCredentials(env)), /Unsafe/);
   assert.throws(() => makeMainConfig({...template,vars:{}},getCredentials(env)), /Unsafe/);
   assert.throws(() => makeMainConfig({...template,vars:{...template.vars,AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED:'disabled'}},getCredentials(env)), /Unsafe/);
-  assert.throws(() => makeMainConfig({...template,vars:{AR3D_PLIVO_CALLER_NUMBER:'+918065491333'}},getCredentials(env)), /Unsafe/);
+  assert.throws(() => makeMainConfig({...template,vars:{AR3D_PLIVO_CALLER_NUMBER:'+918012345678'}},getCredentials(env)), /Unsafe/);
   assert.throws(() => makeMainConfig({...template,triggers:{crons:['0 */6 * * *']}},getCredentials(env)), /Unsafe/);
   assert.throws(() => makeMainConfig({...template,triggers:{crons:['0 */6 * * *','* * * * *','*/2 * * * *']}},getCredentials(env)), /Unsafe/);
   assert.throws(() => makeMainConfig({...template,triggers:{crons:['* * * * *'],queues:['other']}},getCredentials(env)), /Unsafe/);
@@ -140,6 +144,19 @@ test('fresh initialization refuses partially initialized tables', () => {
   assert.equal(checkTables([], 'CRM_DB','fresh'), 'fresh');
   assert.throws(() => checkTables(['leads'],'CRM_DB','fresh'), /not empty/);
 });
+
+test('first-party consent and global DND upgrades are explicit additive production states',()=>{
+ const control=REQUIRED_TABLES.CONTROL_DB.filter(x=>x!=='global_call_suppressions');
+ const crm=REQUIRED_TABLES.CRM_DB.filter(x=>x!=='lead_consent_claims');
+ assert.equal(checkTables(control,'CONTROL_DB','preflight'),'control_global_suppressions_upgrade');
+ assert.equal(checkTables(crm,'CRM_DB','preflight'),'crm_first_party_consent_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'crm_first_party_consent_upgrade'}),'first_party_calling_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'ready',CRM_DB:'crm_first_party_consent_upgrade'}),'crm_first_party_consent_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'ready'}),'control_global_suppressions_upgrade');
+ checkGlobalSuppressionTriggers(mockTriggers.filter(row=>row.name.startsWith('trg_global_call_suppressions_')));
+ assert.throws(()=>checkGlobalSuppressionTriggers([]),/trigger missing or invalid/);
+});
+
 test('preflight only allows fully fresh or ready schema', () => {
   assert.equal(checkTables([], 'CONTROL_DB','preflight'), 'fresh');
   assert.equal(checkTables(REQUIRED_TABLES.CONTROL_DB,'CONTROL_DB','preflight'), 'ready');
@@ -151,9 +168,9 @@ test('ready requires every required migration table', () => {
   assert.throws(() => checkColumns(['tenant_id','consent_status'],'CRM_DB','leads'), /missing columns/);
 });
 
-const mockTriggers=Object.entries({...REQUIRED_HANDOFF_ATTEMPT_TRIGGERS,...REQUIRED_HANDOFF_ROUTE_TRIGGERS,...REQUIRED_GST_IRP_TRIGGERS,...REQUIRED_SEMANTIC_CLAIM_TRIGGERS,...REQUIRED_CHARGEBACK_ADJUSTMENT_TRIGGERS,...REQUIRED_BILLING_RECONCILE_TRIGGERS,...REQUIRED_GST_DOCUMENT_TRIGGERS,...REQUIRED_RAZORPAY_SUBSCRIPTION_TRIGGERS,...REQUIRED_RAZORPAY_MONTHLY_PLAN_TRIGGERS,...REQUIRED_RAZORPAY_ADJUSTMENT_TRIGGERS,...REQUIRED_CREDIT_PACKAGE_TRIGGERS,...REQUIRED_RAZORPAY_TRIGGERS,...REQUIRED_TOPUP_TRIGGERS,...REQUIRED_SAFETY_TRIGGERS,...REQUIRED_AI_BEHAVIOR_TRIGGERS,...REQUIRED_AI_BEHAVIOR_VOICE_TRIGGERS,...REQUIRED_INDUSTRY_SNAPSHOT_TRIGGERS,...REQUIRED_INDUSTRY_LAUNCH_TRIGGERS,...REQUIRED_DISPATCH_PAUSE_TRIGGERS,...REQUIRED_SCHOOL_AUDIO_TRIGGERS,...REQUIRED_INDUSTRY_CAMPAIGN_TRIGGERS,...REQUIRED_INDUSTRY_JOB_TRIGGERS,...REQUIRED_INDUSTRY_ADMISSION_TRIGGERS,...REQUIRED_INDUSTRY_CDR_TRIGGERS,...REQUIRED_INDUSTRY_TERMINAL_TRIGGERS,...REQUIRED_INDUSTRY_DISPATCH_TRIGGERS,...REQUIRED_NOTICE_JOB_TRIGGERS,...REQUIRED_BEHAVIOR_CALL_JOB_TRIGGERS,...REQUIRED_BEHAVIOR_FOLLOWUP_TRIGGERS,...REQUIRED_MINUTE_LEDGER_TRIGGERS,...REQUIRED_HOLD_TRIGGERS,...REQUIRED_PROVIDER_JOURNAL_TRIGGERS,...REQUIRED_PURCHASE_TRIGGERS,...REQUIRED_PROVIDER_SAFETY_TRIGGERS,...REQUIRED_PROVIDER_RESERVE_TRIGGERS,...REQUIRED_PROVIDER_RECONCILE_TRIGGERS,...REQUIRED_FUNDING_SETTINGS_TRIGGERS,...REQUIRED_MANUAL_BALANCE_TRIGGERS,...REQUIRED_EXTERNAL_CRM_TRIGGERS}).map(([name,parts])=>
+const mockTriggers=Object.entries({...REQUIRED_HANDOFF_ATTEMPT_TRIGGERS,...REQUIRED_HANDOFF_ROUTE_TRIGGERS,...REQUIRED_GST_IRP_TRIGGERS,...REQUIRED_SEMANTIC_CLAIM_TRIGGERS,...REQUIRED_CHARGEBACK_ADJUSTMENT_TRIGGERS,...REQUIRED_BILLING_RECONCILE_TRIGGERS,...REQUIRED_GST_DOCUMENT_TRIGGERS,...REQUIRED_RAZORPAY_SUBSCRIPTION_TRIGGERS,...REQUIRED_RAZORPAY_MONTHLY_PLAN_TRIGGERS,...REQUIRED_RAZORPAY_ADJUSTMENT_TRIGGERS,...REQUIRED_CREDIT_PACKAGE_TRIGGERS,...REQUIRED_RAZORPAY_TRIGGERS,...REQUIRED_TOPUP_TRIGGERS,...REQUIRED_SAFETY_TRIGGERS,...REQUIRED_AI_BEHAVIOR_TRIGGERS,...REQUIRED_AI_BEHAVIOR_VOICE_TRIGGERS,...REQUIRED_INDUSTRY_SNAPSHOT_TRIGGERS,...REQUIRED_INDUSTRY_LAUNCH_TRIGGERS,...REQUIRED_DISPATCH_PAUSE_TRIGGERS,...REQUIRED_SCHOOL_AUDIO_TRIGGERS,...REQUIRED_INDUSTRY_CAMPAIGN_TRIGGERS,...REQUIRED_INDUSTRY_JOB_TRIGGERS,...REQUIRED_INDUSTRY_ADMISSION_TRIGGERS,...REQUIRED_INDUSTRY_CDR_TRIGGERS,...REQUIRED_INDUSTRY_TERMINAL_TRIGGERS,...REQUIRED_INDUSTRY_DISPATCH_TRIGGERS,...REQUIRED_NOTICE_JOB_TRIGGERS,...REQUIRED_BEHAVIOR_CALL_JOB_TRIGGERS,...REQUIRED_BEHAVIOR_FOLLOWUP_TRIGGERS,...REQUIRED_MINUTE_LEDGER_TRIGGERS,...REQUIRED_HOLD_TRIGGERS,...REQUIRED_PROVIDER_JOURNAL_TRIGGERS,...REQUIRED_PURCHASE_TRIGGERS,...REQUIRED_PROVIDER_SAFETY_TRIGGERS,...REQUIRED_PROVIDER_RESERVE_TRIGGERS,...REQUIRED_PROVIDER_RECONCILE_TRIGGERS,...REQUIRED_FUNDING_SETTINGS_TRIGGERS,...REQUIRED_MANUAL_BALANCE_TRIGGERS,...REQUIRED_EXTERNAL_CRM_TRIGGERS,...REQUIRED_GLOBAL_SUPPRESSION_TRIGGERS}).map(([name,parts])=>
   ({name,sql:'CREATE TRIGGER '+name+' '+parts.join(' ')+(name==='trg_razorpay_purchase_guard'?' razorpay_subscription_charges c':name==='trg_razorpay_refund_recovery_update'?' razorpay_chargeback_recoveries c razorpay_chargeback_adjustments a':'')+' BEGIN SELECT RAISE(ABORT, "deny"); END'}));
-function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-calling-control',crmName='ar3d-calling-shared-crm',leadColumns=['tenant_id','consent_status','dnd_status','interest_status','followup_at','customer_segment','plot_size_preference','visit_date_preference'],bucketName='ar3d-calling-recordings',triggers=mockTriggers }={}) {
+function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-calling-control',crmName='ar3d-calling-shared-crm',leadColumns=['tenant_id','consent_status','dnd_status','interest_status','followup_at','customer_segment','plot_size_preference','visit_date_preference','lead_source_detail','lead_source_reference','enquiry_at'],leadOptOutColumns=REQUIRED_COLUMNS.CRM_DB.lead_opt_out_events,bucketName='ar3d-calling-recordings',triggers=mockTriggers }={}) {
   return async (url,opts) => {
     const control=url.includes(env.CONTROL_DB_ID);
     const tableNames=control?controlTables:crmTables;
@@ -167,8 +184,8 @@ function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-callin
       else if(sql.includes('sqlite_master')) rows=tableNames.map(name=>({name}));
       else if(sql.includes('PRAGMA')) {
         const table=sql.match(/PRAGMA table_info\(([^)]+)\)/)?.[1];
-        if(['ai_handoff_routes','ai_handoff_attempts','external_crm_connectors','external_crm_sync_settings','external_crm_outbox'].includes(table)&&!tableNames.includes(table)) rows=[];
-      else if(['whatsapp_connections','whatsapp_webhook_batches','whatsapp_dispatch_ticks','tenant_industry_profiles','ai_flow_definitions','ai_flow_snapshots','ai_flow_preview_reviews','ai_behavior_versions','ai_behavior_reviews','ai_behavior_audio_assets','industry_launch_requests','calling_dispatch_pause_events','school_audio_preparations','whatsapp_platform','industry_campaigns','industry_campaign_candidates','industry_recipient_reviews','industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','ai_behavior_call_jobs','ai_behavior_followups','properties','property_assets','campaign_property_settings','campaign_properties','property_media_shares','whatsapp_rules','whatsapp_permissions','whatsapp_threads','whatsapp_messages','whatsapp_inbound_messages','whatsapp_event_receipts','ai_handoff_routes','ai_handoff_attempts','external_crm_connectors','external_crm_sync_settings','external_crm_outbox'].includes(table))
+        if(['ai_handoff_routes','ai_handoff_attempts','external_crm_connectors','external_crm_sync_settings','external_crm_outbox','global_call_suppressions','lead_consent_claims'].includes(table)&&!tableNames.includes(table)) rows=[];
+      else if(['whatsapp_connections','whatsapp_webhook_batches','whatsapp_dispatch_ticks','tenant_industry_profiles','ai_flow_definitions','ai_flow_snapshots','ai_flow_preview_reviews','ai_behavior_versions','ai_behavior_reviews','ai_behavior_audio_assets','industry_launch_requests','calling_dispatch_pause_events','school_audio_preparations','whatsapp_platform','industry_campaigns','industry_campaign_candidates','industry_recipient_reviews','industry_call_jobs','industry_funded_admissions','verified_industry_call_costs','industry_terminal_closures','industry_dispatch_releases','industry_notice_jobs','ai_behavior_call_jobs','ai_behavior_followups','properties','property_assets','campaign_property_settings','campaign_properties','property_media_shares','whatsapp_rules','whatsapp_permissions','whatsapp_threads','whatsapp_messages','whatsapp_inbound_messages','whatsapp_event_receipts','ai_handoff_routes','ai_handoff_attempts','external_crm_connectors','external_crm_sync_settings','external_crm_outbox','global_call_suppressions','lead_consent_claims'].includes(table))
           rows=REQUIRED_COLUMNS[control?'CONTROL_DB':'CRM_DB'][table].map(name=>({name}));
         else if(sql.includes('provider_balance_snapshots')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_balance_snapshots.map(name=>({name}));
         else if(sql.includes('provider_balance_covered_calls')) rows=REQUIRED_COLUMNS.CONTROL_DB.provider_balance_covered_calls.map(name=>({name}));
@@ -185,7 +202,7 @@ function cloudflareMock({ controlTables=[],crmTables=[],controlName='ar3d-callin
         else if(sql.includes('human_mfa_recovery_codes')) rows=['user_id','code_hash','used_at'].map(name=>({name}));
         else if(sql.includes('provider_event_inbox')) rows=['tenant_id','provider','event_id','status'].map(name=>({name}));
         else if(sql.includes('human_ip_login_limits')) rows=['ip_hash','attempt_count','blocked_until'].map(name=>({name}));
-        else if(sql.includes('lead_opt_out_events')) rows=['tenant_id','lead_id','source','created_at'].map(name=>({name}));
+        else if(sql.includes('lead_opt_out_events')) rows=leadOptOutColumns.map(name=>({name}));
         else if(sql.includes('lead_consent_evidence')) rows=['tenant_id','lead_id','review_status','submitted_by'].map(name=>({name}));
         else if(sql.includes('call_campaign_drafts')) rows=['tenant_id','status','language_mode'].map(name=>({name}));
         else if(sql.includes('call_campaign_candidates')) rows=['tenant_id','campaign_id','lead_id'].map(name=>({name}));
@@ -903,15 +920,25 @@ test('production config retains consent, DND and both industry issuer bindings t
  assert.throws(()=>configuredPrivateServices([{binding:'A',service:'same'},{binding:'B',service:'same'}],{}),/Unsafe duplicate/);
 });
 
-test('production publish stops before remote writes when independent consent or carrier DND is not ready',()=>{
+test('production may publish safe intake while missing private authorities disable their dispatch lanes',()=>{
  const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
- const guard=workflow.indexOf('Require verified consent and carrier DND bindings before production publish');
+ const verify=workflow.indexOf('Verify available private Workers and disable incomplete dispatch lanes');
  const plan=workflow.indexOf('Plan isolated main operation; verify both D1 and R2 identities');
- assert.ok(guard>=0&&plan>guard,'safety gate must run before Cloudflare preflight and remote writes');
- assert.match(workflow,/AR3D_CONSENT_BINDING_READY:\s*\$\{\{ vars\.AR3D_CONSENT_BINDING_READY \}\}/);
+ assert.ok(verify>=0&&plan>verify,'private service inspection and safe fallback must precede preflight and remote writes');
+ assert.ok(workflow.includes('node scripts/verify-private-worker-services.mjs --allow-missing'));
+ assert.ok(workflow.includes('Report consent authority readiness without enabling commercial dispatch'));
+ assert.ok(workflow.includes('Report carrier DND readiness without enabling commercial dispatch'));
+ assert.match(workflow,/AR3D_PLIVO_CALLER_NUMBER:\s*\$\{\{ vars\.AR3D_PLIVO_CALLER_NUMBER \}\}/);
+ assert.ok(workflow.includes('Require verified 080 internal pilot caller before production publish'));
+ assert.ok(workflow.includes('AR3D_PLIVO_CALLER_NUMBER:-'));
  assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
- assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
- assert.ok(workflow.includes('if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]'));
+ assert.ok(!workflow.includes('Production publish blocked: independent consent authority binding is not ready'));
+ assert.ok(!workflow.includes('Production publish blocked: carrier DND suppression binding is not ready'));
+ const backup=readFileSync('.github/workflows/backup-production.yml','utf8');
+ for(const key of ['AR3D_PLIVO_CALLER_NUMBER','AR3D_CONSENT_BINDING_READY','AR3D_DND_BINDING_READY',
+  'AR3D_NOTICE_BINDINGS_READY','AR3D_GST_IRP_BINDING_READY'])
+  assert.ok(backup.includes(key+': ${{ vars.'+key+' }}'));
+ assert.ok(backup.indexOf('AR3D_PLIVO_CALLER_NUMBER:')<backup.indexOf('node scripts/main-cloudflare.mjs preflight'));
 });
 
 test('grounded voice migration is applied before every post-migration ready check',()=>{
@@ -981,13 +1008,13 @@ test('manual production deploy executes the same guarded migrations as push and 
  const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8'),privateWorkflow=readFileSync('.github/workflows/deploy-private-authorities.yml','utf8');
  assert.ok(workflow.includes('private_authorities:')&&workflow.includes('authority_reviewed:'));
  assert.ok(workflow.includes('group: ar3d-ai-calling-main-deployment')&&privateWorkflow.includes('group: ar3d-ai-calling-main-deployment'));
- const guard=workflow.indexOf('Require verified consent and carrier DND bindings before production publish');
+ const readiness=workflow.indexOf('Report carrier DND readiness without enabling commercial dispatch');
  const review=workflow.indexOf('Verify selected private authority review and exact production target');
  const deploy=workflow.indexOf('Deploy only the selected private production Workers');
- const preflight=workflow.indexOf('Verify required private Worker services exist before production migrations');
+ const preflight=workflow.indexOf('Verify available private Workers and disable incomplete dispatch lanes');
  const plan=workflow.indexOf('Plan isolated main operation; verify both D1 and R2 identities');
  const migrate=workflow.indexOf('Install immutable numbered GST document register');
- assert.ok(guard<review&&review<deploy&&deploy<preflight&&preflight<plan&&plan<migrate);
+ assert.ok(readiness<review&&review<deploy&&deploy<preflight&&preflight<plan&&plan<migrate);
  assert.ok(workflow.slice(review,deploy).includes('AUTHORITY_REVIEWED'));
  assert.ok(workflow.slice(review,deploy).includes('node scripts/main-cloudflare.mjs preflight'));
  for(const line of workflow.split('\n').filter(s=>s.includes('if:')&&s.includes('steps.schema.outputs')&&!s.includes("== 'fresh'")))assert.ok(line.includes("inputs.operation == 'deploy'"),line);
@@ -1012,4 +1039,171 @@ test('staff transfer attempt migration catches up together with pending CRM and 
  assert.equal(checkTables(old,'CRM_DB','preflight'),'crm_recent_release_upgrade');
  const r=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,apiFetch:cloudflareMock({controlTables:REQUIRED_TABLES.CONTROL_DB,crmTables:old})});
  assert.deepEqual(r.pendingRelease,['external_crm_outbox','handoff_attempts']);assert.throws(()=>checkHandoffAttemptTriggers([]),/safety trigger/);
+});
+
+test('first-party consent and platform-wide DND migrations have exact fail-closed release states',async()=>{
+ const oldControl=REQUIRED_TABLES.CONTROL_DB.filter(x=>x!=='global_call_suppressions');
+ const oldCrm=REQUIRED_TABLES.CRM_DB.filter(x=>x!=='lead_consent_claims');
+ assert.equal(checkTables(oldControl,'CONTROL_DB','preflight'),'control_global_suppressions_upgrade');
+ assert.equal(checkTables(oldCrm,'CRM_DB','preflight'),'crm_first_party_consent_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'crm_first_party_consent_upgrade'}),'first_party_calling_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'ready'}),'control_global_suppressions_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'ready',CRM_DB:'crm_first_party_consent_upgrade'}),'crm_first_party_consent_upgrade');
+ assert.throws(()=>checkTables(oldControl,'CONTROL_DB','ready'),/missing tables/);
+ assert.throws(()=>checkTables(oldCrm,'CRM_DB','ready'),/missing tables/);
+ assert.throws(()=>checkTables(oldControl.filter(x=>x!=='human_sessions'),'CONTROL_DB','preflight'),/partial schema/);
+ assert.throws(()=>checkTables(oldCrm.filter(x=>x!=='leads'),'CRM_DB','preflight'),/partial schema/);
+ const inspection=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,
+  apiFetch:cloudflareMock({controlTables:oldControl,crmTables:oldCrm,
+   leadColumns:['tenant_id','consent_status','dnd_status','interest_status','followup_at','customer_segment','plot_size_preference','visit_date_preference'],
+   leadOptOutColumns:REQUIRED_COLUMNS.CRM_DB.lead_opt_out_events.filter(x=>x!=='captured_at')})});
+ assert.deepEqual(inspection.modes,{CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'crm_first_party_consent_upgrade'});
+ const triggerRows=Object.entries(REQUIRED_GLOBAL_SUPPRESSION_TRIGGERS).map(([name,parts])=>({name,sql:parts.join(' ')}));
+ assert.doesNotThrow(()=>checkGlobalSuppressionTriggers(triggerRows));
+ assert.throws(()=>checkGlobalSuppressionTriggers(triggerRows.slice(1)),/Global suppression safety trigger/);
+ assert.throws(()=>checkSafetyTriggers(mockTriggers.filter(x=>x.name!=='trg_lead_consent_claim_no_delete')),/trg_lead_consent_claim_no_delete/);
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
+ assert.ok(workflow.includes('migrations/control/0059_global_call_suppressions.sql'));
+ assert.ok(workflow.includes('migrations/crm/0037_first_party_consent_claims.sql'));
+ assert.ok(workflow.indexOf('migrations/crm/0036_ai_handoff_attempts.sql')<workflow.indexOf('migrations/crm/0037_first_party_consent_claims.sql'));
+ assert.equal(workflow.includes('AR3D_CONSENT_BINDING_READY'),true);
+ assert.ok(workflow.includes('Report consent authority readiness without enabling commercial dispatch'));
+ assert.match(workflow,/AR3D_CONSENT_BINDING_READY:\s*\$\{\{ vars\.AR3D_CONSENT_BINDING_READY \}\}/);
+ assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
+ assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
+ assert.ok(workflow.includes('if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]'));
+ const backup=readFileSync('.github/workflows/backup-production.yml','utf8');
+ for(const key of ['AR3D_PLIVO_CALLER_NUMBER','AR3D_CONSENT_BINDING_READY','AR3D_DND_BINDING_READY',
+  'AR3D_NOTICE_BINDINGS_READY','AR3D_GST_IRP_BINDING_READY'])
+  assert.ok(backup.includes(key+': ${{ vars.'+key+' }}'));
+ assert.ok(backup.indexOf('AR3D_PLIVO_CALLER_NUMBER:')<backup.indexOf('node scripts/main-cloudflare.mjs preflight'));
+});
+
+test('grounded voice migration is applied before every post-migration ready check',()=>{
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
+ const migration=workflow.indexOf('Install grounded natural voice reply request and usage bounds');
+ const postInit=workflow.indexOf('Verify post-initialization schema before proceeding');
+ const recheck=workflow.indexOf('Recheck complete safety triggers, columns and identities before deploy');
+ assert.ok(migration>=0&&postInit>migration&&recheck>migration);
+ assert.ok(workflow.includes('--file migrations/control/0058_ai_grounded_voice_replies.sql'));
+ const deployPlan=workflow.indexOf('elif [ "$MANUAL_OPERATION" = deploy ]; then');
+ assert.ok(deployPlan>=0&&workflow.slice(deployPlan,deployPlan+500).includes('node scripts/main-cloudflare.mjs preflight'));
+ assert.ok(workflow.includes("inputs.operation == 'deploy'"));
+ assert.ok(workflow.includes('control_semantic_claim_upgrade')&&workflow.includes('control_semantic_irp_upgrade'));
+});
+
+
+test('external CRM control and CRM migrations are accepted only as exact additive groups',async()=>{
+ const controlMissing=['external_crm_connectors'],crmMissing=['external_crm_sync_settings','external_crm_outbox'];
+ const oldControl=REQUIRED_TABLES.CONTROL_DB.filter(x=>!controlMissing.includes(x));
+ const oldCrm=REQUIRED_TABLES.CRM_DB.filter(x=>!crmMissing.includes(x));
+ assert.equal(checkTables(oldControl,'CONTROL_DB','preflight'),'control_external_crm_connector_upgrade');
+ assert.equal(checkTables(oldCrm,'CRM_DB','preflight'),'crm_external_crm_outbox_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_external_crm_connector_upgrade',CRM_DB:'crm_external_crm_outbox_upgrade'}),'external_crm_connectors_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_external_crm_connector_upgrade',CRM_DB:'ready'}),'control_external_crm_connector_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'ready',CRM_DB:'crm_external_crm_outbox_upgrade'}),'crm_external_crm_outbox_upgrade');
+ assert.throws(()=>checkTables(oldControl.filter(x=>x!=='human_sessions'),'CONTROL_DB','preflight'),/partial schema/);
+ assert.throws(()=>checkTables(oldCrm.filter(x=>x!=='leads'),'CRM_DB','preflight'),/partial schema/);
+ assert.throws(()=>checkTables([...oldCrm,'external_crm_outbox'],'CRM_DB','preflight'),/partial schema/);
+ const inspected=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,
+  apiFetch:cloudflareMock({controlTables:oldControl,crmTables:oldCrm})});
+ assert.equal(inspected.modes.CONTROL_DB,'control_external_crm_connector_upgrade');
+ assert.equal(inspected.modes.CRM_DB,'crm_external_crm_outbox_upgrade');
+ await assert.rejects(inspectCloudflare({credentials:getCredentials(env),mode:'ready',template,
+  apiFetch:cloudflareMock({controlTables:oldControl,crmTables:oldCrm})}),/missing tables/);
+ assert.ok(REQUIRED_COLUMNS.CONTROL_DB.external_crm_connectors.includes('credential_ciphertext'));
+ assert.ok(REQUIRED_COLUMNS.CRM_DB.external_crm_outbox.includes('lease_until'));
+ const triggers=Object.entries(REQUIRED_EXTERNAL_CRM_TRIGGERS).map(([name,parts])=>({name,sql:parts.join(' ')}));
+ assert.doesNotThrow(()=>checkExternalCrmTriggers(triggers));
+ assert.throws(()=>checkExternalCrmTriggers(triggers.slice(1)),/trigger missing or invalid/);
+});
+
+
+test('approved GST IRP cannot publish without its private service readiness declaration',()=>{
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
+ assert.ok(workflow.includes('AR3D_GST_IRP_ENABLED'));
+ assert.ok(workflow.includes('AR3D_GST_IRP_BINDING_READY'));
+ assert.ok(workflow.includes('GST IRP is marked approved but the private GSP/IRP service binding is not ready'));
+ const source=readFileSync('scripts/main-cloudflare.mjs','utf8');
+ assert.ok(source.includes("add('GST_IRP_SERVICE','ar3d-calling-gst-irp')"));
+});
+
+test('a blocked release can safely catch up complete recent migration groups without accepting arbitrary partial schema',async()=>{
+ const missing=['credit_gst_documents','razorpay_reconcile_jobs','razorpay_subscription_adjustment_events','razorpay_chargeback_recoveries','razorpay_chargeback_adjustments','ai_semantic_request_claims','credit_gst_irp_registrations','external_crm_connectors'];
+ const controls=REQUIRED_TABLES.CONTROL_DB.filter(x=>!missing.includes(x));
+ const crms=REQUIRED_TABLES.CRM_DB.filter(x=>!['external_crm_sync_settings','external_crm_outbox'].includes(x));
+ assert.equal(checkTables(controls,'CONTROL_DB','preflight'),'control_recent_release_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_recent_release_upgrade',CRM_DB:'crm_external_crm_outbox_upgrade'}),'recent_release_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_semantic_irp_upgrade',CRM_DB:'crm_external_crm_outbox_upgrade'}),'recent_release_upgrade');
+ const r=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,apiFetch:cloudflareMock({controlTables:controls,crmTables:crms})});
+ assert.deepEqual(r.pendingRelease,['gst_documents','billing_reconcile','chargeback_adjustments','semantic_claims','gst_irp','external_crm_control','external_crm_outbox']);
+ assert.throws(()=>checkTables([...controls,'razorpay_reconcile_jobs'],'CONTROL_DB','preflight'),/partial schema/);
+ assert.throws(()=>checkTables(controls.filter(x=>x!=='human_sessions'),'CONTROL_DB','preflight'),/partial schema/);
+ assert.throws(()=>verifiedSchemaState({CONTROL_DB:'control_recent_release_upgrade',CRM_DB:'crm_staff_upgrade'}),/mixed or invalid/);
+ await assert.rejects(inspectCloudflare({credentials:getCredentials(env),mode:'ready',template,apiFetch:cloudflareMock({controlTables:controls,crmTables:crms})}),/missing tables/);
+});
+test('manual production deploy executes the same guarded migrations as push and optionally deploys private authorities first',()=>{
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8'),privateWorkflow=readFileSync('.github/workflows/deploy-private-authorities.yml','utf8');
+ assert.ok(workflow.includes('private_authorities:')&&workflow.includes('authority_reviewed:'));
+ assert.ok(workflow.includes('group: ar3d-ai-calling-main-deployment')&&privateWorkflow.includes('group: ar3d-ai-calling-main-deployment'));
+ const readiness=workflow.indexOf('Report carrier DND readiness without enabling commercial dispatch');
+ const review=workflow.indexOf('Verify selected private authority review and exact production target');
+ const deploy=workflow.indexOf('Deploy only the selected private production Workers');
+ const preflight=workflow.indexOf('Verify available private Workers and disable incomplete dispatch lanes');
+ const plan=workflow.indexOf('Plan isolated main operation; verify both D1 and R2 identities');
+ const migrate=workflow.indexOf('Install immutable numbered GST document register');
+ assert.ok(readiness<review&&review<deploy&&deploy<preflight&&preflight<plan&&plan<migrate);
+ assert.ok(workflow.slice(review,deploy).includes('AUTHORITY_REVIEWED'));
+ assert.ok(workflow.slice(review,deploy).includes('node scripts/main-cloudflare.mjs preflight'));
+ for(const line of workflow.split('\n').filter(s=>s.includes('if:')&&s.includes('steps.schema.outputs')&&!s.includes("== 'fresh'")))assert.ok(line.includes("inputs.operation == 'deploy'"),line);
+ for(const key of ['gst_documents','billing_reconcile','chargeback_adjustments','semantic_claims','gst_irp','external_crm_control','external_crm_outbox'])assert.ok(workflow.includes('steps.schema.outputs.needs_'+key));
+ assert.ok(workflow.indexOf('needs_gst_documents')<workflow.indexOf('needs_gst_irp'));
+ assert.ok(workflow.indexOf('needs_billing_reconcile')<workflow.indexOf('needs_chargeback_adjustments'));
+ assert.ok(workflow.includes("if: always() && github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy'"));
+});
+
+test('tenant handoff registry is a guarded additive migration and existing pending releases can catch up',async()=>{
+ const old=REQUIRED_TABLES.CONTROL_DB.filter(x=>x!=='ai_handoff_routes');
+ assert.equal(checkTables(old,'CONTROL_DB','preflight'),'control_recent_release_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_recent_release_upgrade',CRM_DB:'ready'}),'recent_release_upgrade');
+ const r=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,apiFetch:cloudflareMock({controlTables:old,crmTables:REQUIRED_TABLES.CRM_DB})});
+ assert.deepEqual(r.pendingRelease,['handoff_routes']);
+ assert.throws(()=>checkHandoffRouteTriggers([]),/Handoff route trigger missing/);
+ assert.ok(readFileSync('.github/workflows/deploy-production.yml','utf8').includes('needs_handoff_routes'));
+});
+
+test('staff transfer attempt migration catches up together with pending CRM and Control releases',async()=>{
+ const old=REQUIRED_TABLES.CRM_DB.filter(x=>!['ai_handoff_attempts','external_crm_sync_settings','external_crm_outbox'].includes(x));
+ assert.equal(checkTables(old,'CRM_DB','preflight'),'crm_recent_release_upgrade');
+ const r=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,apiFetch:cloudflareMock({controlTables:REQUIRED_TABLES.CONTROL_DB,crmTables:old})});
+ assert.deepEqual(r.pendingRelease,['external_crm_outbox','handoff_attempts']);assert.throws(()=>checkHandoffAttemptTriggers([]),/safety trigger/);
+});
+
+test('first-party consent and platform-wide DND migrations have exact fail-closed release states',async()=>{
+ const oldControl=REQUIRED_TABLES.CONTROL_DB.filter(x=>x!=='global_call_suppressions');
+ const oldCrm=REQUIRED_TABLES.CRM_DB.filter(x=>x!=='lead_consent_claims');
+ assert.equal(checkTables(oldControl,'CONTROL_DB','preflight'),'control_global_suppressions_upgrade');
+ assert.equal(checkTables(oldCrm,'CRM_DB','preflight'),'crm_first_party_consent_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'crm_first_party_consent_upgrade'}),'first_party_calling_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'ready'}),'control_global_suppressions_upgrade');
+ assert.equal(verifiedSchemaState({CONTROL_DB:'ready',CRM_DB:'crm_first_party_consent_upgrade'}),'crm_first_party_consent_upgrade');
+ assert.throws(()=>checkTables(oldControl,'CONTROL_DB','ready'),/missing tables/);
+ assert.throws(()=>checkTables(oldCrm,'CRM_DB','ready'),/missing tables/);
+ assert.throws(()=>checkTables(oldControl.filter(x=>x!=='human_sessions'),'CONTROL_DB','preflight'),/partial schema/);
+ assert.throws(()=>checkTables(oldCrm.filter(x=>x!=='leads'),'CRM_DB','preflight'),/partial schema/);
+ const inspection=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,
+  apiFetch:cloudflareMock({controlTables:oldControl,crmTables:oldCrm,
+   leadColumns:['tenant_id','consent_status','dnd_status','interest_status','followup_at','customer_segment','plot_size_preference','visit_date_preference'],
+   leadOptOutColumns:REQUIRED_COLUMNS.CRM_DB.lead_opt_out_events.filter(x=>x!=='captured_at')})});
+ assert.deepEqual(inspection.modes,{CONTROL_DB:'control_global_suppressions_upgrade',CRM_DB:'crm_first_party_consent_upgrade'});
+ const triggerRows=Object.entries(REQUIRED_GLOBAL_SUPPRESSION_TRIGGERS).map(([name,parts])=>({name,sql:parts.join(' ')}));
+ assert.doesNotThrow(()=>checkGlobalSuppressionTriggers(triggerRows));
+ assert.throws(()=>checkGlobalSuppressionTriggers(triggerRows.slice(1)),/Global suppression safety trigger/);
+ assert.throws(()=>checkSafetyTriggers(mockTriggers.filter(x=>x.name!=='trg_lead_consent_claim_no_delete')),/trg_lead_consent_claim_no_delete/);
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
+ assert.ok(workflow.includes('migrations/control/0059_global_call_suppressions.sql'));
+ assert.ok(workflow.includes('migrations/crm/0037_first_party_consent_claims.sql'));
+ assert.ok(workflow.indexOf('migrations/crm/0036_ai_handoff_attempts.sql')<workflow.indexOf('migrations/crm/0037_first_party_consent_claims.sql'));
+ assert.equal(workflow.includes('AR3D_CONSENT_BINDING_READY'),true);
+ assert.ok(workflow.includes('Report consent authority readiness without enabling commercial dispatch'));
 });

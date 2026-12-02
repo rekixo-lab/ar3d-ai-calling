@@ -1,6 +1,7 @@
 import {verifiedPlivoGet} from './plivo-signature.mjs';
 import {providerDndExpiry} from './provider-dnd.mjs';
 import {providerConsentExpiry} from './provider-consent.mjs';
+import {firstPartyConsentExpiry,firstPartyDndExpiry} from './first-party-calling-policy.mjs';
 // Shared phone questionnaire with a separately approved internal pilot and customer campaigns.
 import {signalProviderThrottle} from './capacity-signals.mjs';
 import {isSchoolVoiceSession,serveSchoolVoiceAudio,handleSchoolVoiceCallback} from './industry-school-voice-callback.mjs';
@@ -44,7 +45,10 @@ const promptKey=(language,prompt,tenant)=> (tenant?'scripted-phone-campaigns/'+t
 export const SCRIPTED_CALLING_POLICY='ar3d-fixed-plivo-v1';
 export async function campaignPromptMode(env,language,tenant){
  if(!['hi','en'].includes(language)||tenant!==undefined&&!UUID.test(tenant))return null;
- const files=await Promise.allSettled(PROMPTS.map(name=>Promise.resolve().then(()=>env.RECORDINGS.head(promptKey(language,name,tenant)))));
+ // Customer campaign opening disclosure is rendered from the current frozen
+ // platform script. Never require or replay a legacy tenant opening.mp3.
+ const required=tenant?PROMPTS.filter(name=>name!=='opening'):PROMPTS;
+ const files=await Promise.allSettled(required.map(name=>Promise.resolve().then(()=>env.RECORDINGS.head(promptKey(language,name,tenant)))));
  if(files.every(file=>file.status==='fulfilled'&&file.value&&file.value.size>0&&file.value.size<=ANSWER_MAX_BYTES))return 'recorded';
  // The authenticated owner's manual-balance mode includes standard client
  // scripts. It never enables a missing internal acceptance-test recording.
@@ -86,9 +90,9 @@ const iso=now=>new Date(now).toISOString();
 const normalizePhone=value=>String(value||'').replace(/^\+/,'');
 const escapeXml=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'})[c]);
 
-function phoneConfiguration(env){
+function phoneConfiguration(env,callerOverride=env.AR3D_PLIVO_CALLER_NUMBER){
  const authId=env.PLIVO_AUTH_ID,token=env.PLIVO_AUTH_TOKEN;
- const caller=env.AR3D_PLIVO_CALLER_NUMBER,origin=env.AR3D_SCRIPTED_PILOT_ORIGIN;
+ const caller=callerOverride,origin=env.AR3D_SCRIPTED_PILOT_ORIGIN;
  if(env.AR3D_PLIVO_RECORDING_AUTH!=='confirmed'||
     !/^[A-Za-z0-9]{8,64}$/.test(authId||'')||!/^[A-Za-z0-9]{16,128}$/.test(token||'')||
     !/^\+91[1-9]\d{9}$/.test(caller||'')||
@@ -98,27 +102,84 @@ function phoneConfiguration(env){
 }
 
 function configuration(env){
- const phone=phoneConfiguration(env),destination=env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER;
+ const phone=phoneConfiguration(env,env.AR3D_PLIVO_CALLER_NUMBER),destination=env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER;
  const tenant=env.AR3D_SCRIPTED_PILOT_TENANT_ID,lead=env.AR3D_SCRIPTED_PILOT_LEAD_ID;
  if(!phone||env.AR3D_SCRIPTED_PILOT_ENABLED!=='enabled'||!MOBILE.test(destination||'')||
     !UUID.test(tenant||'')||!UUID.test(lead||''))return null;
  return {...phone,destination,tenant,lead};
 }
 
-export async function approvedCampaignPhone(env){
+function validApprovalReference(value){
+ return typeof value==='string'&&value.trim()===value&&value.length>=4&&value.length<=160&&
+  !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
+}
+function approvedCommercialCaller(env,communicationType){
+ if(communicationType==='promotional'){
+  const caller=env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER,callerApprovalReference=env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE;
+  return /^\+91140\d{7}$/.test(caller||'')&&validApprovalReference(callerApprovalReference)?
+   {caller,communicationType,callerApprovalReference}:null;
+ }
+ if(communicationType==='service'){
+  const caller=env.AR3D_PLIVO_SERVICE_CALLER_NUMBER,callerApprovalReference=env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
+  if(env.AR3D_PLIVO_SERVICE_CALLER_SERIES!=='1601'||!/^\+911601\d{6}$/.test(caller||'')||
+     !validApprovalReference(callerApprovalReference))return null;
+  return {caller,communicationType,callerApprovalReference,serviceCallerSeries:'1601'};
+ }
+ if(communicationType==='bfsi_service'){
+  const caller=env.AR3D_PLIVO_BFSI_CALLER_NUMBER,callerApprovalReference=env.AR3D_PLIVO_BFSI_CALLER_APPROVAL_REFERENCE,
+   regulatorLicense=env.AR3D_PLIVO_BFSI_REGULATOR_LICENSE;
+  if(!/^\+911600\d{6}$/.test(caller||'')||!validApprovalReference(callerApprovalReference)||
+     !validApprovalReference(regulatorLicense))return null;
+  return {caller,communicationType,callerApprovalReference,regulatorLicense};
+ }
+ return null;
+}
+export async function approvedCampaignPhone(env,{communicationType='promotional'}={}){
  if(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||typeof env.CALLING_CONSENT_SERVICE?.fetch!=='function'||typeof env.CALLING_DND_SERVICE?.fetch!=='function')return null;
- const config=configuration(env);
- if(!config)return null;
- // Campaign speech changes require separate operator review of disclosure
- // and the selected engine's signed-ended internal acceptance evidence.
+ const internal=configuration(env),selected=approvedCommercialCaller(env,communicationType);
+ if(!internal||!selected)return null;
+ // The separately verified internal pilot keeps its existing caller. A
+ // commercial call must use the separately allocated and approved route.
+ const phone=phoneConfiguration(env,selected.caller);
+ if(!phone)return null;
+ const config={...phone,destination:internal.destination,tenant:internal.tenant,lead:internal.lead,...selected};
  const engine='sarvam';
  if(!sarvamConfigured(env)||env.AR3D_CAMPAIGN_SARVAM_DISCLOSURE!=='approved')return null;
- const verified=await env.CONTROL_DB.prepare(`SELECT id FROM scripted_phone_pilots
-   WHERE job_id IS NULL AND phase='completed' AND hangup_at IS NOT NULL AND provider_account_id=?
-   AND caller=? AND destination=? AND tenant_id=? AND lead_id=?
-   AND CASE WHEN json_valid(survey_json) THEN json_extract(survey_json,'$.phoneMeta.engine')=? AND json_extract(survey_json,'$.phoneMeta.channel') IS NULL ELSE 0 END LIMIT 1`)
-  .bind(config.authId,config.caller,config.destination,config.tenant,config.lead,engine).first();
- return verified?{...phoneConfiguration(env),engine}:null;
+ const verified=await env.CONTROL_DB.prepare(`SELECT p.id,t.display_name AS companyName FROM scripted_phone_pilots p
+   JOIN tenants t ON t.id=p.tenant_id
+   WHERE p.job_id IS NULL AND p.phase='completed' AND p.hangup_at IS NOT NULL AND p.provider_account_id=?
+   AND p.caller=? AND p.destination=? AND p.tenant_id=? AND p.lead_id=?
+   AND CASE WHEN json_valid(p.survey_json) THEN json_extract(p.survey_json,'$.phoneMeta.engine')=? AND json_extract(p.survey_json,'$.phoneMeta.channel') IS NULL ELSE 0 END LIMIT 1`)
+  .bind(internal.authId,internal.caller,internal.destination,internal.tenant,internal.lead,engine).first();
+ return verified?{...config,engine,companyName:verified.companyName}:null;
+}
+function commercialCallerApproved(config){
+ if(config?.communicationType==='promotional')
+  return /^\+91140\d{7}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference);
+ if(config?.communicationType==='service')
+  return config.serviceCallerSeries==='1601'&&/^\+911601\d{6}$/.test(config.caller||'')&&
+   validApprovalReference(config.callerApprovalReference);
+ if(config?.communicationType==='bfsi_service')
+  return /^\+911600\d{6}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference)&&
+   validApprovalReference(config.regulatorLicense);
+ return false;
+}
+
+function commercialCommunicationTypeForCaller(caller){
+ if(/^\+91140\d{7}$/.test(caller||''))return 'promotional';
+ if(/^\+911601\d{6}$/.test(caller||''))return 'service';
+ if(/^\+911600\d{6}$/.test(caller||''))return 'bfsi_service';
+ return null;
+}
+function callbackPhoneConfiguration(env,row,base){
+ if(!row?.job_id)return base;
+ const type=commercialCommunicationTypeForCaller(row.caller);
+ if(type)return phoneConfiguration(env,row.caller);
+ // Preserve callbacks and signed hangup reconciliation for calls accepted
+ // before the new caller-series gate was deployed. This does not authorize
+ // any new submission from the legacy caller.
+ if(row.caller===env.AR3D_PLIVO_CALLER_NUMBER)return phoneConfiguration(env,row.caller);
+ return null;
 }
 
 async function currentMfa(db,user,now){
@@ -178,8 +239,8 @@ function builtinCampaignPrompt(row,name){
  if(typeof company!=='string'||!company.trim()||company.length>160||/[\u0000-\u001f\u007f]/u.test(company))return null;
  let text;
  if(name==='opening')text=hindi?
-  'नमस्ते, मैं '+company+' की ओर से ए आर थ्री डी की ए आई असिस्टेंट बोल रही हूँ। यह कॉल आपकी प्रॉपर्टी की जरूरत के बारे में है। आपके जवाब रिकॉर्ड होंगे और सर्वम ए आई से प्रोसेस होंगे। सहमति देकर आगे बढ़ने के लिए 1 दबाएँ। आगे कॉल नहीं चाहिए तो 2 दबाएँ।':
-  'Hello, I am the AR3D AI assistant calling on behalf of '+company+' about your property requirements. Your answers will be recorded and processed by Sarvam AI. To agree and continue, press 1. To opt out of further calls, press 2.';
+  'नमस्ते, मैं '+company+' की ओर से ए आर थ्री डी की ए आई असिस्टेंट बोल रही हूँ। यह कॉल आपकी प्रॉपर्टी की जरूरत के बारे में है। आपके जवाब रिकॉर्ड होंगे और सर्वम ए आई से प्रोसेस होंगे। सहमति देकर आगे बढ़ने के लिए 1 दबाएँ। अगर आप AR3D की ओर से किसी भी कंपनी के लिए आने वाली सभी आगे की कॉल बंद करना चाहते हैं, तो 2 दबाएँ।':
+  'Hello, I am the AR3D AI assistant calling on behalf of '+company+' about your property requirements. Your answers will be recorded and processed by Sarvam AI. To agree and continue, press 1. To stop all future AR3D calls on behalf of any company, press 2.';
  else if(name==='closing')text=hindi?'धन्यवाद। आपकी जानकारी दर्ज कर ली गई है। अलविदा।':'Thank you. Your details have been recorded. Goodbye.';
  else if(name==='review')text=hindi?'धन्यवाद। आपकी अब तक की जानकारी दर्ज हुई है। हमारी टीम इसकी समीक्षा करेगी।':'Thank you. Your answers so far have been recorded for our team to review.';
  else if(name==='repeat')text=hindi?'माफ कीजिए, कृपया दोबारा बताइए।':'Sorry, please say that again.';
@@ -199,7 +260,10 @@ function directOpening(row){
 
 function responseFor(config,row,{repeatCue=false,directOpeningCue=false,combinedIntro=false}={}){
  const builtin=row.job_id&&JSON.parse(row.survey_json).phoneMeta?.promptMode==='builtin';
- const audio=name=>builtin?(builtinCampaignPrompt(row,name)||'<Hangup/>'):play(callback(config,row.id,'audio/'+name+'.mp3'));
+ const audio=name=>{
+  if(row.job_id&&name==='opening')return builtinCampaignPrompt(row,'opening')||'<Hangup/>';
+  return builtin?(builtinCampaignPrompt(row,name)||'<Hangup/>'):play(callback(config,row.id,'audio/'+name+'.mp3'));
+ };
  if(row.phase==='consent'){
   const action=escapeXml(callback(config,row.id,'consent'));
   // Internal acceptance: allow time to hear the complete recorded notice and
@@ -389,13 +453,9 @@ export async function reserveCampaignQuestionnaire(control,config,job,now){
  const id=crypto.randomUUID(),survey=beginFixedVoicePreview({language:job.language,now}).state;
  // Still starts in keypad consent, never a direct/preconsented greeting.
  if(config.engine!==sarvamEngine)throw Error('speech_engine_unavailable');
- let prompts={};
- if(config.promptMode==='builtin'){
-  const company=await control.prepare("SELECT display_name FROM tenants WHERE id=? AND status='active'").bind(job.tenant_id).first();
-  const name=company?.display_name;
-  if(typeof name!=='string'||!name.trim()||name.length>160||/[\u0000-\u001f\u007f]/u.test(name))throw Error('campaign_company_name_unavailable');
-  prompts={promptMode:'builtin',companyName:name.trim()};
- }
+ const name=config.companyName;
+ if(typeof name!=='string'||!name.trim()||name.length>160||/[\u0000-\u001f\u007f]/u.test(name))throw Error('campaign_company_name_unavailable');
+ const prompts={promptMode:config.promptMode,companyName:name.trim()};
  survey.phoneMeta={mode:'campaign_consent',engine:'sarvam',...prompts,costMeterVersion:1,
   sttRoundedSeconds:0,sttFailedRequests:0,sttAudioMs:0,sttDurationUnknown:0,
   llmRequests:0,llmInputTokens:0,llmOutputTokens:0,llmUsageUnknown:0};
@@ -409,28 +469,58 @@ export async function reserveCampaignQuestionnaire(control,config,job,now){
  return id;
 }
 
-export async function submitScriptedPhone(control,config,id,destination,maxSeconds,fetcher,{commercial=false,beforeSubmit=null,whatsapp=false,dnd=null}={}){
+export async function submitScriptedPhone(control,config,id,destination,maxSeconds,fetcher,{commercial=false,beforeSubmit=null,whatsapp=false,dnd=null,clock=()=>Date.now()}={}){
  // ring_timeout stops unanswered ringing; hangup_on_ring schedules a hangup
  // from the start of ringing even if the recipient has answered (6000).
  try{
   // Keep the expiry, not just a boolean: a proof can expire during the
   // final durable job authorization. Never POST with a stale proof.
-  let consentUntil=null,dndUntil=null;
-  if(commercial&&dnd){
-   consentUntil=await providerConsentExpiry(dnd.consentBinding,{tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference});
-   if(consentUntil!==null)dndUntil=await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
-  }
-  const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(dndUntil)&&Math.min(consentUntil,dndUntil)>Date.now());
+  let consentUntil=null,authorityConsentUntil=null,localDndUntil=null,carrierDndUntil=null;
+  const scope=commercial&&dnd?{tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference}:null;
+  const refreshPermission=async({finalLocalRecheck=false}={})=>{
+   if(!commercial)return true;
+   if(!scope)return false;
+   if(finalLocalRecheck){
+    // On the final pre-submit pass, obtain fresh independent proofs first,
+    // then re-read local consent and platform suppression immediately before
+    // Plivo. The local consent query also checks tenant opt-out, erasure and DND.
+    authorityConsentUntil=await providerConsentExpiry(dnd.consentBinding,scope);
+    carrierDndUntil=authorityConsentUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
+    if(!Number.isSafeInteger(authorityConsentUntil)||authorityConsentUntil<=Date.now()||
+       !Number.isSafeInteger(carrierDndUntil)||carrierDndUntil<=Date.now())return false;
+    consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
+    localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock(),localVerified:true});
+   }else{
+    // Initial local review is required before asking independent authorities.
+    consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
+    localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock(),localVerified:true});
+    authorityConsentUntil=localDndUntil===null?null:await providerConsentExpiry(dnd.consentBinding,scope);
+    carrierDndUntil=authorityConsentUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
+   }
+   return Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(authorityConsentUntil)&&authorityConsentUntil>Date.now()&&
+    Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&carrierDndUntil>Date.now()&&
+    Math.min(consentUntil,localDndUntil)>clock();
+  };
+  const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(authorityConsentUntil)&&
+   authorityConsentUntil>Date.now()&&Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&
+   carrierDndUntil>Date.now()&&Math.min(consentUntil,localDndUntil)>clock());
+  if(commercial)await refreshPermission();
   const gate=commercial?await campaignDispatchInterlock(control):{paused:false,providerBlocked:false};
   if(gate.providerBlocked){
    const stopped=await control.prepare("UPDATE scripted_phone_pilots SET phase='rejected' WHERE id=? AND phase='requested' AND provider_request_id IS NULL AND provider_call_id IS NULL").bind(id).run();
    return stopped.meta.changes===1?'rejected':'unknown';
   }
-  if(!permitted()||gate.paused||(commercial&&(!beforeSubmit||!await beforeSubmit()))||!permitted()){
+  const blockBeforePost=async()=>{
    // No carrier POST has been attempted. Release only an untouched session.
    const stopped=await control.prepare("UPDATE scripted_phone_pilots SET phase='rejected',survey_json=json_set(survey_json,'$.phoneMeta.preSubmissionBlocked',1) WHERE id=? AND phase='requested' AND provider_request_id IS NULL AND provider_call_id IS NULL").bind(id).run();
    return stopped.meta.changes===1?'cancelled':'unknown';
-  }
+  };
+  if(commercial&&!commercialCallerApproved(config))return await blockBeforePost();
+  if(!permitted()||gate.paused||(commercial&&(!beforeSubmit||!await beforeSubmit()))||!permitted())return await blockBeforePost();
+  // Re-read the immutable consent claim, tenant/global opt-out state and the
+  // carrier DND authority after all other pre-submit work. This closes the
+  // stale-proof window if a customer opts out while a job is being prepared.
+  if(commercial&&(!await refreshPermission({finalLocalRecheck:true})||!permitted()))return await blockBeforePost();
   const response=await fetcher('https://api.plivo.com/v1/Account/'+config.authId+'/Call/',{
    method:'POST',redirect:'manual',signal:AbortSignal.timeout(8000),
    headers:{Authorization:config.authorization,'Content-Type':'application/json'},body:JSON.stringify({
@@ -641,18 +731,33 @@ async function saveVerifiedPilot(env,row,now){
 }
 
 async function saveCampaignOptOut(env,row,now){
- // A suspended company still must honor an already-authorized customer's STOP.
- const db=await pilotCrm(env,row.tenant_id,{suppressionOnly:true}),at=iso(now);
- if(!db)throw Error('scripted_crm_unavailable');
- await db.batch([
-  db.prepare(`INSERT OR IGNORE INTO lead_opt_out_events(tenant_id,id,lead_id,source,actor,created_at)
-   SELECT tenant_id,?,id,'customer_request','scripted_phone',? FROM leads
-   WHERE tenant_id=? AND id=? AND mobile_e164=?`).bind(row.id,at,row.tenant_id,row.lead_id,row.destination),
-  db.prepare(`UPDATE leads SET consent_status='denied',dnd_status='blocked',updated_at=?
-   WHERE tenant_id=? AND id=? AND mobile_e164=? AND EXISTS(
-    SELECT 1 FROM lead_opt_out_events WHERE tenant_id=? AND id=? AND lead_id=?)`)
-   .bind(at,row.tenant_id,row.lead_id,row.destination,row.tenant_id,row.id,row.lead_id)
+ // Attempt tenant and platform suppression independently. If either database
+ // is temporarily unavailable, the successful write remains durable and a
+ // retry can safely complete the other idempotently.
+ const at=iso(now);
+ if(!MOBILE.test(row.destination||''))throw Error('scripted_opt_out_destination_invalid');
+ const db=await pilotCrm(env,row.tenant_id,{suppressionOnly:true});
+ const writes=await Promise.allSettled([
+  (async()=>{
+   if(!env.CONTROL_DB?.prepare)throw Error('scripted_control_db_unavailable');
+   await env.CONTROL_DB.prepare(`INSERT OR IGNORE INTO global_call_suppressions
+    (mobile_e164,source,reason,actor,created_at) VALUES(?,'customer_request','Customer requested no further AR3D calls','scripted_phone',?)`)
+    .bind(row.destination,at).run();
+  })(),
+  (async()=>{
+   if(!db)throw Error('scripted_crm_unavailable');
+   await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO lead_opt_out_events(tenant_id,id,lead_id,source,actor,created_at)
+     SELECT tenant_id,?,id,'customer_request','scripted_phone',? FROM leads
+     WHERE tenant_id=? AND id=? AND mobile_e164=?`).bind(row.id,at,row.tenant_id,row.lead_id,row.destination),
+    db.prepare(`UPDATE leads SET consent_status='denied',dnd_status='blocked',updated_at=?
+     WHERE tenant_id=? AND id=? AND mobile_e164=? AND EXISTS(
+      SELECT 1 FROM lead_opt_out_events WHERE tenant_id=? AND id=? AND lead_id=?)`)
+     .bind(at,row.tenant_id,row.lead_id,row.destination,row.tenant_id,row.id,row.lead_id)
+   ]);
+  })()
  ]);
+ if(writes.some(result=>result.status==='rejected'))throw Error('scripted_opt_out_persistence_incomplete');
 }
 
 export async function finishCampaignOptOut(env,row,now){
@@ -891,22 +996,30 @@ async function applyPhoneAnswer(config,env,row,answer,now,fetcher=fetch){
 export async function handleScriptedPhoneCallback(req,env,{now=Date.now(),fetcher=fetch}={}){
  const url=new URL(req.url);
  if(!url.pathname.startsWith(HOOK+'/'))return null;
- const config=phoneConfiguration(env);
+ let config=phoneConfiguration(env);
  if(req.method!=='GET'||!config||url.origin.replace(/^wss:/,'https:')!==config.origin||url.href.length>8192)
   return error('pilot_callback_unavailable',404);
  const [id,step,arg,...rest]=url.pathname.slice(HOOK.length+1).split('/');
  if(!UUID.test(id)||rest.length)return error('not_found',404);
  const control=env.CONTROL_DB;
  try{
-  if(step==='industry-audio')return serveSchoolVoiceAudio(req,env,config,id,arg,now);
-  if(step==='behavior-audio')return serveBehaviorVoiceAudio(req,env,config,id,arg,now);
-  if(step==='behavior-stream'&&!arg)return handleBehaviorStreamUpgrade(req,env,config,id,{now,fetcher,finishOptOut:finishCampaignOptOut});
+  if(['industry-audio','behavior-audio','behavior-stream'].includes(step)){
+   const mediaRow=await control.prepare('SELECT * FROM scripted_phone_pilots WHERE id=?').bind(id).first();
+   if(!mediaRow||mediaRow.provider_account_id!==config.authId)return error('not_found',404);
+   const mediaConfig=callbackPhoneConfiguration(env,mediaRow,config);
+   if(!mediaConfig||mediaRow.caller!==mediaConfig.caller)return error('not_found',404);
+   if(step==='industry-audio')return serveSchoolVoiceAudio(req,env,mediaConfig,id,arg,now);
+   if(step==='behavior-audio')return serveBehaviorVoiceAudio(req,env,mediaConfig,id,arg,now);
+   if(!arg)return handleBehaviorStreamUpgrade(req,env,mediaConfig,id,{now,fetcher,finishOptOut:finishCampaignOptOut});
+   return error('not_found',404);
+  }
   if(step==='audio'){
    if(!arg?.endsWith('.mp3')||!AUDIO_PROMPTS.has(arg.slice(0,-4))||url.search)return error('not_found',404);
    // Scoped to the random pilot ID; serves prerecorded questions only.
    const row=await control.prepare('SELECT language,tenant_id,job_id,survey_json FROM scripted_phone_pilots WHERE id=? AND expires_at>? AND provider_account_id=? AND hangup_at IS NULL')
     .bind(id,now,config.authId).first();
    if(row?.job_id&&(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||env.AR3D_CAMPAIGN_SARVAM_DISCLOSURE!=='approved'))return error('not_found',404);
+   if(row?.job_id&&arg==='opening.mp3')return error('not_found',404);
    const audio=row&&!isSchoolVoiceSession(row)&&!isNoticeSession(row)&&!isBehaviorCallSession(row)?await env.RECORDINGS.get(promptKey(row.language,arg.slice(0,-4),row.job_id?row.tenant_id:null)):null;
    if(!audio||audio.size<1||audio.size>ANSWER_MAX_BYTES)return error('not_found',404);
    return new Response(audio.body,{headers:{...headers,'Content-Type':'audio/mpeg','Content-Length':String(audio.size)}});
@@ -925,7 +1038,10 @@ export async function handleScriptedPhoneCallback(req,env,{now=Date.now(),fetche
   const whatsapp=!row.job_id&&JSON.parse(row.survey_json||'{}').phoneMeta?.channel==='whatsapp_voice';
   if(whatsapp){
    if(step!=='hangup'&&row.caller!==whatsAppSender(env))return end();
-  }else if(row.caller!==config.caller)return end();
+  }else{
+   config=callbackPhoneConfiguration(env,row,config);
+   if(!config||row.caller!==config.caller)return end();
+  }
   if(isBehaviorCallSession(row)){
    if(row.expires_at<=now&&(step!=='hangup'||now-row.expires_at>86400000))return end();
    return await handleBehaviorVoiceCallback(env,config,row,step,arg,params,{now,fetcher,finishOptOut:finishCampaignOptOut});
