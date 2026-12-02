@@ -90,7 +90,8 @@ test('reviewed general notice shares wallet, submits once, handles signed consen
   const call='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const signed=(step,extra={})=>{
    const u=new URL('https://app.example.invalid/v1/provider/plivo/scripted-pilot/'+j.session_id+'/'+step);
-   for(const [k,v] of Object.entries({CallUUID:call,RequestUUID:'synthetic-notice-request',Direction:'outbound',From:'918000000000',To:'919000000001',...extra}))u.searchParams.set(k,v);
+   const caller=f.c.db.prepare('SELECT caller FROM scripted_phone_pilots WHERE id=?').get(j.session_id)?.caller||'+918000000000';
+   for(const [k,v] of Object.entries({CallUUID:call,RequestUUID:'synthetic-notice-request',Direction:'outbound',From:caller.replace(/^\\+/,''),To:'919000000001',...extra}))u.searchParams.set(k,v);
    const nonce='synthetic-notice-nonce',pairs=[...u.searchParams].sort(([a],[b])=>a<b?-1:a>b?1:0);
    const sig=createHmac('sha256',f.env.PLIVO_AUTH_TOKEN).update(u.origin+u.pathname+'?'+pairs.map(([k,v])=>k+'='+v).join('&')+'.'+nonce).digest('base64');
    return new Request(u,{headers:{'X-Plivo-Signature-V3':sig,'X-Plivo-Signature-V3-Nonce':nonce}});
@@ -99,7 +100,7 @@ test('reviewed general notice shares wallet, submits once, handles signed consen
   const consent=await handleScriptedPhoneCallback(signed('notice-consent',{Digits:'1'}),f.env,{now:now+4000});assert.match(await consent.text(),/<Speak/);
   const repeat=await handleScriptedPhoneCallback(signed('notice-consent',{Digits:'1'}),f.env,{now:now+5000});assert.doesNotMatch(await repeat.text(),/<Speak/);
   const ended=await handleScriptedPhoneCallback(signed('hangup',{Duration:'35'}),f.env,{now:now+40000});assert.equal(ended.status,204);
-  const settled=await recoverNoticeJob(f.env,{...scope,now:now+110000,fetcher:async()=>Response.json({call_uuid:call,call_direction:'outbound',from_number:'918000000000',to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'})});
+  const settled=await recoverNoticeJob(f.env,{...scope,now:now+110000,fetcher:async()=>Response.json({call_uuid:call,call_direction:'outbound',from_number:caller.replace(/^\\+/,''),to_number:'919000000001',billed_duration:60,call_duration:35,total_amount:'0.02'})});
   assert.equal(settled.state,'settled',JSON.stringify(settled));
   const {readAllCallingReport}=await import('../src/operations-report-routes.mjs');
   const report=await readAllCallingReport(f.env.CRM_DB,tid,{queued:0,reserved:0,submitted:0,completed:0,failed:0,blocked:0,unknown:0});
