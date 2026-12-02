@@ -1,12 +1,14 @@
 // Read-only diagnostic of the latest AR3D Internal pilot only. Never print IDs,
 // destinations, survey contents, credentials, or raw provider/Cloudflare errors.
 import {readFileSync} from 'node:fs';
-import {getCredentials,inspectCloudflare,verifiedSchemaState} from './main-cloudflare.mjs';
+import {getCredentials,inspectCloudflare,verifiedSchemaState,withMainWorkerCaller} from './main-cloudflare.mjs';
 import {inspectCustomEvidence} from './inspect-custom-evidence.mjs';
 async function run(){
  const c=getCredentials(process.env);
- const template=JSON.parse(readFileSync('wrangler.example.jsonc','utf8'));
- const {modes}=await inspectCloudflare({credentials:c,mode:'ready',template});
+ const baseTemplate=JSON.parse(readFileSync('wrangler.example.jsonc','utf8'));
+ const internalCaller=String(process.env.AR3D_PLIVO_CALLER_NUMBER||'');
+ const template=withMainWorkerCaller(baseTemplate,internalCaller);
+ const {modes}=await inspectCloudflare({credentials:c,mode:'ready',template,internalCaller});
  if(verifiedSchemaState(modes)!=='ready')throw Error('schema not ready');
  const base='https://api.cloudflare.com/client/v4/accounts/'+c.account+'/d1/database/';
  const headers={Authorization:'Bearer '+c.token,'Content-Type':'application/json'};
