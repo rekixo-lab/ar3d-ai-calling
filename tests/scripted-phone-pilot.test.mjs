@@ -130,6 +130,23 @@ test('commercial caller routing requires exact 140, approved 080/1601 service an
  }finally{f.close()}
 });
 
+test('approved Plivo 080 main caller is reused for service calls without extra route variables',async()=>{
+ const f=fixture();try{
+  await setup(f);
+  f.env.AR3D_PLIVO_CALLER_NUMBER='+918000000000';
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
+  const service=await approvedCampaignPhone(f.env,{communicationType:'service'});
+  assert.equal(service.caller,'+918000000000');
+  assert.equal(service.serviceCallerSeries,'080');
+  assert.equal(service.callerApprovalReference,'plivo-080-allocation');
+  const promotional=await approvedCampaignPhone(f.env,{communicationType:'promotional'});
+  assert.equal(promotional.caller,'+911401234567',
+   'the promotional lane must continue using its separate 140 allocation, never the 080 fallback');
+ }finally{f.close()}
+});
+
 for(const channel of ['phone','whatsapp_voice']) test(channel+' internal pilot: consent, fixed prompts, AI answers and one CRM save',async()=>{
  const whatsapp=channel==='whatsapp_voice';
  const f=fixture();

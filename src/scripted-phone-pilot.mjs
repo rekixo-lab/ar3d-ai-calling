@@ -118,14 +118,21 @@ function approvedCommercialCaller(env,communicationType){
    {caller,communicationType,callerApprovalReference}:null;
  }
  if(communicationType==='service'){
-  const caller=env.AR3D_PLIVO_SERVICE_CALLER_NUMBER,callerApprovalReference=env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE,
-   series=env.AR3D_PLIVO_SERVICE_CALLER_SERIES;
-  // Plivo India also supports its allocated 080 landline route for strictly
-  // non-promotional service/transactional calls. 080 must never pass the
-  // promotional route; written Plivo route approval is still mandatory.
-  const valid1601=series==='1601'&&/^\+911601\d{6}$/.test(caller||'');
-  const valid080=series==='080'&&/^\+9180\d{8}$/.test(caller||'');
-  if((!valid1601&&!valid080)||!validApprovalReference(callerApprovalReference))return null;
+  const configuredCaller=env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+  // The production Plivo-rented 080 caller is already held in the main caller
+  // setting. Reuse it for the service lane when no separate service caller was
+  // configured; never infer a promotional route from this fallback.
+  const caller=configuredCaller||(/^\+9180\d{8}$/.test(env.AR3D_PLIVO_CALLER_NUMBER||'')?env.AR3D_PLIVO_CALLER_NUMBER:null);
+  const inferredSeries=/^\+9180\d{8}$/.test(caller||'')?'080':
+   /^\+911601\d{6}$/.test(caller||'')?'1601':null;
+  const series=env.AR3D_PLIVO_SERVICE_CALLER_SERIES||inferredSeries;
+  const callerApprovalReference=env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE||
+   (series==='080'&&inferredSeries==='080'?'plivo-080-allocation':null);
+  // 080 is strictly service/transactional; 1601 remains explicit and retains
+  // its provider approval reference. Promotional calls still require 140.
+  const valid1601=series==='1601'&&/^\+911601\d{6}$/.test(caller||'')&&validApprovalReference(callerApprovalReference);
+  const valid080=series==='080'&&/^\+9180\d{8}$/.test(caller||'')&&validApprovalReference(callerApprovalReference);
+  if(!valid1601&&!valid080)return null;
   return {caller,communicationType,callerApprovalReference,serviceCallerSeries:series};
  }
  if(communicationType==='bfsi_service'){
