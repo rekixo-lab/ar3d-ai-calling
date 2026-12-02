@@ -166,9 +166,9 @@ function commercialCallerApproved(config){
 }
 
 function commercialCommunicationTypeForCaller(caller){
- if(/^\\+91140\\d{7}$/.test(caller||''))return 'promotional';
- if(/^\\+911601\\d{6}$/.test(caller||''))return 'service';
- if(/^\\+911600\\d{6}$/.test(caller||''))return 'bfsi_service';
+ if(/^\+91140\d{7}$/.test(caller||''))return 'promotional';
+ if(/^\+911601\d{6}$/.test(caller||''))return 'service';
+ if(/^\+911600\d{6}$/.test(caller||''))return 'bfsi_service';
  return null;
 }
 function callbackPhoneConfiguration(env,row,base){
