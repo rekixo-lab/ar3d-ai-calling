@@ -11,7 +11,7 @@ const fail=(error,status=400)=>json({error},status);
 const sources=['website_form','signed_form','in_person','other'];
 const purposes=['property_information','site_visit'];
 const reviewQueuePath='/v1/human/consent-review-queue';
-const paths=/^\/v1\/human\/leads\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(consent-evidence|call-readiness)$/i;
+const paths=/^\/v1\/human\/leads\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(consent-evidence|consent-claims|call-readiness)$/i;
 
 async function boundedPayload(req){
   if(Number(req.headers.get('content-length'))>4096)throw Error('request body too large');
@@ -150,6 +150,22 @@ export async function handleConsentRequest(req,env,user){
     const lead=await db.prepare('SELECT id,mobile_e164,consent_status,dnd_status,customer_segment FROM leads WHERE tenant_id=? AND id=?')
       .bind(tid,leadId).first();
     if(!lead)return fail('lead not found',404);
+    if(route==='consent-claims'&&method==='POST'){
+      const ev=validateIntake(data),claimId=crypto.randomUUID(),at=new Date().toISOString();
+      await db.batch([
+        db.prepare(`INSERT INTO lead_consent_claims
+          (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,
+           evidence_reference,captured_at,source_name,source_reference,submitted_by,submitted_at,review_status)
+          VALUES(?,?,?,?,'yes','explicit',?,?,?,?,?,?,?,?,?,'pending')`)
+          .bind(tid,claimId,leadId,lead.mobile_e164,ev.purpose,ev.source,ev.reference,ev.capturedAt,
+            ev.source,ev.reference,user.id,at),
+        db.prepare(`INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at)
+          VALUES(?,?,'human:'||?,'consent_claim.submitted',?,?)`)
+          .bind(tid,crypto.randomUUID(),user.id,leadId,at)
+      ]);
+      return json({id:claimId,reviewStatus:'pending',consentGranted:false,executionAllowed:false,
+        notice:'First-party consent claim saved for Super Admin review. No calling permission was granted.'},201);
+    }
     if(route==='call-readiness'){
       // Read-only facts from this authenticated tenant's CRM. Even a previously
       // enquired customer or submitted evidence NEVER authorizes a call.
@@ -179,8 +195,8 @@ export async function handleConsentRequest(req,env,user){
       if(optOutRecorded)reasons.push('Customer opt-out is recorded for this client. No further calls.');
       if(lead.consent_status==='denied')reasons.push('Lead has denied contact permission.');
       if(!requestedPurpose)reasons.push('Select a calling purpose; consent approval is purpose-specific.');
-      else if(approvedClaims===0)reasons.push('No approved first-party consent claim exists for this number and purpose.');
-      if(lead.dnd_status==='blocked')reasons.push('Lead is blocked by this client’s Do Not Call preference.');
+      else if(approvedClaims===0)reasons.push(pendingEvidence===0&&pendingClaims===0?'No pending evidence exists, but no approved first-party consent claim exists for this number and purpose.':'No approved first-party consent claim exists for this number and purpose.');
+      if(lead.dnd_status==='blocked')reasons.push('Lead is blocked by this client’s DND (Do Not Call) preference.');
       if(pendingEvidence>0||pendingClaims>0)
         reasons.push('Customer-supplied evidence is pending review; it does not grant permission.');
       if(!['prior_inquiry','unknown_contact'].includes(lead.customer_segment))
