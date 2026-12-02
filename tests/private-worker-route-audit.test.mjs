@@ -40,7 +40,7 @@ test('positive exposure survives a second inaccessible zone',async()=>{
  const result=await auditPrivateWorkerRoutes({accountId,token,fetcher:async(raw)=>{
   const url=new URL(raw);
   if(url.pathname==='/client/v4/zones')return list([zone(1),zone(2)],1,2);
-  return url.pathname.includes(zone(1).id)?routes([route('ar3d-calling-consent')]):new Response(null,{status:403});
+  return url.pathname.includes(zone(1).id)?routes([route('ar3d-calling-notice-record')]):new Response(null,{status:403});
  }});
- assert.deepEqual(result,{complete:false,checkedZones:1,exposed:['ar3d-calling-consent']});
+ assert.deepEqual(result,{complete:false,checkedZones:1,exposed:['ar3d-calling-notice-record']});
 });
