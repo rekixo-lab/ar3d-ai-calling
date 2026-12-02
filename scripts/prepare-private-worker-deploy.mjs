@@ -60,7 +60,7 @@ export function privateDeploymentPlan(group,env=process.env,now=Date.now()){
 export function assertIndependentAuthorityCredentials(items){
  const used=new Set();
  for(const {kind,secrets} of items){
-  const values=kind.startsWith('notice-')?[...noticeAuthorityRegistry(secrets).values()].flatMap(x=>[x.keyHex,x.token]):[secrets.AUTHORITY_TOKEN];
+  const values=kind.startsWith('notice-')?[...noticeAuthorityRegistry(secrets).values()].flatMap(x=>[x.keyHex,x.token]):Object.values(secrets).filter(x=>typeof x==='string'&&/token/i.test(x));
   for(const value of values){if(used.has(value))throw Error('private_service_credential_reuse');used.add(value)}
  }
 }
