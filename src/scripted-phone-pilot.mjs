@@ -178,8 +178,8 @@ function builtinCampaignPrompt(row,name){
  if(typeof company!=='string'||!company.trim()||company.length>160||/[\u0000-\u001f\u007f]/u.test(company))return null;
  let text;
  if(name==='opening')text=hindi?
-  'नमस्ते, मैं '+company+' की ओर से ए आर थ्री डी की ए आई असिस्टेंट बोल रही हूँ। यह कॉल आपकी प्रॉपर्टी की जरूरत के बारे में है। आपके जवाब रिकॉर्ड होंगे और सर्वम ए आई से प्रोसेस होंगे। सहमति देकर आगे बढ़ने के लिए 1 दबाएँ। आगे कॉल नहीं चाहिए तो 2 दबाएँ।':
-  'Hello, I am the AR3D AI assistant calling on behalf of '+company+' about your property requirements. Your answers will be recorded and processed by Sarvam AI. To agree and continue, press 1. To opt out of further calls, press 2.';
+  'नमस्ते, मैं '+company+' की ओर से ए आर थ्री डी की ए आई असिस्टेंट बोल रही हूँ। यह कॉल आपकी प्रॉपर्टी की जरूरत के बारे में है। आपके जवाब रिकॉर्ड होंगे और सर्वम ए आई से प्रोसेस होंगे। सहमति देकर आगे बढ़ने के लिए 1 दबाएँ। अगर आप AR3D की ओर से किसी भी कंपनी के लिए आने वाली सभी आगे की कॉल बंद करना चाहते हैं, तो 2 दबाएँ।':
+  'Hello, I am the AR3D AI assistant calling on behalf of '+company+' about your property requirements. Your answers will be recorded and processed by Sarvam AI. To agree and continue, press 1. To stop all future AR3D calls on behalf of any company, press 2.';
  else if(name==='closing')text=hindi?'धन्यवाद। आपकी जानकारी दर्ज कर ली गई है। अलविदा।':'Thank you. Your details have been recorded. Goodbye.';
  else if(name==='review')text=hindi?'धन्यवाद। आपकी अब तक की जानकारी दर्ज हुई है। हमारी टीम इसकी समीक्षा करेगी।':'Thank you. Your answers so far have been recorded for our team to review.';
  else if(name==='repeat')text=hindi?'माफ कीजिए, कृपया दोबारा बताइए।':'Sorry, please say that again.';
