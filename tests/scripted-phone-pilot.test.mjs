@@ -952,7 +952,7 @@ test('legacy pending suppression preserves signed hangup before completing STOP'
 });
 
 test('commercial POST rechecks scope-bound expiry after final authorization and preserves no-submission evidence',async()=>{
- for(const expiring of ['consent','authority','dnd',null]){
+ for(const expiring of ['consent','authority','dnd','missing-authority','denied-authority',null]){
   const f=fixture();
   const config={authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+918000000000'};
   try{
@@ -975,14 +975,15 @@ test('commercial POST rechecks scope-bound expiry after final authorization and 
     return null;
    }})}}};
    let dndCalls=0,consentCalls=0;
-   const consentBinding={async fetch(req){
+   const consentBinding=expiring==='missing-authority'?null:{async fetch(req){
     const body=await req.json();
     let expiresAt=Date.now()+30000;
     if(expiring==='authority'){
      if(consentCalls++===0)expires=expiresAt=Date.now()+1000;
      else expiresAt=expires;
     }
-    return Response.json({...body,audience:'ar3d_calling_consent',decision:'allowed',
+    return Response.json({...body,audience:'ar3d_calling_consent',
+     decision:expiring==='denied-authority'?'denied':'allowed',
      evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt});
    }};
    const binding={async fetch(req){
@@ -1007,7 +1008,7 @@ test('commercial POST rechecks scope-bound expiry after final authorization and 
      return true;
     }});
    }finally{Date.now=originalNow}
-   assert.equal(checked,1);
+   assert.equal(checked,['missing-authority','denied-authority'].includes(expiring)?0:1);
    assert.equal(posted,expiring?0:1);
    assert.equal(rejected,!!expiring);
    assert.equal(result,expiring?'cancelled':'unknown');
