@@ -106,15 +106,15 @@ test('1000 unique customers per CSV accepted; 1001 rejected before preview or co
 });
 
 test('client import mode requires a source and an explicit Yes, No or Unknown consent declaration',()=>{
- const missingSource='Name,Mobile,Consent Declared\\nA,9876543210,Unknown';
- const missingConsent='Name,Mobile,Lead Source\\nA,9876543210,Website';
- const blankSource='Name,Mobile,Lead Source,Consent Declared\\nA,9876543210,,Unknown';
- const blankConsent='Name,Mobile,Lead Source,Consent Declared\\nA,9876543210,Website,';
+ const missingSource='Name,Mobile,Consent Declared\nA,9876543210,Unknown';
+ const missingConsent='Name,Mobile,Lead Source\nA,9876543210,Website';
+ const blankSource='Name,Mobile,Lead Source,Consent Declared\nA,9876543210,,Unknown';
+ const blankConsent='Name,Mobile,Lead Source,Consent Declared\nA,9876543210,Website,';
  assert.throws(()=>parseLeadCsv(missingSource,{requireFirstPartyFields:true}),/Missing Lead Source column/);
  assert.throws(()=>parseLeadCsv(missingConsent,{requireFirstPartyFields:true}),/Missing Consent Declared column/);
  assert.throws(()=>parseLeadCsv(blankSource,{requireFirstPartyFields:true}),/Lead Source is required/);
  assert.throws(()=>parseLeadCsv(blankConsent,{requireFirstPartyFields:true}),/Consent Declared is required/);
- assert.equal(parseLeadCsv('Name,Mobile,Lead Source,Consent Declared\\nA,9876543210,Website,Unknown',{requireFirstPartyFields:true})[0].consentDeclared,'unknown');
+ assert.equal(parseLeadCsv('Name,Mobile,Lead Source,Consent Declared\nA,9876543210,Website,Unknown',{requireFirstPartyFields:true})[0].consentDeclared,'unknown');
 });
 
 test('CSV max bytes is enforced',()=>assert.throws(()=>parseLeadCsv('x'.repeat(512001))));
