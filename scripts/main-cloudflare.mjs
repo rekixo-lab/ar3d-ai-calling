@@ -1126,8 +1126,9 @@ export function verifiedSchemaState(modes) {
   if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='ready')return 'control_external_crm_connector_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'crm_external_crm_outbox_upgrade';
   const recentCrmStates=new Set(['crm_recent_release_upgrade','crm_external_crm_outbox_upgrade','crm_first_party_consent_upgrade']);
-  if(recentControlStates.has(modes?.CONTROL_DB)&&(modes?.CRM_DB==='ready'||recentCrmStates.has(modes?.CRM_DB)))return 'recent_release_upgrade';
+  if(recentControlStates.has(modes?.CONTROL_DB)&&recentCrmStates.has(modes?.CRM_DB))return 'recent_release_upgrade';
   if(modes?.CONTROL_DB==='ready'&&recentCrmStates.has(modes?.CRM_DB))return 'recent_release_upgrade';
+  if(modes?.CONTROL_DB==='control_recent_release_upgrade'&&modes?.CRM_DB==='ready')return 'recent_release_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_followup_upgrade')return 'crm_behavior_followup_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_call_upgrade')return 'crm_behavior_call_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_notice_jobs_upgrade')return 'crm_notice_jobs_upgrade';
