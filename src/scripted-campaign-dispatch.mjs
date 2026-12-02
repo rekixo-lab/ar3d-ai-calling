@@ -22,7 +22,7 @@ export async function scriptedCampaignConfiguration(env){
  const dndAuthorityReady=typeof env.CALLING_DND_SERVICE?.fetch==='function';
  const gate=carrier&&funded&&consentAuthorityReady&&dndAuthorityReady?await campaignDispatchInterlock(env.CONTROL_DB):{paused:false,providerBlocked:false};
  const blocked=gate.paused||gate.providerBlocked;
- const missing=[...(!carrier?['Plivo setup, a completed internal pilot and campaign authorization']:[]),
+ const missing=[...(!carrier?['Plivo setup, a completed internal pilot, an allocated 140-series promotional caller and its written approval reference are required']:[]),
   ...(!consentAuthorityReady?['Independent consent authority service binding is required']:[]),
   ...(!dndAuthorityReady?['Carrier DND suppression service binding is required']:[]),...(!funded?[
   resolvedFunding(env)?.source==='manual_balance'?'Sync both current provider balances on Super Admin Dashboard. Available funds must cover one billing pulse.':
