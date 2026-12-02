@@ -198,6 +198,6 @@ test('mapped CSV preview and commit use identical validation; inspection cannot 
  for(const action of ['preview','commit']){
   r=await worker.fetch(request('/v1/human/import/'+action,'POST',{...data,columnMap:{name:0,mobile:0}}),e.env);assert.equal(r.status,400);
  }
- r=await worker.fetch(request('/v1/human/import/preview','POST',{...data,columnMap:{name:0,mobile:1}}),e.env);
+ r=await worker.fetch(request('/v1/human/import/preview','POST',{...data,columnMap:{name:0,mobile:1,leadSource:2,consentDeclared:3}}),e.env);
  assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).preview[0].name,'Synthetic guardian');
 });
