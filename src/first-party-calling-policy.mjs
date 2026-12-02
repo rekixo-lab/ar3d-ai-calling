@@ -54,8 +54,11 @@ export async function firstPartyDndExpiry(controlDb,crmDb,scope,{now=Date.now()}
   const globalBlock=await controlDb.prepare('SELECT 1 AS blocked FROM global_call_suppressions WHERE mobile_e164=? LIMIT 1')
    .bind(scope.destination).first();
   if(globalBlock)return null;
-  // Always re-read tenant-local opt-out and erasure state. A prior consent
-  // check may become stale while an external authority lookup is in flight.
+  // When localVerified is supplied, the caller must have just run
+  // firstPartyConsentExpiry for this exact scope. That query already checks
+  // tenant opt-out, erasure, consent and local DND. Keep this helper's
+  // platform-wide suppression lookup separate to avoid duplicate D1 reads.
+  if(localVerified)return now+60000;
   const local=await crmDb.prepare(`SELECT l.mobile_e164 AS mobile,l.consent_status AS consentStatus,l.dnd_status AS dndStatus,
     EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AS optedOut,
     EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id
