@@ -117,12 +117,13 @@ export async function approvedCampaignPhone(env){
  // and the selected engine's signed-ended internal acceptance evidence.
  const engine='sarvam';
  if(!sarvamConfigured(env)||env.AR3D_CAMPAIGN_SARVAM_DISCLOSURE!=='approved')return null;
- const verified=await env.CONTROL_DB.prepare(`SELECT id FROM scripted_phone_pilots
-   WHERE job_id IS NULL AND phase='completed' AND hangup_at IS NOT NULL AND provider_account_id=?
-   AND caller=? AND destination=? AND tenant_id=? AND lead_id=?
-   AND CASE WHEN json_valid(survey_json) THEN json_extract(survey_json,'$.phoneMeta.engine')=? AND json_extract(survey_json,'$.phoneMeta.channel') IS NULL ELSE 0 END LIMIT 1`)
+ const verified=await env.CONTROL_DB.prepare(`SELECT p.id,t.display_name AS companyName FROM scripted_phone_pilots p
+   JOIN tenants t ON t.id=p.tenant_id AND t.status='active'
+   WHERE p.job_id IS NULL AND p.phase='completed' AND p.hangup_at IS NOT NULL AND p.provider_account_id=?
+   AND p.caller=? AND p.destination=? AND p.tenant_id=? AND p.lead_id=?
+   AND CASE WHEN json_valid(p.survey_json) THEN json_extract(p.survey_json,'$.phoneMeta.engine')=? AND json_extract(p.survey_json,'$.phoneMeta.channel') IS NULL ELSE 0 END LIMIT 1`)
   .bind(config.authId,config.caller,config.destination,config.tenant,config.lead,engine).first();
- return verified?{...phoneConfiguration(env),engine}:null;
+ return verified?{...phoneConfiguration(env),engine,companyName:verified.companyName}:null;
 }
 
 async function currentMfa(db,user,now){
@@ -396,8 +397,7 @@ export async function reserveCampaignQuestionnaire(control,config,job,now){
  const id=crypto.randomUUID(),survey=beginFixedVoicePreview({language:job.language,now}).state;
  // Still starts in keypad consent, never a direct/preconsented greeting.
  if(config.engine!==sarvamEngine)throw Error('speech_engine_unavailable');
- const company=await control.prepare("SELECT display_name FROM tenants WHERE id=? AND status='active'").bind(job.tenant_id).first();
- const name=company?.display_name;
+ const name=config.companyName;
  if(typeof name!=='string'||!name.trim()||name.length>160||/[\u0000-\u001f\u007f]/u.test(name))throw Error('campaign_company_name_unavailable');
  const prompts={promptMode:config.promptMode,companyName:name.trim()};
  survey.phoneMeta={mode:'campaign_consent',engine:'sarvam',...prompts,costMeterVersion:1,
