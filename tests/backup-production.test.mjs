@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,chmodSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createBackupBundle,verifyBackupBundle,r2ArchiveTag,requireFreshBackup} from '../scripts/backup-production.mjs';
+import {createBackupBundle,verifyBackupBundle,r2ArchiveTag,requireFreshBackup,safeBackupFailureCode} from '../scripts/backup-production.mjs';
 
 const evidence=()=>({passed:true,control:{passed:true,requiredObjects:10},crm:{passed:true,requiredObjects:20},paired:{
  passed:true,sharedScopeMismatches:0,settledHoldsChecked:2,mismatchedReceipts:0,
@@ -150,4 +150,11 @@ test('production backup validates all three R2 credential scopes with read-only 
   'No R2 object was written or deleted.',
   'Pending reviewed additive migration groups'
  ])assert.ok(workflow.includes(value),value);
+});
+
+test('backup CLI exposes only safe failure codes and never prints filesystem paths or secret text',()=>{
+ assert.equal(safeBackupFailureCode(Object.assign(new Error('r2_snapshot_authentication_failed'),{})),'r2_snapshot_authentication_failed');
+ assert.equal(safeBackupFailureCode(Object.assign(new Error('permission denied /home/runner/private/key'),{code:'EACCES'})),'EACCES');
+ assert.equal(safeBackupFailureCode(new Error('Production backup bundle failed at /private/path')) ,null);
+ assert.equal(safeBackupFailureCode(new Error('Bearer secret-token-value')),null);
 });
