@@ -161,11 +161,13 @@ export function getCredentials(input) {
     account: String(input.CLOUDFLARE_ACCOUNT_ID || ''),
     control: String(input.CONTROL_DB_ID || ''),
     crm: String(input.CRM_DB_ID || ''),
+    caller: String(input.AR3D_PLIVO_CALLER_NUMBER || ''),
   };
   if (credentials.token.length < 20 || !accountPattern.test(credentials.account) ||
       !databasePattern.test(credentials.control) || !databasePattern.test(credentials.crm) ||
-      credentials.control.toLowerCase() === credentials.crm.toLowerCase()) {
-    throw Error('Missing/invalid Cloudflare environment secrets. Account ID: 32 hex; D1 IDs: two distinct UUIDs.');
+      credentials.control.toLowerCase() === credentials.crm.toLowerCase() ||
+      !/^\+9180\d{8}$/.test(credentials.caller)) {
+    throw Error('Missing/invalid Cloudflare credentials or verified 080 internal caller ID. Set AR3D_PLIVO_CALLER_NUMBER to +9180 followed by the 8-digit landline number.');
   }
   return credentials;
 }
@@ -184,7 +186,7 @@ export function makeMainConfig(template, credentials) {
   // Reject any other variable before a remote write.
   const onlyApprovedCaller = template?.vars &&
     Object.keys(template.vars).length === 2 &&
-    template.vars.AR3D_PLIVO_CALLER_NUMBER === '+918065491333' &&
+    template.vars.AR3D_PLIVO_CALLER_NUMBER === credentials.caller &&
     template.vars.AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED === 'enabled';
   // Reuse the existing minute schedule. WhatsApp runs through one dedicated
   // queue consumer, keeping its D1 budget separate without another cron slot.
@@ -1220,6 +1222,7 @@ async function run() {
   const mode = process.argv[2] || 'preflight';
   const credentials = getCredentials(process.env);
   const template = JSON.parse(readFileSync('wrangler.example.jsonc', 'utf8'));
+  template.vars.AR3D_PLIVO_CALLER_NUMBER=credentials.caller;
   const { config, modes, pendingRelease } = await inspectCloudflare({ credentials, mode, template });
   const privateServices=configuredPrivateServices(config.services||[],process.env);
   if(privateServices.length)config.services=privateServices;
