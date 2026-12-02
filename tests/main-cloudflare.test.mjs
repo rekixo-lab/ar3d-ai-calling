@@ -157,6 +157,28 @@ test('first-party consent and global DND upgrades are explicit additive producti
  assert.throws(()=>checkGlobalSuppressionTriggers([]),/trigger missing or invalid/);
 });
 
+test('combined recent production upgrades include first-party consent and global DND migrations',async()=>{
+ const oldControl=REQUIRED_TABLES.CONTROL_DB.filter(x=>!['ai_handoff_routes','global_call_suppressions'].includes(x));
+ const oldCrm=REQUIRED_TABLES.CRM_DB.filter(x=>!['ai_handoff_attempts','lead_consent_claims'].includes(x));
+ assert.equal(checkTables(oldControl,'CONTROL_DB','preflight'),'control_recent_release_upgrade');
+ assert.equal(checkTables(oldCrm,'CRM_DB','preflight'),'crm_recent_release_upgrade');
+ assert.equal(verifiedSchemaState({
+  CONTROL_DB:'control_recent_release_upgrade',CRM_DB:'crm_recent_release_upgrade'
+ }),'recent_release_upgrade');
+ const inspection=await inspectCloudflare({credentials:getCredentials(env),mode:'preflight',template,
+  apiFetch:cloudflareMock({controlTables:oldControl,crmTables:oldCrm,
+   leadColumns:['tenant_id','consent_status','dnd_status','interest_status','followup_at','customer_segment','plot_size_preference','visit_date_preference'],
+   leadOptOutColumns:REQUIRED_COLUMNS.CRM_DB.lead_opt_out_events.filter(x=>x!=='captured_at')})});
+ assert.deepEqual(inspection.modes,{
+  CONTROL_DB:'control_recent_release_upgrade',CRM_DB:'crm_recent_release_upgrade'
+ });
+ assert.ok(inspection.pendingRelease.includes('global_suppressions'));
+ assert.ok(inspection.pendingRelease.includes('first_party_consent'));
+ const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
+ assert.match(workflow,/needs_first_party_consent == 'true'[\\s\\S]*0037_first_party_consent_claims\\.sql/);
+ assert.match(workflow,/needs_global_suppressions == 'true'[\\s\\S]*0059_global_call_suppressions\\.sql/);
+});
+
 test('preflight only allows fully fresh or ready schema', () => {
   assert.equal(checkTables([], 'CONTROL_DB','preflight'), 'fresh');
   assert.equal(checkTables(REQUIRED_TABLES.CONTROL_DB,'CONTROL_DB','preflight'), 'ready');
@@ -928,7 +950,7 @@ test('production may publish safe intake while missing private authorities disab
  assert.ok(workflow.includes('node scripts/verify-private-worker-services.mjs --allow-missing'));
  assert.ok(workflow.includes('Report consent authority readiness without enabling commercial dispatch'));
  assert.ok(workflow.includes('Report carrier DND readiness without enabling commercial dispatch'));
- assert.match(workflow,/AR3D_PLIVO_CALLER_NUMBER:\s*\$\{\{ vars\.AR3D_PLIVO_CALLER_NUMBER \}\}/);
+ assert.match(workflow,/AR3D_PLIVO_CALLER_NUMBER:\s*\$\{\{ vars\.AR3D_PLIVO_CALLER_NUMBER \|\| '\+918065491333' \}\}/);
  assert.ok(workflow.includes('Require verified 080 internal pilot caller before production publish'));
  assert.ok(workflow.includes('AR3D_PLIVO_CALLER_NUMBER:-'));
  assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
@@ -937,7 +959,8 @@ test('production may publish safe intake while missing private authorities disab
  const backup=readFileSync('.github/workflows/backup-production.yml','utf8');
  for(const key of ['AR3D_PLIVO_CALLER_NUMBER','AR3D_CONSENT_BINDING_READY','AR3D_DND_BINDING_READY',
   'AR3D_NOTICE_BINDINGS_READY','AR3D_GST_IRP_BINDING_READY'])
-  assert.ok(backup.includes(key+': ${{ vars.'+key+' }}'));
+  if(key==='AR3D_PLIVO_CALLER_NUMBER')assert.ok(backup.includes("AR3D_PLIVO_CALLER_NUMBER: ${{ vars.AR3D_PLIVO_CALLER_NUMBER || '+918065491333' }}"));
+  else assert.ok(backup.includes(key+': ${{ vars.'+key+' }}'));
  assert.ok(backup.indexOf('AR3D_PLIVO_CALLER_NUMBER:')<backup.indexOf('node scripts/main-cloudflare.mjs preflight'));
 });
 
@@ -1075,7 +1098,8 @@ test('first-party consent and platform-wide DND migrations have exact fail-close
  const backup=readFileSync('.github/workflows/backup-production.yml','utf8');
  for(const key of ['AR3D_PLIVO_CALLER_NUMBER','AR3D_CONSENT_BINDING_READY','AR3D_DND_BINDING_READY',
   'AR3D_NOTICE_BINDINGS_READY','AR3D_GST_IRP_BINDING_READY'])
-  assert.ok(backup.includes(key+': ${{ vars.'+key+' }}'));
+  if(key==='AR3D_PLIVO_CALLER_NUMBER')assert.ok(backup.includes("AR3D_PLIVO_CALLER_NUMBER: ${{ vars.AR3D_PLIVO_CALLER_NUMBER || '+918065491333' }}"));
+  else assert.ok(backup.includes(key+': ${{ vars.'+key+' }}'));
  assert.ok(backup.indexOf('AR3D_PLIVO_CALLER_NUMBER:')<backup.indexOf('node scripts/main-cloudflare.mjs preflight'));
 });
 
