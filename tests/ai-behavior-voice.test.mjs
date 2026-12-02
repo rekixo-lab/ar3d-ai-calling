@@ -999,24 +999,37 @@ test('signed customer transfer uses one funded reviewed staff leg and independen
   assert.match(await turn.text(),/behavior-handoff/);
   const denied=await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff',{To:'919000000099'}),f.env,{now:now+14000});
   assert.doesNotMatch(await denied.text(),/<Dial /);
-  // Expire the original consent during the staff DND lookup. No staff
-  // attempt or reservation may be made under that stale proof.
-  const oldConsent=f.env.CALLING_CONSENT_SERVICE,oldDnd=f.env.CALLING_DND_SERVICE,originalNow=Date.now;
-  let expires;
-  f.env.CALLING_CONSENT_SERVICE={async fetch(req){
-   const response=await oldConsent.fetch(req),proof=await response.json();
-   expires=originalNow()+1000;return Response.json({...proof,expiresAt:expires});
-  }};
-  f.env.CALLING_DND_SERVICE={async fetch(req){
-   const input=await req.clone().json(),response=await oldDnd.fetch(req);
-   if(input.purpose==='staff_handoff')Date.now=()=>expires;
-   return response;
-  }};
+  // Revoke the customer's reviewed consent during the first-party
+  // suppression lookup. The final pre-Dial recheck must stop the staff leg.
+  const originalControl=f.env.CONTROL_DB;
+  let revokeAfterFirstSuppressionRead=true;
+  delete f.env.CALLING_CONSENT_SERVICE;delete f.env.CALLING_DND_SERVICE;
+  f.env.CONTROL_DB={
+   prepare(sql){
+    const query=originalControl.prepare(sql);
+    if(!sql.includes('global_call_suppressions'))return query;
+    return {...query,bind(...args){
+     const bound=query.bind(...args);
+     return {...bound,async first(){
+      const result=await bound.first();
+      if(revokeAfterFirstSuppressionRead){
+       revokeAfterFirstSuppressionRead=false;
+       f.r.db.prepare("UPDATE leads SET consent_status='denied' WHERE tenant_id=? AND id=?").run(tid,lead);
+      }
+      return result;
+     }};
+    }};
+   },
+   batch:originalControl.batch.bind(originalControl)
+  };
   try{
    const stale=await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff'),f.env,{now:now+14500});
    assert.doesNotMatch(await stale.text(),/<Dial /);
    assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_handoff_attempts WHERE job_id=?').get(id).n,0);
-  }finally{Date.now=originalNow;f.env.CALLING_CONSENT_SERVICE=oldConsent;f.env.CALLING_DND_SERVICE=oldDnd}
+  }finally{
+   f.env.CONTROL_DB=originalControl;
+   f.r.db.prepare("UPDATE leads SET consent_status='unknown' WHERE tenant_id=? AND id=?").run(tid,lead);
+  }
   const offer=await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff'),f.env,{now:now+15000});const xml=await offer.text();
   assert.match(xml,/<Dial /);assert.match(xml,/<Number>\+919000000002<\/Number>/);
   assert.doesNotMatch(await (await handleScriptedPhoneCallback(signed(f,j,'behavior-handoff'),f.env,{now:now+16000})).text(),/<Dial /);
