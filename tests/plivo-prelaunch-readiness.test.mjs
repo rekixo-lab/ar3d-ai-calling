@@ -81,15 +81,16 @@ test('MFA Super Admin sees nonsecret configuration checks and honest launch bloc
   assert.equal(data.commercialControls.groundedVoiceRepliesImplemented,true);
   assert.equal(data.commercialControls.groundedVoiceRepliesReady,false,'separate conversation key and written funding approval are absent');
   assert.equal(data.setupActions.find(x=>x.id==='semantic_faq').ready,false);
-  for(const id of ['carrier_dnd','industry_notice_issuers','semantic_faq','razorpay_live','gst_irp_live',
+  for(const id of ['first_party_consent_suppression','industry_notice_issuers','semantic_faq','razorpay_live','gst_irp_live',
     'backup_restore','custom_ai_acceptance','live_staff_transfer','independent_security_review'])
    assert.ok(data.setupActions.some(x=>x.id===id),id+' readiness action missing');
-  assert.equal(data.setupActions.find(x=>x.id==='carrier_dnd').ready,true,'private DND binding presence is visible, not carrier health');
+  assert.equal(data.setupActions.find(x=>x.id==='first_party_consent_suppression').ready,true,'first-party CRM and suppression D1 bindings are present');
   assert.equal(data.setupActions.find(x=>x.id==='razorpay_live').ready,false);
   assert.equal(data.setupActions.find(x=>x.id==='gst_irp_live').ready,false);
   assert.equal(data.setupActions.find(x=>x.id==='backup_restore').ready,false);
   assert.equal(data.setupActions.find(x=>x.id==='custom_ai_acceptance').ready,false);
-  assert.equal(data.commercialControls.carrierDndBindingConfigured,true);
+  assert.equal(data.commercialControls.firstPartyConsentConfigured,true);
+  assert.equal(data.commercialControls.firstPartySuppressionConfigured,true);
   assert.equal(data.commercialControls.privateIssuerKeyRegistryPresent,false);
   assert.ok(data.external.some(x=>x.id==='india_kyc'&&x.verified===false));
   const text=JSON.stringify(data);
