@@ -19,7 +19,7 @@ export async function noticeDispatchConfig(baseEnv,{now=Date.now()}={}){
  try{
   if(!enabled(baseEnv)||!reference(baseEnv.AR3D_NOTICE_CARRIER_APPROVAL_REFERENCE,10))return null;
   const env=await resolveFundingEnv(baseEnv);
-  if(typeof env?.CALLING_CONSENT_SERVICE?.fetch!=='function'||typeof env?.CALLING_DND_SERVICE?.fetch!=='function')return null;
+  if(!env?.CONTROL_DB?.prepare||!env?.CRM_DB?.prepare)return null;
   const config=await approvedCampaignPhone(env,{communicationType:env.AR3D_NOTICE_COMMUNICATION_TYPE||'service'});
   if(!config||!fundedDispatchApproved(env)||!automaticMinuteSettlementApproved(env))return null;
   const gate=await campaignDispatchInterlock(env.CONTROL_DB);
@@ -97,7 +97,7 @@ export async function dispatchNoticeJob(baseEnv,{tenantId:tid,jobId:id,now=Date.
    const changed=await db.prepare("UPDATE industry_notice_jobs SET state='posting',updated_at=? WHERE tenant_id=? AND id=? AND state='claimed' AND updated_at=? AND session_id=? AND revoked_at IS NULL AND release_expires_at>? AND "+noticeEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<=? AND "+sharedCapacityCount+"<=?").bind(ts,tid,id,fresh.updated_at,sessionId,ts+115000,tid,tid,settings.maxPerCompany,settings.maxConcurrent).run();
    return changed.meta.changes===1;
   };
-  const result=await submitScriptedPhone(c,config,sessionId,j.destination,NOTICE_SECONDS,fetcher,{commercial:true,dnd:{binding:env.CALLING_DND_SERVICE,consentBinding:env.CALLING_CONSENT_SERVICE,crmDb:db,tenantId:tid,leadId:j.lead_id,purpose:j.template_id,consentReference:j.consent_ref},beforeSubmit,clock});
+  const result=await submitScriptedPhone(c,config,sessionId,j.destination,NOTICE_SECONDS,fetcher,{commercial:true,dnd:{crmDb:db,tenantId:tid,leadId:j.lead_id,purpose:j.template_id,consentReference:j.consent_ref},beforeSubmit,clock});
   const latest=await noticeJob(db,tid,id);if(!latest||latest.session_id!==sessionId)return state('locked');
   if(result==='submitted'&&latest.state==='posting')return state(await move(db,latest,'submitted',clock())?'submitted':'locked');
   if(latest.state==='claimed')return noPost(env,latest,clock());
