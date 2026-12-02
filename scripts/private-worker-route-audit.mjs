@@ -4,7 +4,7 @@
 import {readBoundedBytes} from '../src/scripted-speech.mjs';
 const API='https://api.cloudflare.com/client/v4';
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{32}$/i.test(x);
-const services=new Set(['consent','dnd','notice-record','notice-identity','gst-irp'].map(x=>'ar3d-calling-'+x));
+const services=new Set(['notice-record','notice-identity','gst-irp'].map(x=>'ar3d-calling-'+x));
 const PAGE=50,MAX_ZONES=200,MAX_ROUTES=10000;
 async function read(url,token,fetcher){
  const r=await fetcher(url,{method:'GET',redirect:'manual',headers:{Authorization:'Bearer '+token,Accept:'application/json'},signal:AbortSignal.timeout(5000)});
