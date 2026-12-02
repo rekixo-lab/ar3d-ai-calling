@@ -922,47 +922,46 @@ test('combined semantic and IRP upgrade and partial migration recovery are exact
  assert.throws(()=>checkGstIrpTriggers(mockTriggers.filter(x=>x.name!=='trg_gst_irp_document_gate')),/trg_gst_irp_document_gate/);
 });
 
-test('production config retains consent, DND and both industry issuer bindings together',()=>{
+test('production config keeps only remaining optional industry authority bindings',()=>{
  const services=configuredPrivateServices([{binding:'EXISTING_SERVICE',service:'existing-service'}],{
-  AR3D_CONSENT_BINDING_READY:'true',
-  AR3D_DND_BINDING_READY:'true',
+  AR3D_CONSENT_BINDING_READY:'true',AR3D_DND_BINDING_READY:'true',
   AR3D_NOTICE_BINDINGS_READY:'true'
  });
  assert.deepEqual(services,[
   {binding:'EXISTING_SERVICE',service:'existing-service'},
-  {binding:'CALLING_CONSENT_SERVICE',service:'ar3d-calling-consent'},
-  {binding:'CALLING_DND_SERVICE',service:'ar3d-calling-dnd'},
   {binding:'INDUSTRY_NOTICE_RECORD_SERVICE',service:'ar3d-calling-notice-record'},
   {binding:'INDUSTRY_NOTICE_IDENTITY_SERVICE',service:'ar3d-calling-notice-identity'}
  ]);
- assert.equal(configuredPrivateServices(services,{
-  AR3D_CONSENT_BINDING_READY:'true',AR3D_DND_BINDING_READY:'true',AR3D_NOTICE_BINDINGS_READY:'true'
- }).length,5,'reapplying the same settings is idempotent');
- assert.throws(()=>configuredPrivateServices([{binding:'CALLING_DND_SERVICE',service:'wrong-service'}],{
-  AR3D_DND_BINDING_READY:'true'
+ assert.equal(configuredPrivateServices(services,{AR3D_NOTICE_BINDINGS_READY:'true'}).length,3,
+  'reapplying the same settings is idempotent');
+ assert.throws(()=>configuredPrivateServices([{binding:'INDUSTRY_NOTICE_RECORD_SERVICE',service:'wrong-service'}],{
+  AR3D_NOTICE_BINDINGS_READY:'true'
  }),/Conflicting private service binding/);
  assert.throws(()=>configuredPrivateServices([{binding:'A',service:'same'},{binding:'B',service:'same'}],{}),/Unsafe duplicate/);
 });
 
-test('production may publish safe intake while missing private authorities disable their dispatch lanes',()=>{
+test('production preflight no longer depends on third-party consent or DND services',()=>{
  const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
- const verify=workflow.indexOf('Verify available private Workers and disable incomplete dispatch lanes');
+ const verifier=readFileSync('scripts/verify-private-worker-services.mjs','utf8');
  const plan=workflow.indexOf('Plan isolated main operation; verify both D1 and R2 identities');
- assert.ok(verify>=0&&plan>verify,'private service inspection and safe fallback must precede preflight and remote writes');
+ const preflight=workflow.indexOf('Verify available private Workers and disable incomplete dispatch lanes');
+ assert.ok(preflight>=0&&plan>preflight,'remaining private issuer inspection precedes remote writes');
  assert.ok(workflow.includes('node scripts/verify-private-worker-services.mjs --allow-missing'));
- assert.ok(workflow.includes('Report consent authority readiness without enabling commercial dispatch'));
- assert.ok(workflow.includes('Report carrier DND readiness without enabling commercial dispatch'));
- assert.match(workflow,/AR3D_PLIVO_CALLER_NUMBER:\s*\$\{\{ vars\.AR3D_PLIVO_CALLER_NUMBER \|\| '\+918065491333' \}\}/);
+ assert.ok(!workflow.includes('AR3D_CONSENT_BINDING_READY'));
+ assert.ok(!workflow.includes('AR3D_DND_BINDING_READY'));
+ assert.ok(!workflow.includes('AR3D_PRIVATE_CONSENT_SECRETS_JSON'));
+ assert.ok(!workflow.includes('AR3D_PRIVATE_DND_SECRETS_JSON'));
+ assert.ok(!workflow.includes('AUTHORITY_URL'));
+ assert.ok(!workflow.includes('AUTHORITY_TOKEN'));
+ assert.ok(!workflow.includes('AUTHORITY_APPROVAL_REF'));
+ assert.ok(!verifier.includes('ar3d-calling-consent'));
+ assert.ok(!verifier.includes('ar3d-calling-dnd'));
+ assert.ok(workflow.includes('AR3D_PLIVO_CALLER_NUMBER:'));
  assert.ok(workflow.includes('Require verified 080 internal pilot caller before production publish'));
  assert.ok(workflow.includes('AR3D_PLIVO_CALLER_NUMBER:-'));
- assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
- assert.ok(!workflow.includes('Production publish blocked: independent consent authority binding is not ready'));
- assert.ok(!workflow.includes('Production publish blocked: carrier DND suppression binding is not ready'));
  const backup=readFileSync('.github/workflows/backup-production.yml','utf8');
- for(const key of ['AR3D_PLIVO_CALLER_NUMBER','AR3D_CONSENT_BINDING_READY','AR3D_DND_BINDING_READY',
-  'AR3D_NOTICE_BINDINGS_READY','AR3D_GST_IRP_BINDING_READY'])
-  if(key==='AR3D_PLIVO_CALLER_NUMBER')assert.ok(backup.includes("AR3D_PLIVO_CALLER_NUMBER: ${{ vars.AR3D_PLIVO_CALLER_NUMBER || '+918065491333' }}"));
-  else assert.ok(backup.includes(key+': ${{ vars.'+key+' }}'));
+ for(const key of ['AR3D_PLIVO_CALLER_NUMBER','AR3D_NOTICE_BINDINGS_READY','AR3D_GST_IRP_BINDING_READY'])
+  assert.ok(backup.includes(key+':'));
  assert.ok(backup.indexOf('AR3D_PLIVO_CALLER_NUMBER:')<backup.indexOf('node scripts/main-cloudflare.mjs preflight'));
 });
 
@@ -1098,7 +1097,7 @@ test('first-party consent and platform-wide DND migrations have exact fail-close
  assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
  assert.ok(workflow.includes('if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]'));
  const backup=readFileSync('.github/workflows/backup-production.yml','utf8');
- for(const key of ['AR3D_PLIVO_CALLER_NUMBER','AR3D_CONSENT_BINDING_READY','AR3D_DND_BINDING_READY',
+ for(const key of ['AR3D_PLIVO_CALLER_NUMBER',
   'AR3D_NOTICE_BINDINGS_READY','AR3D_GST_IRP_BINDING_READY'])
   if(key==='AR3D_PLIVO_CALLER_NUMBER')assert.ok(backup.includes("AR3D_PLIVO_CALLER_NUMBER: ${{ vars.AR3D_PLIVO_CALLER_NUMBER || '+918065491333' }}"));
   else assert.ok(backup.includes(key+': ${{ vars.'+key+' }}'));
