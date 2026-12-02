@@ -8,8 +8,59 @@ const purpose=x=>typeof x==='string'&&/^[a-z][a-z0-9_]{2,63}$/.test(x);
 const reference=x=>typeof x==='string'&&x.trim()===x&&x.length>=4&&x.length<=160&&
  !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(x);
 const validScope=scope=>!!scope&&typeof scope==='object'&&!Array.isArray(scope)&&
- Object.keys(scope).length===5&&['tenantId','leadId','destination','purpose','consentReference'].every(k=>Object.hasOwn(scope,k))&&
+ (Object.keys(scope).length===5||Object.keys(scope).length===6&&Object.hasOwn(scope,'communicationType')&&
+  ['promotional','service','bfsi_service'].includes(scope.communicationType))&&
+ ['tenantId','leadId','destination','purpose','consentReference'].every(k=>Object.hasOwn(scope,k))&&
  uuid(scope.tenantId)&&uuid(scope.leadId)&&mobile(scope.destination)&&purpose(scope.purpose)&&reference(scope.consentReference);
+
+const DIGITAL_ENQUIRY_SOURCES=new Set([
+ 'website','web','websiteform','webform','online','onlineform','landingpage','email','emailform',
+ 'whatsapp','whatsappbusiness','sms','mobileapp','app','clientportal','crmapi','chatbot',
+ 'facebook','facebookleadform','facebookleadads','instagram','instagramleadform','instagramleadads',
+ 'google','googleform','googleleadform','meta','metaform','socialmediaform','digitalenquiry','ecommerce'
+]);
+const enquiryTimestamp=value=>{
+ if(typeof value!=='string'||!value)return NaN;
+ if(/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return Date.parse(value+'T00:00:00+05:30');
+ return Date.parse(value);
+};
+function verifiedDigitalEnquiry(row,{now=Date.now()}={}){
+ if(!row||!mobile(row.mobile)||row.consentStatus==='denied'||row.dndStatus==='blocked'||
+    Number(row.optedOut)!==0||Number(row.erased)!==0||Number(row.newerNo)!==0)return null;
+ const source=String(row.source||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ if(!DIGITAL_ENQUIRY_SOURCES.has(source)||!reference(row.sourceReference)||row.sourceReference.length>152)return null;
+ const captured=enquiryTimestamp(row.enquiryAt),expiresAt=captured+7*86400000;
+ if(!Number.isFinite(captured)||captured<=0||captured>now||expiresAt<=now)return null;
+ return {reference:'enquiry:'+row.sourceReference,source,sourceReference:row.sourceReference,
+  enquiryAt:row.enquiryAt,expiresAt,basis:'digital_enquiry'};
+}
+const enquirySelect=`SELECT l.id AS leadId,l.mobile_e164 AS mobile,l.lead_source_detail AS source,
+ l.lead_source_reference AS sourceReference,l.enquiry_at AS enquiryAt,
+ l.consent_status AS consentStatus,l.dnd_status AS dndStatus,
+ EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AS optedOut,
+ EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id
+  AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)) AS erased,
+ EXISTS(SELECT 1 FROM lead_consent_claims n WHERE n.tenant_id=l.tenant_id AND n.lead_id=l.id
+  AND n.purpose_code=? AND n.declared_status='no' AND julianday(n.submitted_at)>=julianday(l.enquiry_at)) AS newerNo
+ FROM leads l`;
+export async function firstPartyEnquiryReference(db,{tenantId,leadId,destination,purpose:purposeCode},{now=Date.now()}={}){
+ if(!db?.prepare||!uuid(tenantId)||!uuid(leadId)||!mobile(destination)||!purpose(purposeCode)||
+    !Number.isSafeInteger(now)||now<0)return null;
+ try{
+  const row=await db.prepare(enquirySelect+' WHERE l.tenant_id=? AND l.id=? AND l.mobile_e164=? LIMIT 1')
+   .bind(purposeCode,tenantId,leadId,destination).first();
+  return verifiedDigitalEnquiry(row,{now});
+ }catch{return null}
+}
+export async function firstPartyEnquiryReferences(db,{tenantId,leadIds,purpose:purposeCode},{now=Date.now()}={}){
+ if(!db?.prepare||!uuid(tenantId)||!Array.isArray(leadIds)||leadIds.length<1||leadIds.length>200||
+    leadIds.some(id=>!uuid(id))||!purpose(purposeCode)||!Number.isSafeInteger(now)||now<0)return new Map();
+ try{
+  const rows=await db.prepare(enquirySelect+' WHERE l.tenant_id=? AND l.id IN(SELECT value FROM json_each(?))')
+   .bind(purposeCode,tenantId,JSON.stringify([...new Set(leadIds)])).all();
+  return new Map((rows.results||[]).map(row=>[row.leadId,verifiedDigitalEnquiry(row,{now})]).filter(([,value])=>!!value));
+ }catch{return new Map()}
+}
 
 export async function firstPartyConsentExpiry(db,scope,{now=Date.now()}={}){
  if(!db?.prepare||!validScope(scope)||!Number.isSafeInteger(now)||now<0)return null;
@@ -34,7 +85,13 @@ export async function firstPartyConsentExpiry(db,scope,{now=Date.now()}={}){
       AND n.submitted_at>=c.submitted_at)
    ORDER BY c.reviewed_at DESC,c.id DESC LIMIT 1`)
    .bind(scope.tenantId,scope.leadId,scope.destination,scope.destination,scope.purpose,scope.consentReference).first();
-  if(!row||row.reviewStatus!=='approved'||row.declaredStatus!=='yes'||row.destination!==scope.destination||
+  if(!row){
+   if(scope.communicationType!=='promotional'||!scope.consentReference.startsWith('enquiry:'))return null;
+   const enquiry=await firstPartyEnquiryReference(db,scope,{now});
+   if(!enquiry||enquiry.reference!==scope.consentReference)return null;
+   return Math.min(now+60000,enquiry.expiresAt);
+  }
+  if(row.reviewStatus!=='approved'||row.declaredStatus!=='yes'||row.destination!==scope.destination||
      row.mobile!==scope.destination||row.consentStatus==='denied'||row.dndStatus==='blocked'||
      Number(row.optedOut)!==0||Number(row.erased)!==0)return null;
   const captured=Date.parse(row.capturedAt);

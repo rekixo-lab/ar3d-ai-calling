@@ -489,7 +489,8 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
   // The telecom access provider separately enforces its network preference
   // scrubbing on the approved numbering route.
   let consentUntil=null,localDndUntil=null;
-  const scope=commercial&&dnd?{tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference}:null;
+  const scope=commercial&&dnd?{tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,
+   consentReference:dnd.consentReference,communicationType:config.communicationType}:null;
   const refreshPermission=async()=>{
    if(!commercial)return true;
    if(!scope)return false;
