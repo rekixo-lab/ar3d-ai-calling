@@ -3174,11 +3174,14 @@ async function callingAdminPanel(main,client=null){
      actions.append(approve,reject);item.append(actions);queueData.append(item);
     }
    }
-   if(data.items.length)queueData.append(title('Legacy evidence references (not approval-ready)','h3'),
-    table(['Customer','Purpose','Reference','Captured','Lead status'],
-     data.items.map(row=>[row.leadName||row.leadId.slice(0,8),row.purpose,
-      row.reference,row.capturedAt,
-      row.optedOut?'Do Not Call':row.consentStatus+' / '+row.dndStatus])));
+   if(data.items.length){
+    queueData.append(title('Legacy evidence references (not approval-ready)','h3'),
+     node('p',{class:'note',text:'These older records are retained for audit only. They do not bind the evidence to the current mobile number or contain all required purpose, consent type and channel details. They cannot be auto-converted or approved. Ask the client to submit a new consent claim for the current number with its evidence reference and capture date/time. Legacy records never authorize calls.'}),
+     table(['Customer','Purpose','Reference','Captured','Lead status'],
+      data.items.map(row=>[row.leadName||row.leadId.slice(0,8),row.purpose,
+       row.reference,row.capturedAt,
+       row.optedOut?'Do Not Call':row.consentStatus+' / '+row.dndStatus])));
+   }
    prevQueue.disabled=queueOffset===0;
    nextQueue.disabled=queueOffset+Math.max(data.items.length,(data.claims||[]).length)>=Math.max(data.total||0,data.claimsTotal||0);
   }catch(err){
