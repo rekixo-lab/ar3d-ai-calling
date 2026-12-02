@@ -73,7 +73,7 @@ test('Rejects foreign tenant access, invalid filters and oversized selection wit
 test('large import chunks commit atomically and campaign replay is duplicate-safe',async()=>{
  const f=fixture();try{
   const rows=Array.from({length:250},(_,i)=>'Buyer '+i+','+String(9100000000+i));
-  const csv='Name,Mobile\n'+rows.join('\n'),payload={tenantId:tid,csv,campaign:{name:'Bulk import',language:'hi',requestId:crypto.randomUUID()}};
+  const csv='Name,Mobile,Lead Source,Consent Declared\n'+rows.map(row=>row+',Website,Unknown').join('\n'),payload={tenantId:tid,csv,campaign:{name:'Bulk import',language:'hi',requestId:crypto.randomUUID()}};
   const req=()=>new Request('https://app.example.invalid/v1/human/import/commit',{method:'POST',headers:{Origin:'https://app.example.invalid','Content-Type':'application/json'},body:JSON.stringify(payload)});
   const first=await handleCrmRequest(req(),f.env,client);assert.equal(first.status,201,await first.clone().text());const a=await first.json();
   assert.equal(a.inserted,250);assert.equal(a.campaignCustomers,250);
