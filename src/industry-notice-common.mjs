@@ -17,10 +17,10 @@ export const iso=n=>new Date(n).toISOString();
 export const contractFor=id=>INDUSTRY_NOTICE_CONTRACTS.find(x=>x.templateId===id)||null;
 export const noticeJob=(db,tid,id)=>db.prepare('SELECT * FROM industry_notice_jobs WHERE tenant_id=? AND id=?').bind(tid,id).first();
 export const noticeEligibility="EXISTS(SELECT 1 FROM leads l WHERE l.tenant_id=industry_notice_jobs.tenant_id AND l.id=industry_notice_jobs.lead_id AND l.mobile_e164=industry_notice_jobs.destination AND l.updated_at=industry_notice_jobs.lead_updated_at AND l.consent_status<>'denied' AND l.dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)))";
-// Explicit provider authorization for carrier text-to-speech and this purpose.
-// Neither approval nor identity is inferred from a pilot or an import.
+// Explicit carrier-route authorization for this notice purpose. AR3D's own CRM and
+// suppression databases govern consent and STOP; neither is inferred from a pilot or import.
 export function noticeDeliveryAvailable(env,j){
- if(typeof env?.CALLING_CONSENT_SERVICE?.fetch!=='function'||typeof env?.CALLING_DND_SERVICE?.fetch!=='function')return false;
+ if(typeof env?.CONTROL_DB?.prepare!=='function'||typeof env?.CRM_DB?.prepare!=='function')return false;
  const approved=env.AR3D_NOTICE_CARRIER_APPROVAL_REFERENCE;
  if(!reference(approved,10)||j.provider_ref!==approved)return false;
  if(j.delivery_mode==='general')return j.private_speech_ref===null;
