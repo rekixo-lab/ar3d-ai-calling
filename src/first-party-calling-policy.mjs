@@ -71,6 +71,25 @@ export async function firstPartyDndExpiry(controlDb,crmDb,scope,{now=Date.now(),
  }catch{return null}
 }
 
+export async function firstPartyNumberSuppressionExpiry(controlDb,crmDb,tenantId,destination,{now=Date.now()}={}){
+ if(!controlDb?.prepare||!crmDb?.prepare||!uuid(tenantId)||!mobile(destination)||
+    !Number.isSafeInteger(now)||now<0)return null;
+ try{
+  const globalBlock=await controlDb.prepare('SELECT 1 AS blocked FROM global_call_suppressions WHERE mobile_e164=? LIMIT 1')
+   .bind(destination).first();
+  if(globalBlock)return null;
+  const local=await crmDb.prepare(`SELECT l.mobile_e164 AS mobile,l.consent_status AS consentStatus,l.dnd_status AS dndStatus,
+    EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AS optedOut,
+    EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id
+      AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)) AS erased
+   FROM leads l WHERE l.tenant_id=? AND l.mobile_e164=? LIMIT 1`)
+   .bind(tenantId,destination).first();
+  if(local&&(local.mobile!==destination||local.consentStatus==='denied'||local.dndStatus==='blocked'||
+     Number(local.optedOut)!==0||Number(local.erased)!==0))return null;
+  return now+60000;
+ }catch{return null}
+}
+
 export async function firstPartyCallingPermission(controlDb,crmDb,scope,{now=Date.now()}={}){
  const consentUntil=await firstPartyConsentExpiry(crmDb,scope,{now});
  if(consentUntil===null)return {allowed:false,reason:'first_party_consent_not_verified'};
