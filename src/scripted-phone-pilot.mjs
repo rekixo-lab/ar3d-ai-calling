@@ -421,7 +421,7 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
    if(!commercial)return true;
    if(!scope)return false;
    consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
-   localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock()});
+   localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock(),localVerified:true});
    carrierDndUntil=localDndUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
    return Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&
     Math.min(consentUntil,localDndUntil,carrierDndUntil)>clock();
