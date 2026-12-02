@@ -161,18 +161,16 @@ export function getCredentials(input) {
     account: String(input.CLOUDFLARE_ACCOUNT_ID || ''),
     control: String(input.CONTROL_DB_ID || ''),
     crm: String(input.CRM_DB_ID || ''),
-    caller: String(input.AR3D_PLIVO_CALLER_NUMBER || ''),
   };
   if (credentials.token.length < 20 || !accountPattern.test(credentials.account) ||
       !databasePattern.test(credentials.control) || !databasePattern.test(credentials.crm) ||
-      credentials.control.toLowerCase() === credentials.crm.toLowerCase() ||
-      !/^\+9180\d{8}$/.test(credentials.caller)) {
-    throw Error('Missing/invalid Cloudflare credentials or verified 080 internal caller ID. Set AR3D_PLIVO_CALLER_NUMBER to +9180 followed by the 8-digit landline number.');
+      credentials.control.toLowerCase() === credentials.crm.toLowerCase()) {
+    throw Error('Missing/invalid Cloudflare environment secrets. Account ID: 32 hex; D1 IDs: two distinct UUIDs.');
   }
   return credentials;
 }
 
-export function makeMainConfig(template, credentials) {
+export function makeMainConfig(template, credentials, internalCaller=template?.vars?.AR3D_PLIVO_CALLER_NUMBER) {
   // Lock this Worker to its one explicitly approved custom hostname only.
   // Never accept wildcard routes or another AR3D project's hostname.
   const domainRoutes = template?.routes;
@@ -187,9 +185,10 @@ export function makeMainConfig(template, credentials) {
   // This does not supply carrier, funding or recipient authorization.
   // The shared persistent emergency pause remains effective.
   // Reject any other variable before a remote write.
-  const onlyApprovedCaller = template?.vars &&
+  const verified080InternalCaller = typeof internalCaller==='string'&&/^\+9180\d{8}$/.test(internalCaller);
+  const onlyApprovedCaller = template?.vars && verified080InternalCaller &&
     Object.keys(template.vars).length === 2 &&
-    template.vars.AR3D_PLIVO_CALLER_NUMBER === credentials.caller &&
+    template.vars.AR3D_PLIVO_CALLER_NUMBER === internalCaller &&
     template.vars.AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED === 'enabled';
   // Reuse the existing minute schedule. WhatsApp runs through one dedicated
   // queue consumer, keeping its D1 budget separate without another cron slot.
@@ -864,10 +863,10 @@ export function checkColumns(columns, binding, tableName, allowMissing=[]) {
   if (missing.length) throw Error(D1_NAME[binding] + '.' + tableName + ' missing columns: ' + missing.join(', ') + '; existing columns: ' + columns.join(', '));
 }
 
-export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, template }) {
+export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, template, internalCaller=template?.vars?.AR3D_PLIVO_CALLER_NUMBER }) {
   if (!['preflight','fresh','ready'].includes(mode)) throw Error('Choose preflight, fresh or ready.');
   // Fail closed on unexpected Wrangler routing or database identity BEFORE all API calls.
-  const config = makeMainConfig(template, credentials);
+  const config = makeMainConfig(template, credentials, internalCaller);
   const base = 'https://api.cloudflare.com/client/v4/accounts/' + credentials.account + '/d1/database/';
   const headers = { Authorization: 'Bearer ' + credentials.token, 'Content-Type': 'application/json' };
   async function call(url, options = {}) {
@@ -1225,8 +1224,11 @@ async function run() {
   const mode = process.argv[2] || 'preflight';
   const credentials = getCredentials(process.env);
   const template = JSON.parse(readFileSync('wrangler.example.jsonc', 'utf8'));
-  template.vars.AR3D_PLIVO_CALLER_NUMBER=credentials.caller;
-  const { config, modes, pendingRelease } = await inspectCloudflare({ credentials, mode, template });
+  const internalCaller=String(process.env.AR3D_PLIVO_CALLER_NUMBER||'');
+  if(!/^\+9180\d{8}$/.test(internalCaller))
+    throw Error('Production internal pilot requires the verified 080 caller in AR3D_PLIVO_CALLER_NUMBER (+9180 plus 8 digits).');
+  template.vars.AR3D_PLIVO_CALLER_NUMBER=internalCaller;
+  const { config, modes, pendingRelease } = await inspectCloudflare({ credentials, mode, template, internalCaller });
   const privateServices=configuredPrivateServices(config.services||[],process.env);
   if(privateServices.length)config.services=privateServices;
   const state = verifiedSchemaState(modes);
