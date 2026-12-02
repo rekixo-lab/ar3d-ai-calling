@@ -44,7 +44,7 @@ const clearance=(x,overrides={})=>({tenantId:tid,leadId:x.leadId,baseRevision:x.
 async function review(f,id,data,user=admin,time=now){
  if(data.decision==='cleared'){
   const row=f.r.db.prepare('SELECT mobile_e164 FROM leads WHERE tenant_id=? AND id=?').get(tid,data.leadId);
-  if(row&&!f.r.db.prepare("SELECT 1 FROM lead_consent_claims WHERE tenant_id=? AND lead_id=? AND purpose_code='school_admission' AND review_status='approved'").get(tid,data.leadId)){
+  if(row&&!f.r.db.prepare("SELECT 1 FROM lead_consent_claims WHERE tenant_id=? AND lead_id=? AND destination=? AND purpose_code='school_admission' AND review_status='approved'").get(tid,data.leadId,row.mobile_e164)){
    const captured=new Date(time-3600000).toISOString(),reviewed=new Date(time).toISOString();
    f.r.db.prepare(`INSERT INTO lead_consent_claims
     (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
