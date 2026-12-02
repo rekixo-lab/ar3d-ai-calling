@@ -1,7 +1,7 @@
 // Private industry/GST adapters to operator-pinned normalized upstream
 // authorities. They do not mint IRNs, accept client evidence, or auto-retry
 // statutory submission. The main Worker still independently verifies proofs.
-import {authorityConfig} from './private-authority-relay.mjs';
+import {authorityConfig} from './private-authority-config.mjs';
 import {registryNames,readRegistryRows} from './private-secret-registry.mjs';
 import {createIndustryNoticeRecordIssuer,createIndustryNoticeIdentityIssuer} from './industry-notice-issuers.mjs';
 import {readBoundedBytes} from './scripted-speech.mjs';
