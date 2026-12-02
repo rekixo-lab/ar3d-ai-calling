@@ -138,7 +138,7 @@ test('CSV stores source and pending consent claims; Do Not Call imports create p
   assert.equal(source.lead_source_detail,'Website');assert.equal(source.lead_source_reference,'web-lead-001');
   assert.equal(source.enquiry_at,'2026-11-30');assert.equal(source.consent_status,'unknown');assert.equal(source.dnd_status,'unknown');
   const opted=f.r.db.prepare("SELECT consent_status,dnd_status FROM leads WHERE tenant_id=? AND mobile_e164='+919000000009'").get(tid);
-  assert.deepEqual(opted,{consent_status:'denied',dnd_status:'blocked'});
+  assert.deepEqual({...opted},{consent_status:'denied',dnd_status:'blocked'});
   assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM lead_opt_out_events WHERE tenant_id=? AND source='customer_request'").get(tid).n,1);
  }finally{f.close()}
 });
