@@ -26,7 +26,7 @@ export function fixture(){
  c.db.prepare('INSERT INTO human_sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)').run(admin.token_hash,admin.id,at,now+86400000);
  c.db.prepare('INSERT INTO human_mfa_settings(user_id,secret_ciphertext,secret_iv,enabled_at,created_at,updated_at) VALUES(?,?,?,?,?,?)').run(admin.id,'c'.repeat(72),'i'.repeat(24),at,at,at);
  for(const u of ['client','viewer'])c.db.prepare('INSERT INTO tenant_memberships(tenant_id,user_id,role,created_at) VALUES(?,?,?,?)').run(tid,u,u==='client'?'client_admin':'viewer',at);
- r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,'Fictional buyer','+919000000001','excel',?,?)").run(tid,lead,at,at);
+ r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,enquiry_at,created_at,updated_at) VALUES(?,?,'Fictional buyer','+919000000001','excel',?,?,?)").run(tid,lead,at,at,at);
  r.db.prepare("INSERT INTO call_campaign_drafts(tenant_id,id,name,language_mode,purpose,status,created_by,created_at,updated_at) VALUES(?,?,'Survey','hi','property_information','draft','client',?,?)").run(tid,cid,at,at);
  r.db.prepare('INSERT INTO call_campaign_candidates VALUES(?,?,?,?)').run(tid,cid,lead,at);
  const env={CONTROL_DB:c.wrap,CRM_DB:r.wrap,CALLING_CONSENT_SERVICE:{async fetch(req){const x=await req.json();return Response.json({version:1,audience:'ar3d_calling_consent',tenantId:x.tenantId,leadId:x.leadId,destination:x.destination,purpose:x.purpose,consentReference:x.consentReference,nonce:x.nonce,decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:now-1000,expiresAt:Date.now()+30000});}},CALLING_DND_SERVICE:{async fetch(req){
@@ -40,9 +40,10 @@ function request(action,data,method='POST'){
 }
 export const route=(f,action,data,user=client,method='POST')=>handleScriptedCallingRequest(request(action,data,method),f.env,user,{now});
 export function seedFirstPartyConsent(f,{leadId=lead,destination=null,purpose='property_information',reference='consent-ref',
- capturedAt=new Date(now-3600000).toISOString(),expiresAt=until,submittedAt=at,reviewedAt=at,consentType='explicit'}={}){
+ capturedAt=new Date(now-3600000).toISOString(),enquiryAt=null,expiresAt=until,submittedAt=at,reviewedAt=at,consentType='explicit'}={}){
  const current=destination||f.r.db.prepare('SELECT mobile_e164 FROM leads WHERE tenant_id=? AND id=?').get(tid,leadId)?.mobile_e164;
  if(!current)throw Error('synthetic consent fixture lead missing');
+ f.r.db.prepare('UPDATE leads SET enquiry_at=? WHERE tenant_id=? AND id=?').run(enquiryAt??capturedAt,tid,leadId);
  f.r.db.prepare(`INSERT INTO lead_consent_claims
   (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
    expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
@@ -57,8 +58,6 @@ export function configureScriptedCampaign(f){
   AR3D_PLIVO_CALLER_NUMBER:'+918000000000',AR3D_PLIVO_RECORDING_AUTH:'confirmed',
   AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER:'+911401234567',
   AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE:'synthetic-promotional-approval',
-  AR3D_PLIVO_SERVICE_CALLER_NUMBER:'+911601234567',AR3D_PLIVO_SERVICE_CALLER_SERIES:'1601',
-  AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE:'synthetic-1601-approval',
   AR3D_PLIVO_BFSI_CALLER_NUMBER:'+911600123456',
   AR3D_PLIVO_BFSI_CALLER_APPROVAL_REFERENCE:'synthetic-1600-approval',
   AR3D_PLIVO_BFSI_REGULATOR_LICENSE:'synthetic-regulator-license',
@@ -79,6 +78,7 @@ export async function setup(f){
  configureScriptedCampaign(f);
  let r=await route(f,'policy',{tenantId:tid,enabled:true,approvalReference:'provider-approval-ref',expiresAt:until,dailyLimit:10,maxSeconds:180},admin);assert.equal(r.status,200,await r.text());
  const capturedAt=new Date(now-3600000).toISOString();
+ f.r.db.prepare('UPDATE leads SET enquiry_at=? WHERE tenant_id=? AND id=?').run(capturedAt,tid,lead);
  f.r.db.prepare(`INSERT INTO lead_consent_claims
   (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
    expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)

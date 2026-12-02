@@ -7,7 +7,7 @@ const leadId='33333333-3333-4333-8333-333333333333';
 const destination='+919876543210';
 const scope={tenantId,leadId,destination,purpose:'property_information',consentReference:'consent-ref-001'};
 const now=Date.parse('2026-12-01T10:00:00.000Z');
-const claim=(overrides={})=>({capturedAt:new Date(now-60000).toISOString(),expiresAt:null,consentType:'explicit',purpose:scope.purpose,
+const claim=(overrides={})=>({capturedAt:new Date(now-60000).toISOString(),enquiryAt:new Date(now-60000).toISOString(),expiresAt:null,consentType:'explicit',purpose:scope.purpose,
  reviewStatus:'approved',declaredStatus:'yes',destination,mobile:destination,
  consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0,...overrides});
 function crm({consent=claim(),local={mobile:destination,consentStatus:'unknown',dndStatus:'unknown',optedOut:0,erased:0}}={}){
@@ -41,6 +41,14 @@ test('first-party Consent API allows only reviewed, purpose-bound, current-numbe
  assert.equal(await firstPartyConsentExpiry(crm({consent:claim({erased:1})}),scope,{now}),null);
  assert.equal(await firstPartyConsentExpiry(crm({consent:claim({consentStatus:'denied'})}),scope,{now}),null);
  assert.equal(await firstPartyConsentExpiry(crm({consent:claim({newerNo:true})}),scope,{now}),null);
+ assert.equal(await firstPartyConsentExpiry(crm({consent:claim({enquiryAt:new Date(now-8*86400000).toISOString()})}),scope,{now}),null,
+  'a written/digital enquiry older than seven days cannot authorize a follow-up');
+ assert.equal(await firstPartyConsentExpiry(crm({consent:claim({enquiryAt:null})}),scope,{now}),null,
+  'missing enquiry date cannot authorize an enquiry follow-up');
+ assert.equal(await firstPartyConsentExpiry(crm({consent:claim({capturedAt:new Date(now-8*86400000).toISOString()})}),scope,{now}),null,
+  'explicit consent for an ongoing purchase expires after seven days');
+ assert.equal(await firstPartyConsentExpiry(crm({consent:claim({consentType:'service'})}),scope,{now}),null,
+  'purchase-enquiry follow-up requires explicit consent');
 });
 
 test('first-party DND API checks tenant opt-out, erasure and platform-wide suppression',async()=>{
@@ -85,6 +93,7 @@ const fixtureDestination='+919000000001';
 function seedClaim(f,{id=randomUUID(),declared='yes',purposeCode='property_information',
  reference='signed-consent-reference',submitted=at,review='approved',consentType='explicit',expires=null}={}){
  const captured=new Date(now-3600000).toISOString();
+ f.r.db.prepare('UPDATE leads SET enquiry_at=? WHERE tenant_id=? AND id=?').run(captured,tid,lead);
  f.r.db.prepare(`INSERT INTO lead_consent_claims
   (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
    expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)

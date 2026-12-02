@@ -1,5 +1,6 @@
 import {currentSuperAdminMfa,mutationOriginAllowed} from './human-auth.mjs';
 import {resolveCrmDb,parseJsonBody} from './core.mjs';
+import {purchaseEnquiryConsentWindow} from './first-party-calling-policy.mjs';
 
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
 const json=(data,status=200)=>Response.json(data,{status,headers});
@@ -40,7 +41,7 @@ async function reviewClaim(req,env,user,claimId,now){
  if(!tenant)return fail('tenant unavailable',404);
  const db=resolveCrmDb(env,tenant),tid=tenant.tenant_id,at=new Date(now).toISOString();
  const claim=await db.prepare(`SELECT c.*,l.mobile_e164 AS currentMobile,l.consent_status AS consentStatus,
-   l.dnd_status AS dndStatus,
+   l.dnd_status AS dndStatus,l.enquiry_at AS enquiryAt,
    EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=c.tenant_id AND o.lead_id=c.lead_id) AS optedOut,
    EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=c.tenant_id
      AND (e.lead_id=c.lead_id OR e.mobile_e164=c.destination)) AS erased,
@@ -58,6 +59,8 @@ async function reviewClaim(req,env,user,claimId,now){
   if(claim.declared_status!=='yes'||claim.destination!==claim.currentMobile||claim.consentStatus==='denied'||
      claim.dndStatus==='blocked'||Number(claim.optedOut)!==0||Number(claim.erased)!==0||Number(claim.superseded)!==0||global||
      !Number.isFinite(captured)||captured<=0||captured>now||
+     !purchaseEnquiryConsentWindow({purpose:claim.purpose_code,enquiryAt:claim.enquiryAt,
+      capturedAt:claim.captured_at,consentType:claim.consent_type,now}).allowed||
      claim.expires_at!==null&&(!Number.isFinite(expires)||expires<=now)||
      ['inferred','service'].includes(claim.consent_type)&&claim.expires_at===null||
      !purpose(claim.purpose_code)||!reference(claim.evidence_reference))

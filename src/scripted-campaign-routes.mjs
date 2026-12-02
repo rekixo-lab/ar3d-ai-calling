@@ -24,6 +24,7 @@ const targetColumns=`CASE WHEN j.destination IS NOT NULL THEN substr(j.destinati
 const reference=v=>typeof v==='string'&&v.trim().length>=4&&v.length<=160&&!/[\u0000-\u001f]/.test(v);
 // Company approval and clearances may last up to one year; review can revoke earlier.
 const expiry=(v,now)=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v)&&Date.parse(v)>now&&Date.parse(v)<=now+366*86400000;
+const customerClearanceExpiry=(v,now)=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v)&&Date.parse(v)>now&&Date.parse(v)<=now+7*86400000;
 async function body(req){
  if(!req.body||!req.headers.get('content-type')?.startsWith('application/json'))throw Error('invalid JSON');
  let raw='',size=0;const reader=req.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
@@ -97,7 +98,7 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
    if(!await freshAdmin(env,user,now))return fail('current_super_admin_mfa_required',403);
    if(url.search||Object.keys(d).length!==1||!Object.hasOwn(d,'reference')||
       !validCallingActivationReference(d.reference))return fail('invalid_activation');
-   if(!await approvedCampaignPhone(env))return fail('scripted_campaign_setup_required',409);
+   if(!await approvedCampaignPhone(env,{communicationType:'service'}))return fail('scripted_campaign_setup_required',409);
    const control=await env.CONTROL_DB.prepare('SELECT enabled,revision FROM provider_manual_funding_control WHERE id=1').first();
    if(control?.enabled!==1){
     const enabled=await setManualFundingEnabled(env.CONTROL_DB,{enabled:true,expectedRevision:control?.revision??0},user.id,now);
@@ -178,7 +179,7 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
   if(action==='clearances'){
    if(Object.keys(d).some(k=>!['tenantId','leadIds','purpose','dndReference','expiresAt'].includes(k))||
     !Array.isArray(d.leadIds)||d.leadIds.length<1||d.leadIds.length>200||d.leadIds.some(x=>!UUID.test(x))||new Set(d.leadIds).size!==d.leadIds.length||
-    !['property_information','site_visit'].includes(d.purpose)||!reference(d.dndReference)||!expiry(d.expiresAt,now))return fail('invalid_clearance');
+    !['property_information','site_visit'].includes(d.purpose)||!reference(d.dndReference)||!customerClearanceExpiry(d.expiresAt,now))return fail('invalid_clearance');
    const consentRows=await db.prepare(`SELECT c.lead_id AS leadId,c.evidence_reference AS consentReference
     FROM lead_consent_claims c JOIN leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id
     WHERE c.tenant_id=? AND c.lead_id IN(SELECT value FROM json_each(?)) AND c.destination=l.mobile_e164
