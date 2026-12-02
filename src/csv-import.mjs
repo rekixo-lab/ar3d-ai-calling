@@ -90,9 +90,12 @@ function parseVisitDate(raw,line){
 function parseDateTime(raw,line,label,{endOfDay=false}={}){
   if(!raw)return null;
   if(/^\d{4}-\d{2}-\d{2}$/.test(raw)){
-    const value=raw+(endOfDay?'T23:59:59.999Z':'T00:00:00.000Z');
+    // Date-only customer evidence is India-local, not UTC. Expiry dates
+    // remain valid through the end of that local calendar day.
+    const value=raw+(endOfDay?'T23:59:59.999+05:30':'T00:00:00.000+05:30');
     const date=new Date(value);
-    if(!Number.isFinite(date.getTime())||date.toISOString()!==value)
+    if(!Number.isFinite(date.getTime())||
+       new Date(date.getTime()+330*60000).toISOString().slice(0,10)!==raw)
       throw Error('CSV row '+line+': invalid '+label);
     return date.toISOString();
   }
