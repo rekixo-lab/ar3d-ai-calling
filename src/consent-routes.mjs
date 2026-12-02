@@ -9,7 +9,7 @@ const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Re
 const json=(data,status=200)=>Response.json(data,{status,headers});
 const fail=(error,status=400)=>json({error},status);
 const sources=['website_form','signed_form','in_person','other'];
-const purposes=['property_information','site_visit'];
+const purposeCode=value=>typeof value==='string'&&/^[a-z][a-z0-9_]{2,63}$/.test(value);
 const reviewQueuePath='/v1/human/consent-review-queue';
 const paths=/^\/v1\/human\/leads\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(consent-evidence|consent-claims|call-readiness)$/i;
 
@@ -33,7 +33,8 @@ function validateIntake(body){
   if(Object.keys(body).some(k=>!['tenantId','source','purpose','reference','capturedAt'].includes(k)))
     throw Error('invalid evidence field');
   if(!sources.includes(body.source))throw Error('invalid evidence source');
-  if(!purposes.includes(body.purpose))throw Error('invalid evidence purpose');
+  const purpose=typeof body.purpose==='string'?body.purpose.trim().toLowerCase().replace(/[\s-]+/g,'_'):'';
+  if(!purposeCode(purpose))throw Error('invalid evidence purpose');
   if(typeof body.reference!=='string'||body.reference.trim().length<4||
      body.reference.trim().length>160||/[\u0000-\u001f]/u.test(body.reference))
     throw Error('invalid evidence reference');
@@ -43,7 +44,7 @@ function validateIntake(body){
     throw Error('invalid evidence timestamp');
   const capturedAt=new Date(body.capturedAt).toISOString();
   if(Date.parse(capturedAt)>Date.now()+60000)throw Error('evidence timestamp cannot be in the future');
-  return {source:body.source,purpose:body.purpose,reference:body.reference.trim(),capturedAt};
+  return {source:body.source,purpose,reference:body.reference.trim(),capturedAt};
 }
 
 // Tenant-admin-only pre-KYC evidence queue. No mutation, DND lookup, lead
@@ -81,7 +82,7 @@ async function pendingEvidenceQueue(req,env,user,url){
  const purpose=url.searchParams.get('purpose')||'all';
  const rawLimit=url.searchParams.get('limit')||'25';
  const rawOffset=url.searchParams.get('offset')||'0';
- if(!['all',...purposes].includes(purpose)||!/^\d{1,3}$/.test(rawLimit)||
+ if(!(purpose==='all'||purposeCode(purpose))||!/^\d{1,3}$/.test(rawLimit)||
     !/^\d{1,5}$/.test(rawOffset))return fail('invalid review queue pagination or purpose',400);
  const limit=Number(rawLimit),offset=Number(rawOffset);
  if(limit<1||limit>100||offset>10000)
