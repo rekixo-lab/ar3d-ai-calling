@@ -19,7 +19,7 @@ export async function behaviorDispatchReadiness(baseEnv,{now=Date.now()}={}){
   if(typeof baseEnv?.CALLING_CONSENT_SERVICE?.fetch!=='function')return blocked('consent_authority_service_required');
   if(typeof baseEnv?.CALLING_DND_SERVICE?.fetch!=='function')return blocked('suppression_service_required');
   if(!enabled(baseEnv))return blocked('custom_call_configuration_required');
-  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env);
+  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env,{communicationType:env.AR3D_AI_BEHAVIOR_COMMUNICATION_TYPE||'promotional'});
   if(!config)return blocked('carrier_approval_required');
   if(!fundedDispatchApproved(env))return blocked('funding_setup_required');
   if(!automaticMinuteSettlementApproved(env))return blocked('settlement_setup_required');
