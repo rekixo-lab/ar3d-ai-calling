@@ -118,10 +118,15 @@ function approvedCommercialCaller(env,communicationType){
    {caller,communicationType,callerApprovalReference}:null;
  }
  if(communicationType==='service'){
-  const caller=env.AR3D_PLIVO_SERVICE_CALLER_NUMBER,callerApprovalReference=env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
-  if(env.AR3D_PLIVO_SERVICE_CALLER_SERIES!=='1601'||!/^\+911601\d{6}$/.test(caller||'')||
-     !validApprovalReference(callerApprovalReference))return null;
-  return {caller,communicationType,callerApprovalReference,serviceCallerSeries:'1601'};
+  const caller=env.AR3D_PLIVO_SERVICE_CALLER_NUMBER,callerApprovalReference=env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE,
+   series=env.AR3D_PLIVO_SERVICE_CALLER_SERIES;
+  // Plivo India also supports its allocated 080 landline route for strictly
+  // non-promotional service/transactional calls. 080 must never pass the
+  // promotional route; written Plivo route approval is still mandatory.
+  const valid1601=series==='1601'&&/^\+911601\d{6}$/.test(caller||'');
+  const valid080=series==='080'&&/^\+9180\d{8}$/.test(caller||'');
+  if((!valid1601&&!valid080)||!validApprovalReference(callerApprovalReference))return null;
+  return {caller,communicationType,callerApprovalReference,serviceCallerSeries:series};
  }
  if(communicationType==='bfsi_service'){
   const caller=env.AR3D_PLIVO_BFSI_CALLER_NUMBER,callerApprovalReference=env.AR3D_PLIVO_BFSI_CALLER_APPROVAL_REFERENCE,
@@ -155,7 +160,8 @@ function commercialCallerApproved(config){
  if(config?.communicationType==='promotional')
   return /^\+91140\d{7}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference);
  if(config?.communicationType==='service')
-  return config.serviceCallerSeries==='1601'&&/^\+911601\d{6}$/.test(config.caller||'')&&
+  return (config.serviceCallerSeries==='1601'&&/^\+911601\d{6}$/.test(config.caller||'')||
+    config.serviceCallerSeries==='080'&&/^\+9180\d{8}$/.test(config.caller||''))&&
    validApprovalReference(config.callerApprovalReference);
  if(config?.communicationType==='bfsi_service')
   return /^\+911600\d{6}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference)&&
@@ -165,7 +171,7 @@ function commercialCallerApproved(config){
 
 function commercialCommunicationTypeForCaller(caller){
  if(/^\+91140\d{7}$/.test(caller||''))return 'promotional';
- if(/^\+911601\d{6}$/.test(caller||''))return 'service';
+ if(/^\+911601\d{6}$/.test(caller||'')||/^\+9180\d{8}$/.test(caller||''))return 'service';
  if(/^\+911600\d{6}$/.test(caller||''))return 'bfsi_service';
  return null;
 }
