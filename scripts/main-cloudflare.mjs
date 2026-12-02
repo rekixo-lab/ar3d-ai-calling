@@ -1207,10 +1207,6 @@ export function configuredPrivateServices(existing=[],env={}) {
     }
     services.push({binding,service});
   };
-  if(env.AR3D_CONSENT_BINDING_READY==='true')
-    add('CALLING_CONSENT_SERVICE','ar3d-calling-consent');
-  if(env.AR3D_DND_BINDING_READY==='true')
-    add('CALLING_DND_SERVICE','ar3d-calling-dnd');
   if(env.AR3D_NOTICE_BINDINGS_READY==='true'){
     add('INDUSTRY_NOTICE_RECORD_SERVICE','ar3d-calling-notice-record');
     add('INDUSTRY_NOTICE_IDENTITY_SERVICE','ar3d-calling-notice-identity');
