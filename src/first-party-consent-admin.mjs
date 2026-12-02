@@ -64,12 +64,15 @@ async function reviewClaim(req,env,user,claimId,now){
     return fail('consent evidence is incomplete, expired, withdrawn, suppressed or does not match the current customer number',409);
  }
  const next=d.decision==='approve'?'approved':'rejected';
+ // Recheck MFA immediately before the durable decision. Audit only a review
+ // that actually changed the pending claim, even if another reviewer won a race.
+ if(!await requireAdmin(env,user,now))return fail('current Super Admin MFA session required',403);
  const result=await db.batch([
   db.prepare(`UPDATE lead_consent_claims SET review_status=?,reviewed_by=?,reviewed_at=?,review_reason=?
    WHERE tenant_id=? AND id=? AND review_status='pending'`)
    .bind(next,user.id,at,d.decision==='reject'?reason.trim():null,tid,claimId),
   db.prepare(`INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at)
-   VALUES(?,?,'human:'||?,?,?,?)`)
+   SELECT ?,?,'human:'||?,?,?,? WHERE changes()=1`)
    .bind(tid,crypto.randomUUID(),user.id,d.decision==='approve'?'consent_claim.approved':'consent_claim.rejected',claimId,at)
  ]);
  if(Number(result[0]?.meta?.changes||0)!==1)return fail('consent claim changed; refresh the review queue',409);
@@ -92,6 +95,7 @@ async function globalDnd(req,env,user,now){
  if(!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).some(k=>!['mobile','reason'].includes(k))||
     !mobile(d.mobile)||d.reason!==undefined&&(typeof d.reason!=='string'||d.reason.length>500||/[\u0000-\u001f]/u.test(d.reason)))
   return fail('invalid global suppression request');
+ if(!await requireAdmin(env,user,now))return fail('current Super Admin MFA session required',403);
  const at=new Date(now).toISOString();
  const result=await env.CONTROL_DB.prepare(`INSERT OR IGNORE INTO global_call_suppressions
   (mobile_e164,source,reason,actor,created_at) VALUES(?,'operator_action',?,?,?)`)
