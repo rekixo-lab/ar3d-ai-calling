@@ -687,7 +687,7 @@ try{
  const activationStatus=activation.getByRole('status');
  await activationStatus.waitFor();
  const activationMessage=(await activationStatus.innerText()).trim();
- const activationMatch=activationMessage.match(/^Calling enabled for (\\d+) client compan(?:y|ies)\\./);
+ const activationMatch=activationMessage.match(/^Calling enabled for (\d+) client compan(?:y|ies)\./);
  assert.ok(activationMatch,'Client activation did not complete successfully: '+activationMessage);
  const enabledCount=Number(activationMatch[1]);
  assert.ok(Number.isSafeInteger(enabledCount)&&enabledCount>=0&&enabledCount<=clientCount);
