@@ -115,22 +115,22 @@ function validApprovalReference(value){
 }
 function approvedCommercialCaller(env,communicationType){
  if(communicationType==='promotional'){
-  const caller=env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER,approvalReference=env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE;
-  return /^\+91140\d{7}$/.test(caller||'')&&validApprovalReference(approvalReference)?
-   {caller,communicationType,approvalReference}:null;
+  const caller=env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER,callerApprovalReference=env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE;
+  return /^\+91140\d{7}$/.test(caller||'')&&validApprovalReference(callerApprovalReference)?
+   {caller,communicationType,callerApprovalReference}:null;
  }
  if(communicationType==='service'){
-  const caller=env.AR3D_PLIVO_SERVICE_CALLER_NUMBER,approvalReference=env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
-  if(env.AR3D_PLIVO_SERVICE_CALLER_SERIES!=='landline'||!/^\+91[1-9]\d{9}$/.test(caller||'')||
-     /^\+91140|^\+91160/.test(caller||'')||!validApprovalReference(approvalReference))return null;
-  return {caller,communicationType,approvalReference,serviceCallerSeries:'landline'};
+  const caller=env.AR3D_PLIVO_SERVICE_CALLER_NUMBER,callerApprovalReference=env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
+  if(env.AR3D_PLIVO_SERVICE_CALLER_SERIES!=='1601'||!/^\+911601\d{6}$/.test(caller||'')||
+     !validApprovalReference(callerApprovalReference))return null;
+  return {caller,communicationType,callerApprovalReference,serviceCallerSeries:'1601'};
  }
  if(communicationType==='bfsi_service'){
-  const caller=env.AR3D_PLIVO_BFSI_CALLER_NUMBER,approvalReference=env.AR3D_PLIVO_BFSI_CALLER_APPROVAL_REFERENCE,
+  const caller=env.AR3D_PLIVO_BFSI_CALLER_NUMBER,callerApprovalReference=env.AR3D_PLIVO_BFSI_CALLER_APPROVAL_REFERENCE,
    regulatorLicense=env.AR3D_PLIVO_BFSI_REGULATOR_LICENSE;
-  if(!/^\+91160\d{7}$/.test(caller||'')||!validApprovalReference(approvalReference)||
+  if(!/^\+911600\d{6}$/.test(caller||'')||!validApprovalReference(callerApprovalReference)||
      !validApprovalReference(regulatorLicense))return null;
-  return {caller,communicationType,approvalReference,regulatorLicense};
+  return {caller,communicationType,callerApprovalReference,regulatorLicense};
  }
  return null;
 }
@@ -138,14 +138,11 @@ export async function approvedCampaignPhone(env,{communicationType='promotional'
  if(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||typeof env.CALLING_CONSENT_SERVICE?.fetch!=='function'||typeof env.CALLING_DND_SERVICE?.fetch!=='function')return null;
  const internal=configuration(env),selected=approvedCommercialCaller(env,communicationType);
  if(!internal||!selected)return null;
- // Promotional voice uses the 140 series; service/transactional and regulated
- // BFSI calls require their separately approved caller route. Never reuse the
- // legacy 080 caller for promotions.
+ // The separately verified internal pilot keeps its existing caller. A
+ // commercial call must use the separately allocated and approved route.
  const phone=phoneConfiguration(env,selected.caller);
  if(!phone)return null;
  const config={...phone,destination:internal.destination,tenant:internal.tenant,lead:internal.lead,...selected};
- // Campaign speech changes require separate operator review of disclosure
- // and the selected engine's signed-ended internal acceptance evidence.
  const engine='sarvam';
  if(!sarvamConfigured(env)||env.AR3D_CAMPAIGN_SARVAM_DISCLOSURE!=='approved')return null;
  const verified=await env.CONTROL_DB.prepare(`SELECT p.id,t.display_name AS companyName FROM scripted_phone_pilots p
@@ -153,17 +150,17 @@ export async function approvedCampaignPhone(env,{communicationType='promotional'
    WHERE p.job_id IS NULL AND p.phase='completed' AND p.hangup_at IS NOT NULL AND p.provider_account_id=?
    AND p.caller=? AND p.destination=? AND p.tenant_id=? AND p.lead_id=?
    AND CASE WHEN json_valid(p.survey_json) THEN json_extract(p.survey_json,'$.phoneMeta.engine')=? AND json_extract(p.survey_json,'$.phoneMeta.channel') IS NULL ELSE 0 END LIMIT 1`)
-  .bind(config.authId,config.caller,config.destination,config.tenant,config.lead,engine).first();
+  .bind(internal.authId,internal.caller,internal.destination,internal.tenant,internal.lead,engine).first();
  return verified?{...config,engine,companyName:verified.companyName}:null;
 }
 function commercialCallerApproved(config){
  if(config?.communicationType==='promotional')
   return /^\+91140\d{7}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference);
  if(config?.communicationType==='service')
-  return config.serviceCallerSeries==='landline'&&/^\+91[1-9]\d{9}$/.test(config.caller||'')&&
-   !/^\+91140|^\+91160/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference);
+  return config.serviceCallerSeries==='1601'&&/^\+911601\d{6}$/.test(config.caller||'')&&
+   validApprovalReference(config.callerApprovalReference);
  if(config?.communicationType==='bfsi_service')
-  return /^\+91160\d{7}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference)&&
+  return /^\+911600\d{6}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference)&&
    validApprovalReference(config.regulatorLicense);
  return false;
 }
