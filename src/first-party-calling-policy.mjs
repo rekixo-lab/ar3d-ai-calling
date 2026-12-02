@@ -46,7 +46,7 @@ export async function firstPartyConsentExpiry(db,scope,{now=Date.now()}={}){
  }catch{return null}
 }
 
-export async function firstPartyDndExpiry(controlDb,crmDb,scope,{now=Date.now(),localVerified=false}={}){
+export async function firstPartyDndExpiry(controlDb,crmDb,scope,{now=Date.now()}={}){
  if(!controlDb?.prepare||!crmDb?.prepare||!scope||!uuid(scope.tenantId)||
     !uuid(scope.leadId)||!mobile(scope.destination)||!purpose(scope.purpose)||
     !Number.isSafeInteger(now)||now<0)return null;
@@ -54,9 +54,8 @@ export async function firstPartyDndExpiry(controlDb,crmDb,scope,{now=Date.now(),
   const globalBlock=await controlDb.prepare('SELECT 1 AS blocked FROM global_call_suppressions WHERE mobile_e164=? LIMIT 1')
    .bind(scope.destination).first();
   if(globalBlock)return null;
-  // The commercial submit path has just verified the exact local lead,
-  // consent state, opt-out event and erasure receipt in firstPartyConsentExpiry.
-  if(localVerified)return now+60000;
+  // Always re-read tenant-local opt-out and erasure state. A prior consent
+  // check may become stale while an external authority lookup is in flight.
   const local=await crmDb.prepare(`SELECT l.mobile_e164 AS mobile,l.consent_status AS consentStatus,l.dnd_status AS dndStatus,
     EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AS optedOut,
     EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id
