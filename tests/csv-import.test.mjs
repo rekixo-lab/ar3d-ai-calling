@@ -24,7 +24,7 @@ function fakeEnvironment(role='client_admin'){
   }}}},async batch(statements){return statements.map((_,i)=>({meta:{changes:i===1?0:1}}))}};
   return {env:{CONTROL_DB,CRM_DB},log};
 }
-const csv='Name,Mobile Number,Preferred Location,Budget Min,Budget Max,Requirements\n"Rita, Shah",9876543210,Dholera,"1,000,000","2,000,000","Corner plot, near park"\nAman,9123456780,Korba,,,"Needs 2 sites"';
+const csv='Name,Mobile Number,Preferred Location,Budget Min,Budget Max,Requirements,Lead Source,Consent Declared\n"Rita, Shah",9876543210,Dholera,"1,000,000","2,000,000","Corner plot, near park",Website,Unknown\nAman,9123456780,Korba,,,"Needs 2 sites",Referral,Unknown';
 test('Excel-exported CSV: quoting, commas, blanks and budgets parse safely',()=>{
   const rows=parseLeadCsv('\uFEFF'+csv+'\r\n');
   assert.equal(rows.length,2);
