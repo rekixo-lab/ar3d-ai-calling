@@ -83,13 +83,14 @@ test('conversation script upgrade only accepts the complete previous control sch
 
 const env = {
   CLOUDFLARE_API_TOKEN: 'top-secret-api-token-placeholder-1234',
+  AR3D_PLIVO_CALLER_NUMBER: '+918012345678',
   CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
   CONTROL_DB_ID: '11111111-1111-4111-8111-111111111111',
   CRM_DB_ID: '22222222-2222-4222-8222-222222222222',
 };
 const template = {
   name:'ar3d-ai-calling', main:'./src/index.mjs', workers_dev:false,
-  vars:{AR3D_PLIVO_CALLER_NUMBER:'+918065491333',AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED:'enabled'},
+  vars:{AR3D_PLIVO_CALLER_NUMBER:'+918012345678',AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED:'enabled'},
   routes:[{pattern:'aicalling.ar3dstudio.in',custom_domain:true}],
   triggers:{crons:['* * * * *']},
   queues:{producers:[{binding:'WHATSAPP_TICKS',queue:'ar3d-calling-whatsapp'},{binding:'BEHAVIOR_TICKS',queue:'ar3d-calling-behavior'}],
@@ -106,6 +107,8 @@ test('validates account and two independent D1 IDs', () => {
   assert.equal(credentials.account, 'a'.repeat(32));
   assert.throws(() => getCredentials({...env, CLOUDFLARE_ACCOUNT_ID:env.CONTROL_DB_ID}), /invalid/);
   assert.throws(() => getCredentials({...env, CRM_DB_ID:env.CONTROL_DB_ID}), /invalid/);
+  assert.throws(() => getCredentials({...env, AR3D_PLIVO_CALLER_NUMBER:'+919876543210'}), /080 internal caller/);
+  assert.throws(() => getCredentials({...env, AR3D_PLIVO_CALLER_NUMBER:''}), /080 internal caller/);
 });
 test('config binds only main Calling resources and exact approved custom domain', () => {
   const config = makeMainConfig(template,getCredentials(env));
@@ -115,7 +118,7 @@ test('config binds only main Calling resources and exact approved custom domain'
   assert.equal(config.r2_buckets[0].bucket_name,'ar3d-calling-recordings');
   assert.deepEqual(config.routes,[{pattern:'aicalling.ar3dstudio.in',custom_domain:true}]);
   assert.deepEqual(config.triggers,{crons:['* * * * *']});
-  assert.deepEqual(config.vars,{AR3D_PLIVO_CALLER_NUMBER:'+918065491333',AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED:'enabled'});
+  assert.deepEqual(config.vars,{AR3D_PLIVO_CALLER_NUMBER:'+918012345678',AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED:'enabled'});
   assert.equal(config.vars.AR3D_SCRIPTED_CAMPAIGNS_ENABLED,undefined);
 });
 test('rejects existing production Cloudflare routes and wrong database/bucket names', () => {
@@ -128,7 +131,7 @@ test('rejects existing production Cloudflare routes and wrong database/bucket na
   assert.throws(() => makeMainConfig({...template,vars:{...template.vars,AR3D_SCRIPTED_CAMPAIGNS_ENABLED:'enabled'}},getCredentials(env)), /Unsafe/);
   assert.throws(() => makeMainConfig({...template,vars:{}},getCredentials(env)), /Unsafe/);
   assert.throws(() => makeMainConfig({...template,vars:{...template.vars,AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED:'disabled'}},getCredentials(env)), /Unsafe/);
-  assert.throws(() => makeMainConfig({...template,vars:{AR3D_PLIVO_CALLER_NUMBER:'+918065491333'}},getCredentials(env)), /Unsafe/);
+  assert.throws(() => makeMainConfig({...template,vars:{AR3D_PLIVO_CALLER_NUMBER:'+918012345678'}},getCredentials(env)), /Unsafe/);
   assert.throws(() => makeMainConfig({...template,triggers:{crons:['0 */6 * * *']}},getCredentials(env)), /Unsafe/);
   assert.throws(() => makeMainConfig({...template,triggers:{crons:['0 */6 * * *','* * * * *','*/2 * * * *']}},getCredentials(env)), /Unsafe/);
   assert.throws(() => makeMainConfig({...template,triggers:{crons:['* * * * *'],queues:['other']}},getCredentials(env)), /Unsafe/);
