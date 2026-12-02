@@ -175,8 +175,8 @@ test('combined recent production upgrades include first-party consent and global
  assert.ok(inspection.pendingRelease.includes('global_suppressions'));
  assert.ok(inspection.pendingRelease.includes('first_party_consent'));
  const workflow=readFileSync('.github/workflows/deploy-production.yml','utf8');
- assert.match(workflow,/needs_first_party_consent == 'true'[\\s\\S]*0037_first_party_consent_claims\\.sql/);
- assert.match(workflow,/needs_global_suppressions == 'true'[\\s\\S]*0059_global_call_suppressions\\.sql/);
+ assert.match(workflow,/needs_first_party_consent == 'true'[\s\S]*0037_first_party_consent_claims\\.sql/);
+ assert.match(workflow,/needs_global_suppressions == 'true'[\s\S]*0059_global_call_suppressions\\.sql/);
 });
 
 test('preflight only allows fully fresh or ready schema', () => {
