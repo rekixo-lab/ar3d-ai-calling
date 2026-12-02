@@ -268,7 +268,7 @@ test('CSV campaign → approved dial → seven signed answers → client CRM res
  for(const editDuringCall of [false,true]){
   const f=fixture();
   try{
-   const csv='Name,Mobile,Preferred Location\nNew CSV customer,9000000005,Old city';
+   const csv='Name,Mobile,Preferred Location,Lead Source,Consent Declared\nNew CSV customer,9000000005,Old city,Website,Unknown';
    const batch={tenantId:tid,csv,campaign:{name:'November CSV',language:'en',requestId:crypto.randomUUID()}};
    const commit=user=>handleCrmRequest(new Request(origin+'/v1/human/import/commit',{
     method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(batch)
