@@ -17,10 +17,10 @@ export const fundedDispatchApproved=env=>(env.AR3D_FUNDED_CAMPAIGN_DISPATCH==='a
 export const creditOnlyCallingApproved=env=>fundedDispatchApproved(env)&&env.AR3D_CREDIT_ONLY_CALLING==='approved';
 export async function scriptedCampaignConfiguration(env){
  env=await resolveFundingEnv(env);
- const carrier=Boolean(await approvedCampaignPhone(env,{communicationType:'promotional'})),funded=fundedDispatchApproved(env);
+ const carrier=Boolean(await approvedCampaignPhone(env,{communicationType:'service'})),funded=fundedDispatchApproved(env);
  const gate=carrier&&funded?await campaignDispatchInterlock(env.CONTROL_DB):{paused:false,providerBlocked:false};
  const blocked=gate.paused||gate.providerBlocked;
- const missing=[...(!carrier?['Plivo setup, a completed internal pilot, an allocated 140-series promotional caller and its written approval reference are required']:[]),
+ const missing=[...(!carrier?['Plivo setup, a completed internal pilot and an allocated 080 landline service caller are required for property enquiry follow-ups']:[]),
   ...(!env.CONTROL_DB?.prepare||!env.CRM_DB?.prepare?['First-party CRM and suppression databases are required']:[]),
   ...(!funded?[
   resolvedFunding(env)?.source==='manual_balance'?'Sync both current provider balances on Super Admin Dashboard. Available funds must cover one billing pulse.':
@@ -317,7 +317,7 @@ export async function runScriptedCampaignCron(baseEnv,{now=Date.now(),apiFetch=f
  if(baseEnv.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled')return {processed:0};
  // Bad schedule inputs fail closed before making any provider or CRM request.
  if(!Number.isSafeInteger(now)||now<0)throw Error('invalid Calling cron time');
- const config=await approvedCampaignPhone(baseEnv,{communicationType:'promotional'});
+ const config=await approvedCampaignPhone(baseEnv,{communicationType:'service'});
  if(!config)return {processed:0};
  const cfg=settings||await dispatchSettings(baseEnv);
  let {env,meter}=budgetedEnv(baseEnv,cfg.queryBudget);

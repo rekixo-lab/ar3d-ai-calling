@@ -642,12 +642,14 @@ try{
  await adminPage.getByText('Company calling settings saved.',{exact:true}).waitFor();
  // Seed a synthetic pending consent claim and approve it through the real
  // Super Admin review queue before granting the separate campaign clearance.
+ const browserEnquiryAt=new Date(Date.now()-3600000).toISOString();
+ f.r.db.prepare('UPDATE leads SET enquiry_at=? WHERE tenant_id=? AND id=?').run(browserEnquiryAt,tid,lead);
  f.r.db.prepare(`INSERT INTO lead_consent_claims
   (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
    expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',NULL,NULL)`)
   .run(tid,'44444444-4444-4444-8444-444444444444',lead,'+919000000001','yes','explicit','property_information',
-   'signed_form','browser-consent-reference',new Date(Date.now()-3600000).toISOString(),null,
+   'signed_form','browser-consent-reference',browserEnquiryAt,null,
    'Signed enquiry form','browser-source-001','client',new Date().toISOString());
  await adminPage.getByText('Customer consent evidence review (Super Admin)',{exact:true}).click();
  const approveClaim=adminPage.getByRole('button',{name:'Approve consent evidence',exact:true});

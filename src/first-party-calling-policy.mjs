@@ -11,12 +11,32 @@ const validScope=scope=>!!scope&&typeof scope==='object'&&!Array.isArray(scope)&
  Object.keys(scope).length===5&&['tenantId','leadId','destination','purpose','consentReference'].every(k=>Object.hasOwn(scope,k))&&
  uuid(scope.tenantId)&&uuid(scope.leadId)&&mobile(scope.destination)&&purpose(scope.purpose)&&reference(scope.consentReference);
 
+const PURCHASE_ENQUIRY_PURPOSES=Object.freeze(['property_information','site_visit','school_admission']);
+const SEVEN_DAYS_MS=7*86400000;
+function dateMillis(value){
+ if(typeof value!=='string')return Number.NaN;
+ if(/^\d{4}-\d\d-\d\d$/.test(value)){
+  const parsed=Date.parse(value+'T00:00:00+05:30');
+  if(!Number.isFinite(parsed)||new Date(parsed+330*60000).toISOString().slice(0,10)!==value)return Number.NaN;
+  return parsed;
+ }
+ return Date.parse(value);
+}
+export function purchaseEnquiryConsentWindow({purpose,enquiryAt,capturedAt,consentType,now=Date.now()}={}){
+ if(!PURCHASE_ENQUIRY_PURPOSES.includes(purpose))return {allowed:true,expiresAt:Number.POSITIVE_INFINITY};
+ const enquiry=dateMillis(enquiryAt),captured=Date.parse(capturedAt||'');
+ if(consentType!=='explicit'||!Number.isFinite(enquiry)||!Number.isFinite(captured)||
+    enquiry<=0||captured<=0||enquiry>now||captured>now)return {allowed:false,expiresAt:null};
+ const expiresAt=Math.min(enquiry+SEVEN_DAYS_MS,captured+SEVEN_DAYS_MS);
+ return expiresAt>now?{allowed:true,expiresAt}:{allowed:false,expiresAt:null};
+}
+
 export async function firstPartyConsentExpiry(db,scope,{now=Date.now()}={}){
  if(!db?.prepare||!validScope(scope)||!Number.isSafeInteger(now)||now<0)return null;
  try{
   const row=await db.prepare(`SELECT c.captured_at AS capturedAt,c.expires_at AS expiresAt,
     c.consent_type AS consentType,c.review_status AS reviewStatus,c.declared_status AS declaredStatus,
-    c.destination AS destination,l.mobile_e164 AS mobile,
+    c.destination AS destination,l.mobile_e164 AS mobile,l.enquiry_at AS enquiryAt,
     l.consent_status AS consentStatus,l.dnd_status AS dndStatus,
     EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AS optedOut,
     EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id
@@ -42,7 +62,10 @@ export async function firstPartyConsentExpiry(db,scope,{now=Date.now()}={}){
   const expiry=row.expiresAt===null?Number.POSITIVE_INFINITY:Date.parse(row.expiresAt);
   if(row.expiresAt!==null&&(!Number.isFinite(expiry)||expiry<=now))return null;
   if(['inferred','service'].includes(row.consentType)&&row.expiresAt===null)return null;
-  return Math.min(now+60000,expiry);
+  const enquiryWindow=purchaseEnquiryConsentWindow({purpose:scope.purpose,enquiryAt:row.enquiryAt,
+   capturedAt:row.capturedAt,consentType:row.consentType,now});
+  if(!enquiryWindow.allowed)return null;
+  return Math.min(now+60000,expiry,enquiryWindow.expiresAt);
  }catch{return null}
 }
 

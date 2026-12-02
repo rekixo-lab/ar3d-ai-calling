@@ -137,7 +137,7 @@ for(const language of ['hi','en'])test(language+' fallback identifies the client
   const env={...resolved,AR3D_FUNDED_CAMPAIGN_DISPATCH:undefined,
    [FUNDING_CONTEXT]:{...resolved[FUNDING_CONTEXT],source:'manual_balance',status:'ready'},
    RECORDINGS:{async head(){return null},async get(){return null}}};
-  const config=await approvedCampaignPhone(env);
+  const config=await approvedCampaignPhone(env,{communicationType:'service'});
   let requests=0;
   const result=await tickScriptedTenant(env,env.CRM_DB,tid,config,{now,apiFetch:async()=>{requests++;return accepted()}});
   assert.equal(result.state,'submitted');assert.equal(requests,1);
@@ -211,14 +211,15 @@ test('default 45-query manual-mode cron dispatches one call and settles one ende
   assert.equal((await route(f,'enable-clients',{reference},admin)).status,200);
   delete f.env.AR3D_FUNDED_CAMPAIGN_DISPATCH;
   delete f.env.AR3D_AUTO_CDR_SETTLEMENT;
-  const config=await approvedCampaignPhone(f.env);
+  const config=await approvedCampaignPhone(f.env,{communicationType:'service'});
   assert.equal((await tickScriptedTenant(f.env,f.env.CRM_DB,tid,config,{now,apiFetch:async()=>accepted()})).state,'submitted');
   const ended=f.r.db.prepare('SELECT id FROM calling_jobs').get().id;
   const callUuid='55555555-5555-4555-8555-555555555555';
   f.r.db.prepare("UPDATE calling_jobs SET state='completed',provider_call_sid=?,duration_seconds=34 WHERE id=?").run(callUuid,ended);
   f.c.db.prepare("UPDATE scripted_phone_pilots SET phase='completed',provider_call_id=?,hangup_at=?,duration_seconds=34 WHERE job_id=?").run(callUuid,now+1000,ended);
   const nextLead='66666666-6666-4666-8666-666666666666',nextCampaign='77777777-7777-4777-8777-777777777777';
-  f.r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,'Next fictional customer','+919000000007','excel',?,?)").run(tid,nextLead,at,at);
+  const nextCapturedAt=new Date(now-3600000).toISOString();
+  f.r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,enquiry_at,created_at,updated_at) VALUES(?,?,'Next fictional customer','+919000000007','excel',?,?,?)").run(tid,nextLead,nextCapturedAt,at,at);
   f.r.db.prepare("INSERT INTO call_campaign_drafts(tenant_id,id,name,language_mode,purpose,status,created_by,created_at,updated_at) VALUES(?,?,'Next campaign','hi','property_information','draft','client',?,?)").run(tid,nextCampaign,at,at);
   f.r.db.prepare('INSERT INTO call_campaign_candidates VALUES(?,?,?,?)').run(tid,nextCampaign,nextLead,at);
   // Owner activation defaults to client-declared intake. Switch this test
@@ -230,7 +231,7 @@ test('default 45-query manual-mode cron dispatches one call and settles one ende
     expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
    .run(tid,randomUUID(),nextLead,'+919000000007','yes','explicit','property_information','signed_form',
-    'independent-consent-evidence-123',new Date(now-3600000).toISOString(),new Date(now+86400000).toISOString(),
+    'independent-consent-evidence-123',nextCapturedAt,new Date(now+86400000).toISOString(),
     'Signed enquiry form','independent-form-123','client',at,'approved',admin.id,at);
   const clearance=await route(f,'clearances',{tenantId:tid,leadIds:[nextLead],purpose:'property_information',
    dndReference:'independent-dnd-evidence-123',expiresAt:new Date(now+3600000).toISOString()},admin);
@@ -252,7 +253,7 @@ test('default 45-query manual-mode cron dispatches one call and settles one ende
   const env={...f.env,CONTROL_DB:counted(f.env.CONTROL_DB),CRM_DB:counted(f.env.CRM_DB)};
   const result=await handleCallingCron({cron:'* * * * *',scheduledTime:now+121000},env,{
    apiFetch:async(url,options)=>{assert.equal(options.method,'POST');posts++;return Response.json({request_uuid:'synthetic-second-plivo-request'},{status:202})},
-   cdrFetch:async(url,options)=>{assert.equal(options.method,'GET');gets++;return Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER,
+   cdrFetch:async(url,options)=>{assert.equal(options.method,'GET');gets++;return Response.json({call_uuid:callUuid,call_direction:'outbound',from_number:f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER,
     to_number:'+919000000001',billed_duration:60,call_duration:34,total_amount:'0.38'})}
   });
   assert.equal(result.dialed,1,JSON.stringify({result,queries}));
