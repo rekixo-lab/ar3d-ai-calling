@@ -15,9 +15,9 @@ test('audit scans all visible pages using bounded GETs and returns only known pr
    assert.equal(url.searchParams.get('account.id'),accountId);
    const page=Number(url.searchParams.get('page'));return list(zones.slice((page-1)*50,page*50),page,51);
   }
-  const id=url.pathname.split('/')[4];return routes(id===zones[50].id?[route('ar3d-calling-dnd')]:[route('unrelated-worker')]);
+  const id=url.pathname.split('/')[4];return routes(id===zones[50].id?[route('ar3d-calling-notice-record')]:[route('unrelated-worker')]);
  }});
- assert.deepEqual(result,{complete:true,checkedZones:51,exposed:['ar3d-calling-dnd']});
+ assert.deepEqual(result,{complete:true,checkedZones:51,exposed:['ar3d-calling-notice-record']});
  assert.equal(calls.length,53);assert.ok(!JSON.stringify(result).includes('private-route-name'));
 });
 test('incomplete inventory or unreadable zone never reports a complete clean audit',async()=>{
