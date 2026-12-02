@@ -512,7 +512,7 @@ function providerBalancePanel(openView){
   const synced=node('p',{class:'muted',text:'Loading last synced balance…'});
   const lastSync=node('p',{class:'muted',text:''});
   const held=node('p',{class:'muted',text:''});
-  const status=node('p',{class:'muted',role:'status',text:'Paste the full current INR balance from '+source+'.'});
+  const status=node('p',{class:'muted',role:'status',text:provider==='plivo'?'Plivo shows USD. Convert its full balance to INR using your actual settlement rate before syncing.':'Paste the full current INR balance from '+source+'.'});
   const sync=node('button',{class:'btn secondary',type:'button',disabled:'disabled',text:'Sync '+name+' balance',onclick:()=>syncProvider(provider)});
   const state={provider,name,source,card,value,synced,lastSync,held,status,sync,revision:null,row:null,pending:null,busy:false,needsRefresh:false};
   states.set(provider,state);
