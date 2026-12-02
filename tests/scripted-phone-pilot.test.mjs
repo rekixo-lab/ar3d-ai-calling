@@ -56,7 +56,7 @@ test('customer campaign opening ignores legacy R2 MP3 and speaks current platfor
    .run(requestId,id);
   const hook=origin+'/v1/provider/plivo/scripted-pilot/'+id+'/answer';
   const answer=signed(hook,{CallUUID:callId,RequestUUID:requestId,Direction:'outbound',
-   From:'918000000000',To:'919000000001'},f.env.PLIVO_AUTH_TOKEN);
+   From:config.caller.startsWith('+')?config.caller.slice(1):config.caller,To:'919000000001'},f.env.PLIVO_AUTH_TOKEN);
   const body=await handleScriptedPhoneCallback(answer,f.env,{now,fetcher:async()=>assert.fail('opening must not fetch external audio')}).then(r=>r.text());
   assert.match(body,/<GetDigits/);
   assert.match(body,/Speak voice="Polly\.Aditi"/);
