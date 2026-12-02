@@ -267,7 +267,7 @@ test('approved custom client campaign funds, submits one Plivo call, plays exact
    posts++;assert.match(url,/\/Call\/$/);const body=JSON.parse(opts.body);assert.equal(body.to,'+919000000001');assert.equal(body.time_limit,180);
    return Response.json({request_uuid:requestUuid},{status:202});
   }});
-  assert.equal(dial?.state,'submitted',JSON.stringify(dial));assert.ok(dial.queriesUsed<=40);assert.equal(posts,1);assert.equal(dndChecks,1);
+  assert.equal(dial?.state,'submitted',JSON.stringify(dial));assert.ok(dial.queriesUsed<=40);assert.equal(posts,1);assert.equal(dndChecks,2,'carrier DND is checked before and immediately before the Plivo POST');
   const j=jobRow(f,id);
   assert.equal((await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:id,now:now+4000,fetcher:async()=>assert.fail('duplicate POST')})).state,'release_unavailable');
   const noSig=await handleScriptedPhoneCallback(new Request(signed(f,j,'answer').url),f.env,{now:now+4000});assert.equal(noSig.status,403);
