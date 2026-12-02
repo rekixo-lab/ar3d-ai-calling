@@ -477,20 +477,26 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
   // final durable job authorization. Never POST with a stale proof.
   let consentUntil=null,authorityConsentUntil=null,localDndUntil=null,carrierDndUntil=null;
   const scope=commercial&&dnd?{tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference}:null;
-  const refreshPermission=async()=>{
+  const refreshPermission=async({finalLocalRecheck=false}={})=>{
    if(!commercial)return true;
    if(!scope)return false;
-   // Local review is necessary but not sufficient: require a fresh, nonce-bound
-   // proof from the independently approved consent authority as well.
-   consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
-   authorityConsentUntil=consentUntil===null?null:await providerConsentExpiry(dnd.consentBinding,scope);
-   localDndUntil=authorityConsentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock()});
-   carrierDndUntil=localDndUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
-   if(!Number.isSafeInteger(carrierDndUntil)||carrierDndUntil<=Date.now())return false;
-   // External lookups are asynchronous. Re-read local consent and both
-   // tenant/platform suppressions after them, immediately before Plivo POST.
-   consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
-   localDndUntil=await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock()});
+   if(finalLocalRecheck){
+    // On the final pre-submit pass, obtain fresh independent proofs first,
+    // then re-read local consent and platform suppression immediately before
+    // Plivo. The local consent query also checks tenant opt-out, erasure and DND.
+    authorityConsentUntil=await providerConsentExpiry(dnd.consentBinding,scope);
+    carrierDndUntil=authorityConsentUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
+    if(!Number.isSafeInteger(authorityConsentUntil)||authorityConsentUntil<=Date.now()||
+       !Number.isSafeInteger(carrierDndUntil)||carrierDndUntil<=Date.now())return false;
+    consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
+    localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock(),localVerified:true});
+   }else{
+    // Initial local review is required before asking independent authorities.
+    consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
+    localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock(),localVerified:true});
+    authorityConsentUntil=localDndUntil===null?null:await providerConsentExpiry(dnd.consentBinding,scope);
+    carrierDndUntil=authorityConsentUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
+   }
    return Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(authorityConsentUntil)&&authorityConsentUntil>Date.now()&&
     Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&carrierDndUntil>Date.now()&&
     Math.min(consentUntil,localDndUntil)>clock();
@@ -514,7 +520,7 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
   // Re-read the immutable consent claim, tenant/global opt-out state and the
   // carrier DND authority after all other pre-submit work. This closes the
   // stale-proof window if a customer opts out while a job is being prepared.
-  if(commercial&&(!await refreshPermission()||!permitted()))return await blockBeforePost();
+  if(commercial&&(!await refreshPermission({finalLocalRecheck:true})||!permitted()))return await blockBeforePost();
   const response=await fetcher('https://api.plivo.com/v1/Account/'+config.authId+'/Call/',{
    method:'POST',redirect:'manual',signal:AbortSignal.timeout(8000),
    headers:{Authorization:config.authorization,'Content-Type':'application/json'},body:JSON.stringify({
