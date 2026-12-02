@@ -1,6 +1,7 @@
-// Consent evidence intake is NOT consent verification or DND clearance.
-// Every lead must remain ineligible for live calling until an approved
-// telecom provider, consent verifier and caller-number compliance are wired in.
+// Consent evidence intake creates a first-party claim, not automatic approval.
+// A Super Admin reviews the purpose-bound evidence in AR3D's own ledger before
+// dispatch. AR3D also checks its own opt-out registry; the telecom access
+// provider separately applies network-level preference scrubbing on approved routes.
 import {requireMembership} from './human-auth.mjs';
 import {resolveCrmDb,parseJsonBody} from './core.mjs';
 import {handleFirstPartyConsentAdmin} from './first-party-consent-admin.mjs';
