@@ -140,7 +140,7 @@ test('approved Plivo 080 main caller is reused for service calls without extra r
   const service=await approvedCampaignPhone(f.env,{communicationType:'service'});
   assert.equal(service.caller,'+918065491333');
   assert.equal(service.serviceCallerSeries,'080');
-  assert.equal(service.callerApprovalReference,'plivo-080-allocation:+918065491333');
+  assert.equal(service.callerApprovalReference,'plivo-080-allocation');
   const promotional=await approvedCampaignPhone(f.env,{communicationType:'promotional'});
   assert.equal(promotional.caller,'+911401234567',
    'the promotional lane must continue using its separate 140 allocation, never the 080 fallback');

@@ -127,7 +127,7 @@ function approvedCommercialCaller(env,communicationType){
    /^\+911601\d{6}$/.test(caller||'')?'1601':null;
   const series=env.AR3D_PLIVO_SERVICE_CALLER_SERIES||inferredSeries;
   const callerApprovalReference=env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE||
-   (series==='080'&&inferredSeries==='080'?'plivo-080-allocation:'+caller:null);
+   (series==='080'&&inferredSeries==='080'?'plivo-080-allocation':null);
   // 080 is strictly service/transactional; 1601 remains explicit and retains
   // its provider approval reference. Promotional calls still require 140.
   const valid1601=series==='1601'&&/^\+911601\d{6}$/.test(caller||'')&&validApprovalReference(callerApprovalReference);
