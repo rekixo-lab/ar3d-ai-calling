@@ -77,7 +77,7 @@ test('Queue rejects unexpected parameters, unsupported purpose and write methods
    'tenantId='+tid+'&limit=101',
    'tenantId='+tid+'&offset=10001',
    'tenantId='+tid+'&offset=-1',
-   'tenantId='+tid+'&purpose=marketing',
+   'tenantId='+tid+'&purpose=Marketing!!',
    'tenantId='+tid+'&enableCalling=true',
    'tenantId='+tid+'&tenantId='+tid
   ]){
@@ -87,6 +87,19 @@ test('Queue rejects unexpected parameters, unsupported purpose and write methods
   assert.equal((await handleConsentRequest(get('tenantId='+tid,'POST'),f.env,client)).status,405);
   const plain=await handleConsentRequest(get('tenantId='+tid),f.env,client);
   assert.equal((await plain.json()).total,0);
+ }finally{f.close()}
+});
+
+test('Queue filters accept purpose-specific consent evidence for all supported industries',async()=>{
+ const f=fixture();try{
+  seed(f,'ffffffff-ffff-4fff-8fff-ffffffffffff','school_admission','2026-11-22T00:00:00Z');
+  const school=await handleConsentRequest(get('tenantId='+tid+'&purpose=school_admission'),f.env,client);
+  assert.equal(school.status,200,await school.clone().text());
+  assert.equal((await school.json()).items[0].purpose,'school_admission');
+  seed(f,'99999999-9999-4999-8999-999999999999','appointment_reminder_v1','2026-11-23T00:00:00Z');
+  const appointment=await handleConsentRequest(get('tenantId='+tid+'&purpose=appointment_reminder_v1'),f.env,client);
+  assert.equal(appointment.status,200,await appointment.clone().text());
+  assert.equal((await appointment.json()).items[0].purpose,'appointment_reminder_v1');
  }finally{f.close()}
 });
 
