@@ -639,8 +639,23 @@ try{
  await adminPage.getByLabel('Customer consent mode',{exact:true}).selectOption('reviewed');
  await adminPage.getByRole('button',{name:'Save company calling settings',exact:true}).click();
  await adminPage.getByText('Company calling settings saved.',{exact:true}).waitFor();
- await adminPage.getByLabel('Consent evidence reference',{exact:true}).fill('browser-consent-reference');
- await adminPage.getByLabel('DND verification reference',{exact:true}).fill('browser-dnd-reference');
+ // Seed a synthetic pending consent claim and approve it through the real
+ // Super Admin review queue before granting the separate campaign clearance.
+ f.r.db.prepare(`INSERT INTO lead_consent_claims
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+   expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',NULL,NULL)`)
+  .run(tid,'44444444-4444-4444-8444-444444444444',lead,'+919000000001','yes','explicit','property_information',
+   'signed_form','browser-consent-reference',new Date(Date.now()-3600000).toISOString(),null,
+   'Signed enquiry form','browser-source-001','client',new Date().toISOString());
+ await adminPage.getByText('Customer consent evidence review (Super Admin)',{exact:true}).click();
+ const approveClaim=adminPage.getByRole('button',{name:'Approve consent evidence',exact:true});
+ await approveClaim.waitFor();
+ adminPage.once('dialog',dialog=>dialog.accept());
+ await approveClaim.click();
+ await adminPage.getByText('Consent evidence approved. Telecom DND and campaign checks remain required.',{exact:true}).waitFor();
+ assert.equal(f.r.db.prepare("SELECT review_status FROM lead_consent_claims WHERE tenant_id=? AND evidence_reference='browser-consent-reference'").get(tid).review_status,'approved');
+ await adminPage.getByLabel('Provider DND verification reference',{exact:true}).fill('browser-dnd-reference');
  await adminPage.getByLabel('Fictional buyer — '+lead.slice(0,8),{exact:true}).check();
  await adminPage.getByRole('button',{name:'Approve selected customers',exact:true}).click();
  await adminPage.getByText('1 customer approvals saved.',{exact:true}).waitFor();
