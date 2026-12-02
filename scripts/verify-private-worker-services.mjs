@@ -4,11 +4,9 @@
 import {appendFileSync} from 'node:fs';
 import {readBoundedBytes} from '../src/scripted-speech.mjs';
 const API='https://api.cloudflare.com/client/v4';
-const kinds=['consent','dnd','notice-record','notice-identity','gst-irp'];
+const kinds=['notice-record','notice-identity','gst-irp'];
 const servicesFor=env=>{
  const out=[];
- if(env.AR3D_CONSENT_BINDING_READY==='true')out.push({binding:'CALLING_CONSENT_SERVICE',service:'ar3d-calling-consent'});
- if(env.AR3D_DND_BINDING_READY==='true')out.push({binding:'CALLING_DND_SERVICE',service:'ar3d-calling-dnd'});
  if(env.AR3D_NOTICE_BINDINGS_READY==='true'){
   out.push({binding:'INDUSTRY_NOTICE_RECORD_SERVICE',service:'ar3d-calling-notice-record'});
   out.push({binding:'INDUSTRY_NOTICE_IDENTITY_SERVICE',service:'ar3d-calling-notice-identity'});
@@ -45,10 +43,6 @@ async function verifyExposure(accountId,token,service,fetcher){
 export function privateServiceReadinessOverrides(missing,env={}){
  if(!Array.isArray(missing)||missing.some(x=>typeof x!=='string'))throw Error('invalid_private_worker_missing_list');
  const set=new Set(missing),overrides={};
- if(set.has('ar3d-calling-consent')||set.has('ar3d-calling-dnd')){
-  overrides.AR3D_CONSENT_BINDING_READY='false';
-  overrides.AR3D_DND_BINDING_READY='false';
- }
  if(set.has('ar3d-calling-notice-record')||set.has('ar3d-calling-notice-identity'))
   overrides.AR3D_NOTICE_BINDINGS_READY='false';
  if(set.has('ar3d-calling-gst-irp')){
