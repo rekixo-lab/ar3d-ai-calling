@@ -409,7 +409,7 @@ export async function reserveCampaignQuestionnaire(control,config,job,now){
  return id;
 }
 
-export async function submitScriptedPhone(control,config,id,destination,maxSeconds,fetcher,{commercial=false,beforeSubmit=null,whatsapp=false,dnd=null}={}){
+export async function submitScriptedPhone(control,config,id,destination,maxSeconds,fetcher,{commercial=false,beforeSubmit=null,whatsapp=false,dnd=null,clock=()=>Date.now()}={}){
  // ring_timeout stops unanswered ringing; hangup_on_ring schedules a hangup
  // from the start of ringing even if the recipient has answered (6000).
  try{
@@ -420,11 +420,11 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
   const refreshPermission=async()=>{
    if(!commercial)return true;
    if(!scope)return false;
-   consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope);
-   localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope);
+   consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
+   localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock()});
    carrierDndUntil=localDndUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
    return Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&
-    Math.min(consentUntil,localDndUntil,carrierDndUntil)>Date.now();
+    Math.min(consentUntil,localDndUntil,carrierDndUntil)>clock();
   };
   const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(localDndUntil)&&
    Number.isSafeInteger(carrierDndUntil)&&Math.min(consentUntil,localDndUntil,carrierDndUntil)>Date.now());
