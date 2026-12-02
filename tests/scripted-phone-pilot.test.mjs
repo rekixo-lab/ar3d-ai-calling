@@ -72,7 +72,9 @@ test('customer campaign opening ignores legacy R2 MP3 and speaks current platfor
 test('approved campaign phone requires both private consent and carrier DND authority bindings',async()=>{
  const f=fixture();try{
   await setup(f);
-  assert.ok(await approvedCampaignPhone(f.env));
+  // A legacy override must never replace the one verified 080 internal caller.
+  f.env.AR3D_PLIVO_INTERNAL_PILOT_CALLER_NUMBER='+919876543210';
+  assert.ok(await approvedCampaignPhone(f.env),'campaign acceptance must be bound to the configured 080 internal pilot caller');
   const consent=f.env.CALLING_CONSENT_SERVICE;delete f.env.CALLING_CONSENT_SERVICE;
   assert.equal(await approvedCampaignPhone(f.env),null);
   f.env.CALLING_CONSENT_SERVICE=consent;
