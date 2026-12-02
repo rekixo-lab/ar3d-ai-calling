@@ -77,7 +77,7 @@ async function setup({held=true,enabled=true}={}){
 function signed(f,step,changes={},sessionId=session){
  const url=new URL(origin+hook+'/'+sessionId+'/'+step);
  const caller=f.c.db.prepare('SELECT caller FROM scripted_phone_pilots WHERE id=?').get(sessionId)?.caller||'+918000000000';
- const values={CallUUID:call,RequestUUID:request,Direction:'outbound',From:(caller.startsWith('+')?caller.slice(1):caller)),To:'919000000001',...changes};
+ const values={CallUUID:call,RequestUUID:request,Direction:'outbound',From:(caller.startsWith('+')?caller.slice(1):caller),To:'919000000001',...changes};
  for(const [k,v] of Object.entries(values))url.searchParams.set(k,String(v));
  const nonce='school-fictional-nonce',pairs=[...url.searchParams].sort(([a],[b])=>a<b?-1:a>b?1:0);
  const canonical=url.origin+url.pathname+'?'+pairs.map(([k,v])=>k+'='+v).join('&')+'.'+nonce;
