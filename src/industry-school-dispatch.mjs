@@ -118,7 +118,7 @@ export async function dispatchFundedIndustryJob(baseEnv,{tenantId:tid,jobId:id,n
   const r=await load(db,tid,id);
   if(!r||r.state!=='authorized'||r.admission_state!=='funded'||time(r.approved_at)>now)return state('release_unavailable');
   if(time(r.expires_at)<=now+(r.max_seconds+25)*1000)return state('release_expiring');
-  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env);
+  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env,{communicationType:'promotional'});
   if(!config||!fundedDispatchApproved(env)||!automaticMinuteSettlementApproved(env))return state('provider_or_funding_unavailable');
   const g=await campaignDispatchInterlock(env.CONTROL_DB);
   if(g.paused||g.providerBlocked||await providerThrottledUntil(env)>now)return state('dispatch_interlocked');
