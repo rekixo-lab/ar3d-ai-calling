@@ -1,10 +1,9 @@
-// Actual Plivo Dial XML is offered once only, after independent staff routing,
-// customer consent and DND checks, and a separately funded child-leg claim.
+// Actual Plivo Dial XML is offered once only, after reviewed staff routing,
+// first-party customer consent and suppression checks, and a separately funded child-leg claim.
 import {behaviorJob,currentBehaviorJob,exactBehaviorSession,parseBehaviorSession,behaviorEligibility,uuid} from './ai-behavior-jobs-common.mjs';
 import {inspectBehaviorCall} from './ai-behavior-call-runtime.mjs';
 import {currentApprovedHandoffRoute} from './ai-handoff-route.mjs';
-import {providerConsentExpiry} from './provider-consent.mjs';
-import {providerDndExpiry} from './provider-dnd.mjs';
+import {firstPartyConsentExpiry,firstPartyDndExpiry,firstPartyNumberSuppressionExpiry} from './first-party-calling-policy.mjs';
 import {resolveFundingEnv} from './provider-funding.mjs';
 import {fundedDispatchApproved,dispatchSettings,inCallingWindow,providerThrottledUntil} from './scripted-campaign-dispatch.mjs';
 import {automaticMinuteSettlementApproved} from './plivo-cost-reconcile-routes.mjs';
@@ -65,13 +64,17 @@ export async function offerLiveHandoff(env,config,row,p,{now=Date.now()}={}){
   if(!fundedDispatchApproved(funded)||!automaticMinuteSettlementApproved(funded)||await providerThrottledUntil(env)>clock())return end();
   const money=moneyBudgetConfig(funded),cap=fundingCap(funded),settings=await dispatchSettings(env);
   if(!money||cap===null)return end();
-  const consentUntil=await providerConsentExpiry(env.CALLING_CONSENT_SERVICE,{tenantId:j.tenant_id,leadId:j.lead_id,destination:j.destination,purpose:j.purpose_code,consentReference:j.consent_ref});
-  if(consentUntil===null)return end();
-  const recipientUntil=await providerDndExpiry(env.CALLING_DND_SERVICE,{tenantId:j.tenant_id,destination:j.destination,purpose:j.purpose_code});
-  if(recipientUntil===null)return end();
-  const staffUntil=await providerDndExpiry(env.CALLING_DND_SERVICE,{tenantId:j.tenant_id,destination:r.staff_number,purpose:'staff_handoff'});
-  const clearanceCurrent=()=>Number.isSafeInteger(staffUntil)&&Math.min(consentUntil,recipientUntil,staffUntil)>Date.now();
-  if(!clearanceCurrent())return end();
+  const callingScope={tenantId:j.tenant_id,leadId:j.lead_id,destination:j.destination,
+   purpose:j.purpose_code,consentReference:j.consent_ref};
+  const clearanceCurrent=async()=>{
+   const checkedAt=clock(),consentUntil=await firstPartyConsentExpiry(db,callingScope,{now:checkedAt});
+   if(!Number.isSafeInteger(consentUntil)||consentUntil<=checkedAt)return false;
+   const recipientUntil=await firstPartyDndExpiry(c,db,callingScope,{now:clock(),localVerified:true});
+   if(!Number.isSafeInteger(recipientUntil)||recipientUntil<=clock())return false;
+   const staffUntil=await firstPartyNumberSuppressionExpiry(c,db,j.tenant_id,r.staff_number,{now:clock()});
+   return Number.isSafeInteger(staffUntil)&&Math.min(consentUntil,recipientUntil,staffUntil)>clock();
+  };
+  if(!await clearanceCurrent())return end();
   const stamp=clock(),limit=deadline(j,row,r),id=crypto.randomUUID();
   if(limit-stamp<25000)return end();
   const claimed=await db.prepare("INSERT INTO ai_handoff_attempts(tenant_id,job_id,id,session_id,route_revision,primary_uuid,state,created_at,deadline,updated_at) SELECT tenant_id,id,?,?,?,?,'claiming',?,?,? FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=? AND state IN('posting','submitted') AND updated_at=? AND revoked_at IS NULL AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<? AND "+sharedCapacityCount+"<? ON CONFLICT(tenant_id,job_id) DO NOTHING RETURNING id").bind(id,row.id,r.revision,row.provider_call_id,stamp,limit,stamp,j.tenant_id,j.id,j.updated_at,j.tenant_id,j.tenant_id,settings.maxPerCompany,settings.maxConcurrent).first();
@@ -84,7 +87,7 @@ export async function offerLiveHandoff(env,config,row,p,{now=Date.now()}={}){
   const reserved=await reserveBudgetedMinutes(c,{tenantId:j.tenant_id,job:id,maxSeconds:60,now:stamp,globalCap:cap,config:staffMoney});
   if(!reserved.ok){await releaseUnused(env,a,clock(),{noHold:true});return end()}
   const fresh=await session(c,row.id),current=await behaviorJob(db,j.tenant_id,j.id),route=await currentApprovedHandoffRoute(c,j.tenant_id,clock());
-  if(route?.revision!==r.revision||!await eligible(env,current,fresh,route,clock())||!clearanceCurrent()){await releaseUnused(env,a,clock());return end()}
+  if(route?.revision!==r.revision||!await eligible(env,current,fresh,route,clock())||!await clearanceCurrent()){await releaseUnused(env,a,clock());return end()}
   const at=clock(),seconds=Math.min(60,Math.floor((limit-at)/1000)-12);
   if(seconds<10){await releaseUnused(env,a,at);return end()}
   const offer=await db.prepare("UPDATE ai_handoff_attempts SET state='offered',offered_at=?,updated_at=MAX(updated_at,?) WHERE tenant_id=? AND job_id=? AND id=? AND state='claiming' AND deadline>? AND EXISTS(SELECT 1 FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=? AND state IN('posting','submitted') AND revoked_at IS NULL AND updated_at=? AND "+behaviorEligibility+") RETURNING id").bind(at,at,j.tenant_id,j.id,id,at,j.tenant_id,j.id,current.updated_at).first();
@@ -92,7 +95,7 @@ export async function offerLiveHandoff(env,config,row,p,{now=Date.now()}={}){
   // The one-use offer is now durable. If evidence expired during the
   // final D1 write, never emit Dial. Keep the hold for conservative recovery;
   // do not infer zero charges from an offered attempt.
-  if(!clearanceCurrent())return end();
+  if(!await clearanceCurrent())return end();
   const action=config.origin+root+row.id+'/behavior-handoff-done',event=config.origin+root+row.id+'/behavior-handoff-event';
   return xml('<Dial callerId="'+esc(j.caller)+'" timeout="10" timeLimit="'+seconds+'" action="'+esc(action)+'" method="GET" callbackUrl="'+esc(event)+'" callbackMethod="GET" digitsMatch="2" hangupOnStar="true"><Number>'+esc(r.staff_number)+'</Number></Dial><Hangup/>');
  }catch{
