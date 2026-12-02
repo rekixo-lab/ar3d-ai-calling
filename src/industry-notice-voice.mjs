@@ -12,7 +12,7 @@ function noticeMessage(language){
  return language==='hi'?'आपके लिए एक सेवा सूचना है। अधिक जानकारी के लिए अपनी संस्था के आधिकारिक माध्यम का उपयोग करें। धन्यवाद।':'There is a service notification for you. Please use your organisation’s official channel for details. Thank you.';
 }
 function disclosure(language){
- return language==='hi'?'नमस्ते। यह एक स्वचालित ए आई सेवा सूचना कॉल है। आगे सुनने की सहमति के लिए 1 दबाएँ। भविष्य में ऐसी कॉल रोकने के लिए 2 दबाएँ।':'Hello. This is an automated AI service notification call. Press 1 to consent to hear the notice, or press 2 to opt out of future calls.';
+ return language==='hi'?'नमस्ते। यह एक स्वचालित ए आई सेवा सूचना कॉल है। आगे सुनने की सहमति के लिए 1 दबाएँ। इस नंबर पर AR3D की ओर से किसी भी कंपनी के लिए सभी आगे की कॉल रोकने के लिए 2 दबाएँ।':'Hello. This is an automated AI service notification call. Press 1 to consent to hear the notice, or press 2 to stop all future AR3D calls to this number on behalf of any company.';
 }
 export async function handleNoticeVoiceCallback(env,config,original,step,arg,p,{now,end,xml,speak,actionUrl,finishOptOut}){
  const c=env.CONTROL_DB,db=env.CRM_DB,clock=clockFrom(now),call=p.get('CallUUID'),request=p.get('ALegRequestUUID')||p.get('RequestUUID');
