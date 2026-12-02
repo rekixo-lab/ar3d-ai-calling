@@ -1,4 +1,4 @@
-export const industryAgentJs=String.raw`function adminIndustryLaunchPanel(content,tenantId){
+export const industryAgentJs=String.raw`async function adminIndustryLaunchPanel(content,tenantId){
  const card=div('card',title('School production review requests','h3'),
   node('p',{class:'note',text:'Review the exact frozen School script configuration. This review never grants customer consent, clears telecom DND, starts calls or reserves credits.'}));
  const status=node('p',{class:'muted',role:'status',text:'Production review requests not loaded.'});
@@ -58,7 +58,7 @@ export const industryAgentJs=String.raw`function adminIndustryLaunchPanel(conten
    }
   }finally{if(seq===generation)refresh.disabled=false}
  }
- load().catch(asError);
+ await load();
 }
 
 // Tenant-scoped Industry Agent Builder. Runs after shared dashboard helpers.
