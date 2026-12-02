@@ -3387,7 +3387,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
   const workflow=div('card',title('Customer list'));workflow.id='customer-workflow';
   if(editable){
     const upload=div('card import-card',title('Upload customer file'),
-      node('p',{class:'muted',text:'CSV or Excel (.xlsx) · up to 1,000 customers per file · Name and Mobile required. Add lead source, consent evidence and Do Not Call fields when available.'}));
+      node('p',{class:'muted',text:'CSV or Excel (.xlsx) · up to 1,000 customers per file · Name, Mobile, Lead Source and Consent Declared are required. Use Unknown when consent is not known.'}));
     content.prepend(upload);
     const template=btn('Download CSV / Excel-compatible template',()=>{const header='Name,Mobile,Location,Budget Min,Budget Max,Requirements,Customer Segment,Plot Size,Visit Date,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call';const href=URL.createObjectURL(new Blob([header+'\r\n'],{type:'text/csv;charset=utf-8'}));const a=node('a',{href,download:'ar3d-customer-template.csv'});document.body.append(a);a.click();a.remove();URL.revokeObjectURL(href)},true);upload.append(template);
     const picker=node('input',{class:'field',type:'file',accept:'.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),previewBox=div(''),csvBox=div('formrow',lab('Excel .xlsx or CSV file',picker));
@@ -3417,12 +3417,12 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         const file=picker.files?.[0];if(!file)throw Error('Choose an Excel or CSV file');
         const result=await api('/v1/human/import/columns','POST',await makeImportPayload(file));
         columnSelects=new Map();
-        const labels={name:'Customer name (required)',mobile:'Mobile number (required)',location:'Location',budgetMin:'Minimum budget',budgetMax:'Maximum budget',requirement:'Requirements',customerSegment:'Customer type',plotSize:'Plot size',visitDate:'Visit preference',leadSource:'Lead source',sourceReference:'Source reference',enquiryDate:'Enquiry date',consentDeclared:'Consent declared (Yes / No / Unknown)',consentType:'Consent type',consentPurpose:'Consent purpose code',consentChannel:'Consent channel',consentEvidenceReference:'Consent evidence reference',consentCapturedAt:'Consent captured date/time',consentExpiresAt:'Consent expiry',doNotCall:'Customer Do Not Call (Yes / No)'};
+        const labels={name:'Customer name (required)',mobile:'Mobile number (required)',location:'Location',budgetMin:'Minimum budget',budgetMax:'Maximum budget',requirement:'Requirements',customerSegment:'Customer type',plotSize:'Plot size',visitDate:'Visit preference',leadSource:'Lead source (required)',sourceReference:'Source reference',enquiryDate:'Enquiry date',consentDeclared:'Consent declared (required: Yes / No / Unknown)',consentType:'Consent type',consentPurpose:'Consent purpose code',consentChannel:'Consent channel',consentEvidenceReference:'Consent evidence reference',consentCapturedAt:'Consent captured date/time',consentExpiresAt:'Consent expiry',doNotCall:'Customer Do Not Call (Yes / No)'};
         for(const field of result.fields){
           const select=node('select',{class:'field','aria-label':labels[field]||field},[node('option',{value:'',text:'Not mapped'}),...result.columns.map(c=>node('option',{value:String(c.index),text:(c.index+1)+'. '+c.label}))]);
           columnSelects.set(field,select);select.addEventListener('change',invalidateImport);mapBox.append(lab(labels[field]||field,select));
         }
-        mapBox.prepend(node('p',{class:'note',text:'Choose Name and Mobile. Map source and consent fields when available. Consent=Yes is only the client declaration and remains pending AR3D evidence review; Do Not Call=Yes blocks the number. Unmapped columns are ignored. Never import private bank, account or identity details.'}));
+        mapBox.prepend(node('p',{class:'note',text:'Map Name, Mobile, Lead Source and Consent Declared for every customer. Enter Yes, No or Unknown; choose Unknown when consent is not known. Consent=Yes is only the client declaration and remains pending AR3D evidence review; Do Not Call=Yes blocks the number. Unmapped columns are ignored. Never import private bank, account or identity details.'}));
       }catch(e){columnSelects=null;mapBox.replaceChildren();asError(e)}
       finally{inspectBtn.disabled=false;previewBtn.disabled=false;picker.disabled=false}
     },true);
