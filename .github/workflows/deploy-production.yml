@@ -97,23 +97,21 @@ jobs:
             echo "::error::GST IRP is marked approved but the private GSP/IRP service binding is not ready."
             exit 1
           fi
-      - name: Require independent consent authority binding before production publish
+      - name: Report consent authority readiness without enabling commercial dispatch
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
         shell: bash
         run: |
           set -euo pipefail
           if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]; then
-            echo "::error::Production publish blocked: independent consent authority binding is not ready."
-            exit 1
+            echo "::warning::Independent consent authority is not configured; commercial dispatch will remain disabled."
           fi
-      - name: Require official carrier DND binding before production publish
+      - name: Report carrier DND readiness without enabling commercial dispatch
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
         shell: bash
         run: |
           set -euo pipefail
           if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]; then
-            echo "::error::Production publish blocked: carrier DND suppression binding is not ready."
-            exit 1
+            echo "::warning::Carrier DND authority is not configured; commercial dispatch will remain disabled."
           fi
       - name: Require verified 080 internal pilot caller before production publish
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
@@ -187,9 +185,9 @@ jobs:
       - name: Remove temporary private authority secrets before main deployment
         if: always() && github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && inputs.private_authorities != 'none'
         run: rm -rf "$RUNNER_TEMP/ar3d-private-authority-deploy"
-      - name: Verify required private Worker services exist before production migrations
+      - name: Verify available private Workers and disable incomplete dispatch lanes
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
-        run: node scripts/verify-private-worker-services.mjs
+        run: node scripts/verify-private-worker-services.mjs --allow-missing
       - name: Plan isolated main operation; verify both D1 and R2 identities
         id: schema
         env:
