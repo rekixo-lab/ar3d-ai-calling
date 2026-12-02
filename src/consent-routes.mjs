@@ -153,7 +153,7 @@ export async function handleConsentRequest(req,env,user){
     if(route==='consent-claims'&&method==='POST'){
       const ev=validateIntake(data),claimId=crypto.randomUUID(),at=new Date().toISOString();
       await db.batch([
-        db.prepare(`INSERT INTO lead_consent_claims
+        db.prepare(`INSERT OR IGNORE INTO lead_consent_claims
           (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,
            evidence_reference,captured_at,source_name,source_reference,submitted_by,submitted_at,review_status)
           VALUES(?,?,?,?,'yes','explicit',?,?,?,?,?,?,?,?,'pending')`)
@@ -194,8 +194,14 @@ export async function handleConsentRequest(req,env,user){
       if(globalSuppressed)reasons.push('This number is on the platform-wide Do Not Call list.');
       if(optOutRecorded)reasons.push('Customer opt-out is recorded for this client. No further calls.');
       if(lead.consent_status==='denied')reasons.push('Lead has denied contact permission.');
-      if(!requestedPurpose)reasons.push('Select a calling purpose; consent approval is purpose-specific.');
-      else if(approvedClaims===0)reasons.push(pendingEvidence===0&&pendingClaims===0?'No pending evidence exists, but no approved first-party consent claim exists for this number and purpose.':'No approved first-party consent claim exists for this number and purpose.');
+      if(!requestedPurpose){
+        reasons.push('Select a calling purpose; consent approval is purpose-specific.');
+        if(approvedClaims===0)reasons.push(pendingEvidence===0&&pendingClaims===0
+          ?'No pending evidence exists, and no approved first-party consent claim can be confirmed.'
+          :'No approved first-party consent claim can be confirmed until a purpose is selected.');
+      }else if(approvedClaims===0)reasons.push(pendingEvidence===0&&pendingClaims===0
+        ?'No pending evidence exists, but no approved first-party consent claim exists for this number and purpose.'
+        :'No approved first-party consent claim exists for this number and purpose.');
       if(lead.dnd_status==='blocked')reasons.push('Lead is blocked by this client’s DND (Do Not Call) preference.');
       if(pendingEvidence>0||pendingClaims>0)
         reasons.push('Customer-supplied evidence is pending review; it does not grant permission.');
