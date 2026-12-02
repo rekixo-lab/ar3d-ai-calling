@@ -17,7 +17,7 @@ export const fundedDispatchApproved=env=>(env.AR3D_FUNDED_CAMPAIGN_DISPATCH==='a
 export const creditOnlyCallingApproved=env=>fundedDispatchApproved(env)&&env.AR3D_CREDIT_ONLY_CALLING==='approved';
 export async function scriptedCampaignConfiguration(env){
  env=await resolveFundingEnv(env);
- const carrier=Boolean(await approvedCampaignPhone(env)),funded=fundedDispatchApproved(env);
+ const carrier=Boolean(await approvedCampaignPhone(env,{communicationType:'promotional'})),funded=fundedDispatchApproved(env);
  const consentAuthorityReady=typeof env.CALLING_CONSENT_SERVICE?.fetch==='function';
  const dndAuthorityReady=typeof env.CALLING_DND_SERVICE?.fetch==='function';
  const gate=carrier&&funded&&consentAuthorityReady&&dndAuthorityReady?await campaignDispatchInterlock(env.CONTROL_DB):{paused:false,providerBlocked:false};
