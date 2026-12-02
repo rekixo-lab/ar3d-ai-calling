@@ -120,16 +120,32 @@ export async function behaviorSessionDoc(j,pack){
  return {behavior:{reviewSha256:j.review_sha256,progress:start.state,claimedRecording:null},phoneMeta:{mode:BEHAVIOR_CALL_MODE,dispatchVersion:1,engine:'sarvam',costMeterVersion,...Object.fromEntries(meters.map(k=>[k,0])),...(realtimeBehaviorPack(pack)?{streamState:'ready'}:{})}};
 }
 export const behaviorDeadline=j=>j.max_seconds*1000+25000;
-const behaviorCommercialCaller=env=>{
- const type=env.AR3D_AI_BEHAVIOR_COMMUNICATION_TYPE||'promotional';
+const behaviorServicePurposes=new Set([
+ 'property_information','site_visit','school_admission','appointment_reminder',
+ 'service_reminder','service_update','customer_support_followup',
+ 'finance_emi_notice','emi_due_notice','loan_due_notice','payment_due_notice'
+]);
+const behaviorBfsiPurposes=new Set([
+ 'banking_service_notice','insurance_renewal_notice','policy_renewal_notice'
+]);
+export function behaviorCommunicationType(env={},purposeCode=null){
+ if(behaviorBfsiPurposes.has(purposeCode))return 'bfsi_service';
+ if(behaviorServicePurposes.has(purposeCode))return 'service';
+ const configured=env.AR3D_AI_BEHAVIOR_COMMUNICATION_TYPE;
+ if(['service','promotional','bfsi_service'].includes(configured))return configured;
+ return purposeCode===null?'service':'promotional';
+}
+export function behaviorCommercialCaller(env,purposeCode=null){
+ const type=behaviorCommunicationType(env,purposeCode);
  if(type==='promotional')return env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER;
- if(type==='service')return env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+ if(type==='service')return env.AR3D_PLIVO_SERVICE_CALLER_NUMBER||
+  (/^\+9180\d{8}$/.test(env.AR3D_PLIVO_CALLER_NUMBER||'')?env.AR3D_PLIVO_CALLER_NUMBER:null);
  if(type==='bfsi_service')return env.AR3D_PLIVO_BFSI_CALLER_NUMBER;
  return null;
-};
+}
 export async function currentBehaviorJob(env,j,now,{hold=false,session=false,latest=false,pack=false}={}){
  if(!j||!behaviorCallsEnabled(env)||j.revoked_at!==null||!j.actor_id||!Number.isSafeInteger(now)||j.review_expires_at<=now||j.release_expires_at<=now||
-  !purposeCode(j.purpose_code)||!callSeconds(j.max_seconds)||j.provider_account_id!==env.PLIVO_AUTH_ID||j.caller!==behaviorCommercialCaller(env)||
+  !purposeCode(j.purpose_code)||!callSeconds(j.max_seconds)||j.provider_account_id!==env.PLIVO_AUTH_ID||j.caller!==behaviorCommercialCaller(env,j.purpose_code)||
   await behaviorReviewDigest(j)!==j.review_sha256)return null;
  const live=await env.CRM_DB.prepare("SELECT 1 AS ok FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=? AND state=? AND updated_at=? AND revoked_at IS NULL AND "+behaviorEligibility).bind(j.tenant_id,j.id,j.state,j.updated_at).first();
  if(!live)return null;

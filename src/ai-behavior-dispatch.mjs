@@ -1,6 +1,6 @@
 // One durable claim and carrier submission; no retry after uncertain POST.
 // Shares the original wallet/provider reservation and capacity serialization.
-import {behaviorJob,behaviorEligibility,currentBehaviorJob,behaviorSessionDoc,exactBehaviorSession,behaviorReviewDigest,uuid,requestId,iso,behaviorCallsEnabled,behaviorDeadline,behaviorTerminalOutcome,realtimeBehaviorPack,realtimeBudgetOkay,realtimeConcurrencyLimit,parseBehaviorSession} from './ai-behavior-jobs-common.mjs';
+import {behaviorJob,behaviorEligibility,currentBehaviorJob,behaviorSessionDoc,exactBehaviorSession,behaviorReviewDigest,uuid,requestId,iso,behaviorCallsEnabled,behaviorDeadline,behaviorTerminalOutcome,realtimeBehaviorPack,realtimeBudgetOkay,realtimeConcurrencyLimit,parseBehaviorSession,behaviorCommunicationType} from './ai-behavior-jobs-common.mjs';
 import {approvedCampaignPhone,submitScriptedPhone,finishCampaignOptOut} from './scripted-phone-pilot.mjs';
 import {resolveFundingEnv} from './provider-funding.mjs';
 import {fundedDispatchApproved,inCallingWindow,providerThrottledUntil,dispatchSettings} from './scripted-campaign-dispatch.mjs';
@@ -13,12 +13,12 @@ import {readVerifiedPlivoCdr} from './plivo-verified-cdr.mjs';
 const state=s=>({state:s});
 const clockFrom=now=>{const start=Date.now();return ()=>now+Math.max(0,Date.now()-start)};
 const enabled=behaviorCallsEnabled;
-export async function behaviorDispatchReadiness(baseEnv,{now=Date.now()}={}){
+export async function behaviorDispatchReadiness(baseEnv,{now=Date.now(),purposeCode=null}={}){
  const blocked=reason=>({ready:null,reason,windowOpen:inCallingWindow(now)});
  try{
   if(!baseEnv?.CONTROL_DB?.prepare||!baseEnv?.CRM_DB?.prepare)return blocked('first_party_calling_database_required');
   if(!enabled(baseEnv))return blocked('custom_call_configuration_required');
-  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env,{communicationType:env.AR3D_AI_BEHAVIOR_COMMUNICATION_TYPE||'promotional'});
+  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env,{communicationType:behaviorCommunicationType(env,purposeCode)});
   if(!config)return blocked('carrier_approval_required');
   if(!fundedDispatchApproved(env))return blocked('funding_setup_required');
   if(!automaticMinuteSettlementApproved(env))return blocked('settlement_setup_required');
@@ -58,10 +58,12 @@ async function noPost(env,j,now){
 }
 export async function fundBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Date.now()}={}){
  if(!uuid(tid)||!uuid(id))return state('invalid_scope');
- const ready=await behaviorDispatchConfig(baseEnv,{now});
- if(!ready?.windowOpen)return state('not_ready');
- const {env}=ready,db=env.CRM_DB,clock=clockFrom(now);
- let j=await behaviorJob(db,tid,id);
+ let j=await behaviorJob(baseEnv.CRM_DB,tid,id);
+ if(!j||j.state!=='authorized'||j.release_expires_at<=now+behaviorDeadline(j))return state('release_unavailable');
+ const ready=await behaviorDispatchReadiness(baseEnv,{now,purposeCode:j.purpose_code});
+ if(!ready?.ready?.windowOpen)return state('not_ready');
+ const {env}=ready.ready,db=env.CRM_DB,clock=clockFrom(now);
+ j=await behaviorJob(db,tid,id);
  if(!j||j.state!=='authorized'||j.release_expires_at<=now+behaviorDeadline(j))return state('release_unavailable');
  const approved=await currentBehaviorJob(env,j,now,{latest:true});
  if(!approved||realtimeBehaviorPack(approved.pack)&&!realtimeBudgetOkay(moneyBudgetConfig(env),approved.pack))return state('release_unavailable');
@@ -88,9 +90,12 @@ export async function fundBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Date.no
 }
 export async function dispatchBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Date.now(),fetcher=fetch}={}){
  if(!uuid(tid)||!uuid(id))return state('invalid_scope');
- const ready=await behaviorDispatchConfig(baseEnv,{now});if(!ready?.windowOpen)return state('not_ready');
- const {env,config}=ready,db=env.CRM_DB,c=env.CONTROL_DB,clock=clockFrom(now);
- let j=await behaviorJob(db,tid,id),owner=null;
+ let j=await behaviorJob(baseEnv.CRM_DB,tid,id),owner=null;
+ if(!j||j.state!=='funded')return state('release_unavailable');
+ const ready=await behaviorDispatchReadiness(baseEnv,{now,purposeCode:j.purpose_code});
+ if(!ready?.ready?.windowOpen)return state('not_ready');
+ const {env,config}=ready.ready,db=env.CRM_DB,c=env.CONTROL_DB,clock=clockFrom(now);
+ j=await behaviorJob(db,tid,id);
  if(!j||j.state!=='funded')return state('release_unavailable');
  let approved;try{approved=await currentBehaviorJob(env,j,now,{hold:true,latest:true,pack:true})}catch{}
  if(j.release_expires_at<=now+behaviorDeadline(j)||!approved?.pack)return noPost(env,j,clock());

@@ -16,9 +16,24 @@ import {commercialCapacityRows} from '../src/commercial-capacity.mjs';
 import {settleIndustryCallCdr,closeSettledIndustryCapacity} from '../src/industry-cdr-settlement.mjs';
 import {handleIndustryDispatchRelease,dispatchFundedIndustryJob,reconcileIndustryDispatch,runIndustrySchoolTick} from '../src/industry-school-dispatch.mjs';
 import {handleIndustryResult} from '../src/industry-result-routes.mjs';
-import {industryDispatchEnabled,inspectSchoolDispatchReadiness} from '../src/industry-dispatch-policy.mjs';
+import {industryDispatchEnabled,inspectSchoolDispatchReadiness,approvedSchoolCampaignPhone} from '../src/industry-dispatch-policy.mjs';
 import {runScriptedCampaignCron} from '../src/scripted-campaign-dispatch.mjs';
 import {setup as setupProperty,route as callingRoute} from './helpers/calling-fixture.mjs';
+test('school admission enquiry follow-ups use the shared 080 service caller without a 140 promotional number',async()=>{
+ const f=fixture();try{
+  configureScriptedCampaign(f);
+  delete f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER;
+  delete f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
+  const config=await approvedSchoolCampaignPhone(f.env);
+  assert.equal(config.caller,f.env.AR3D_PLIVO_CALLER_NUMBER);
+  assert.equal(config.serviceCallerSeries,'080');
+  assert.equal(config.communicationType,'service');
+ }finally{f.close()}
+});
+
 const version='abababab-abab-4bab-8bab-abababababab',flow='cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
 const session='56565656-5656-4565-8565-565656565656',job='78787878-7878-4787-8787-787878787878';
 const call='12121212-1212-4212-8212-121212121212',request='34343434-3434-4343-8343-343434343434';

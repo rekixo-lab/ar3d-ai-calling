@@ -178,9 +178,9 @@ export function makeMainConfig(template, credentials, internalCaller=template?.v
     domainRoutes[0]?.pattern === 'aicalling.ar3dstudio.in' &&
     domainRoutes[0]?.custom_domain === true &&
     Object.keys(domainRoutes[0]).length === 2;
-  // The single 080 caller is reserved for the verified internal pilot only.
-  // Commercial customer calls use their separately approved telecom route;
-  // this value never authorizes promotional, BFSI or service dispatch.
+  // The existing 080 caller is used for the verified internal pilot and
+  // non-promotional service/enquiry follow-ups. Promotional and BFSI calls
+  // still require their separate 140/1600 routes; syntax is not route approval.
   // Enable the deployed School product switch per owner direction.
   // This does not supply carrier, funding or recipient authorization.
   // The shared persistent emergency pause remains effective.

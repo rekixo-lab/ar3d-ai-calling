@@ -5,7 +5,7 @@ import {currentIndustryDispatchAuthorizer,activeIndustryDispatchActor,industryAc
 import {readBoundedBytes} from './scripted-speech.mjs';
 import {readPreparedIndustryJob} from './industry-call-queue.mjs';
 import {claimFundedIndustryAdmission} from './industry-funded-admission.mjs';
-import {approvedCampaignPhone,submitScriptedPhone} from './scripted-phone-pilot.mjs';
+import {submitScriptedPhone} from './scripted-phone-pilot.mjs';
 import {beginSchoolVoiceSession} from './industry-school-voice-plan.mjs';
 import {resolveFundingEnv} from './provider-funding.mjs';
 import {fundedDispatchApproved,inCallingWindow,providerThrottledUntil,dispatchSettings} from './scripted-campaign-dispatch.mjs';
@@ -14,7 +14,7 @@ import {closeMinuteHold} from './minute-holds.mjs';
 import {sharedTenantUnknown,sharedTenantCapacityCount,sharedCapacityCount} from './commercial-capacity.mjs';
 import {automaticMinuteSettlementApproved} from './plivo-cost-reconcile-routes.mjs';
 import {settleIndustryCallCdr,closeSettledIndustryCapacity} from './industry-cdr-settlement.mjs';
-import {industryDispatchEnabled,inspectSchoolDispatchReadiness} from './industry-dispatch-policy.mjs';
+import {industryDispatchEnabled,inspectSchoolDispatchReadiness,approvedSchoolCampaignPhone} from './industry-dispatch-policy.mjs';
 export {industryDispatchEnabled} from './industry-dispatch-policy.mjs';
 
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
@@ -118,7 +118,7 @@ export async function dispatchFundedIndustryJob(baseEnv,{tenantId:tid,jobId:id,n
   const r=await load(db,tid,id);
   if(!r||r.state!=='authorized'||r.admission_state!=='funded'||time(r.approved_at)>now)return state('release_unavailable');
   if(time(r.expires_at)<=now+(r.max_seconds+25)*1000)return state('release_expiring');
-  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env,{communicationType:'promotional'});
+  const env=await resolveFundingEnv(baseEnv),config=await approvedSchoolCampaignPhone(env);
   if(!config||!fundedDispatchApproved(env)||!automaticMinuteSettlementApproved(env))return state('provider_or_funding_unavailable');
   const g=await campaignDispatchInterlock(env.CONTROL_DB);
   if(g.paused||g.providerBlocked||await providerThrottledUntil(env)>now)return state('dispatch_interlocked');

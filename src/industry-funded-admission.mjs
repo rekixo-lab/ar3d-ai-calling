@@ -82,7 +82,7 @@ export async function claimFundedIndustryAdmission(baseEnv,{tenantId:tid,jobId:i
  const r=await load(db,tid,id);
  if(r?.state!=='released'||!Number.isFinite(Date.parse(r.approved_at))||Date.parse(r.approved_at)>now||!deadline(r.expires_at,now,r.max_seconds))return stopped('release_unavailable');
  const env=await resolveFundingEnv(baseEnv);
- if(!fundedDispatchApproved(env)||!await approvedCampaignPhone(env))return stopped('funding_or_provider_approval_required');
+ if(!fundedDispatchApproved(env)||!await approvedCampaignPhone(env,{communicationType:'service'}))return stopped('funding_or_provider_approval_required');
  const gate=await campaignDispatchInterlock(env.CONTROL_DB);
  if(gate.paused||gate.providerBlocked||await providerThrottledUntil(env)>now)return stopped('dispatch_interlocked');
  const before=await readPreparedIndustryJob(env,{tenantId:tid,jobId:id,now});

@@ -22,13 +22,17 @@ export function schoolDispatchBlockers(env){
  return missing;
 }
 export const industryDispatchEnabled=env=>schoolDispatchBlockers(env).length===0;
+export const SCHOOL_COMMUNICATION_TYPE='service';
+export async function approvedSchoolCampaignPhone(env){
+ return approvedCampaignPhone(env,{communicationType:SCHOOL_COMMUNICATION_TYPE});
+}
 // Read-only local checks: no network calls, secrets, wallet or job writes.
 export async function inspectSchoolDispatchReadiness(baseEnv,{now=Date.now()}={}){
  const blockers=schoolDispatchBlockers(baseEnv);
  if(!blockers.length){
   try{
    const env=await resolveFundingEnv(baseEnv);
-   const [carrier,interlock]=await Promise.all([approvedCampaignPhone(env),campaignDispatchInterlock(env.CONTROL_DB)]);
+   const [carrier,interlock]=await Promise.all([approvedSchoolCampaignPhone(env),campaignDispatchInterlock(env.CONTROL_DB)]);
    if(!carrier)blockers.push('plivo_sarvam_acceptance_required');
    if(!fundedDispatchApproved(env))blockers.push('shared_provider_funding_required');
    if(!automaticMinuteSettlementApproved(env))blockers.push('automatic_cdr_settlement_required');
