@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture,tid,at,now,admin,client,lead,configureScriptedCampaign} from './helpers/calling-fixture.mjs';
-import {createHmac} from 'node:crypto';
+import {createHmac,randomUUID} from 'node:crypto';
 import {handleBehaviorCallJobs} from '../src/ai-behavior-jobs-routes.mjs';
 import {fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
 import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE,prioritizeBehaviorRecovery} from '../src/ai-behavior-queue.mjs';
@@ -196,6 +196,13 @@ test('approved behavior package is complete, tenant scoped, digest pinned and pl
 const clientActor={...client,token_hash:'d'.repeat(64)};
 function setupCallFixture(f){
  configureScriptedCampaign(f);const objects=setup(f);
+ f.r.db.prepare(`INSERT INTO lead_consent_claims
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+   expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  .run(tid,randomUUID(),lead,'+919000000001','yes','explicit','automobile_enquiry','signed_form',
+   'fictional-consent-ref',new Date(now-3600000).toISOString(),new Date(now+86400000).toISOString(),
+   'Synthetic signed form','behavior-form-001','client',at,'approved','admin',at);
  f.env.AR3D_AUTO_CDR_SETTLEMENT='approved';
  f.c.db.prepare('INSERT INTO human_sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)').run(clientActor.token_hash,clientActor.id,at,now+86400000);
  return objects;
@@ -216,7 +223,7 @@ async function approvePack(f,c=interactiveConfig){
 }
 const jobReq=(f,data,user=admin,time=now)=>handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs','POST',{tenantId:tid,...data}),f.env,user,{now:time});
 const reviewData=(v,pack,extra={})=>({action:'review',agentId:v.id,revision:v.revision,configDigest:v.digest,manifestDigest:pack.manifestSha256,purposeCode:'automobile_enquiry',
- maxSeconds:180,leadIds:[lead],consentReference:'fictional-consent-ref',dndReference:'fictional-dnd-ref',providerReference:'fictional-carrier-approval',reviewExpiresAt:now+3600000,confirmReviewedPublicPurpose:true,...extra});
+ maxSeconds:180,leadIds:[lead],dndReference:'fictional-dnd-ref',providerReference:'fictional-carrier-approval',reviewExpiresAt:now+3600000,confirmReviewedPublicPurpose:true,...extra});
 async function reviewJob(f,v,pack){
  const d=await expect(await jobReq(f,reviewData(v,pack)),201);
  assert.equal(d.callsStarted,0);assert.equal(d.reviewed,1);return d.jobIds[0];
