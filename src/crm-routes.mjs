@@ -80,7 +80,7 @@ export async function handleCrmRequest(req,env,user){
       if(!isXlsx&&typeof d.csv!=='string')return fail('CSV text required');
       const headersOnly=path.endsWith('/columns');
       if(headersOnly&&(d.columnMap!==undefined||d.campaign!==undefined))return fail('Invalid column inspection request');
-      const options={columnMap:d.columnMap,headersOnly};
+      const options={columnMap:d.columnMap,headersOnly,requireFirstPartyFields:!headersOnly};
       const rows=isXlsx?await parseLeadXlsxBase64(d.xlsxBase64,options):parseLeadCsv(d.csv,options),{db,tid}=access;
       if(headersOnly)return json({...rows,notice:'Map only supported CRM fields. No records, consent or calls are created.'});
       const campaign=d.campaign;
