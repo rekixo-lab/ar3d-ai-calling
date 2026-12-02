@@ -64,21 +64,37 @@ class MainOnlyDeploymentLayoutTests(unittest.TestCase):
             paths = re.findall(r"--file (migrations/" + kind + r"/[0-9]+_[a-z_0-9]+\.sql)", section)
             self.assertTrue(paths)
             self.assertIn("inputs.operation == 'deploy'", section)
+            if kind == "control":
+                # These later fresh-only migrations run after both base D1
+                # databases are initialized, but still before the ready gate.
+                self.assertIn("migrations/control/0058_ai_grounded_voice_replies.sql", source)
+                self.assertIn("migrations/control/0059_global_call_suppressions.sql", source)
+                paths.extend([
+                    "migrations/control/0058_ai_grounded_voice_replies.sql",
+                    "migrations/control/0059_global_call_suppressions.sql",
+                ])
+            else:
+                self.assertIn("migrations/crm/0037_first_party_consent_claims.sql", section)
             with sqlite3.connect(":memory:") as db:
                 db.execute("PRAGMA foreign_keys=ON")
                 for path in paths:
                     db.executescript((ROOT / path).read_text())
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 required = (
-                    {"credit_gst_documents", "credit_gst_irp_registrations", "ai_semantic_request_claims", "external_crm_connectors", "customer_erasure_cases", "team_password_resets", "whatsapp_dispatch_passes"}
+                    {"credit_gst_documents", "credit_gst_irp_registrations", "ai_semantic_request_claims", "external_crm_connectors", "customer_erasure_cases", "team_password_resets", "whatsapp_dispatch_passes", "global_call_suppressions"}
                     if kind == "control" else
-                    {"customer_erasure_receipts", "ai_behavior_call_jobs", "ai_behavior_followups", "external_crm_outbox", "external_crm_sync_settings"}
+                    {"customer_erasure_receipts", "ai_behavior_call_jobs", "ai_behavior_followups", "external_crm_outbox", "external_crm_sync_settings", "lead_consent_claims"}
                 )
                 self.assertTrue(required.issubset(tables), required - tables)
-                if kind == "crm":
-                    triggers = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+                triggers = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+                if kind == "control":
+                    self.assertIn("trg_global_call_suppressions_no_update", triggers)
+                    self.assertIn("trg_global_call_suppressions_no_delete", triggers)
+                else:
                     self.assertIn("trg_external_crm_outbox_erasure", triggers)
                     self.assertIn("trg_behavior_call_erasure_guard", triggers)
+                    self.assertIn("trg_lead_consent_claim_update", triggers)
+                    self.assertIn("trg_lead_consent_claim_no_delete", triggers)
 
     def test_main_scripts_and_production_only(self):
         scripts = json.loads((ROOT / "package.json").read_text())["scripts"]
