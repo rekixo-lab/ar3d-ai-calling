@@ -158,15 +158,15 @@ test('XLSX numeric date cells convert to India-local dates and consent timestamp
  <row r="2">
   <c r="A2" t="inlineStr"><is><t>Excel date buyer</t></is></c>
   <c r="B2"><v>9876543210</v></c>
-  <c r="C2"><v>46355</v></c>
-  <c r="D2"><v>46355</v></c>
+  <c r="C2"><v>46356</v></c>
+  <c r="D2"><v>46356</v></c>
   <c r="E2" t="inlineStr"><is><t>Yes</t></is></c>
   <c r="F2" t="inlineStr"><is><t>Explicit</t></is></c>
   <c r="G2" t="inlineStr"><is><t>property_information</t></is></c>
   <c r="H2" t="inlineStr"><is><t>website_form</t></is></c>
   <c r="I2" t="inlineStr"><is><t>excel-evidence-001</t></is></c>
-  <c r="J2"><v>46355.4166666667</v></c>
-  <c r="K2"><v>46360</v></c>
+  <c r="J2"><v>46356.4166666667</v></c>
+  <c r="K2"><v>46361</v></c>
  </row>
  </sheetData></worksheet>`;
  const rows=await parseLeadXlsx(zip({
