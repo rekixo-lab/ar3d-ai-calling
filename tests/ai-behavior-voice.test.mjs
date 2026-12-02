@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {fixture,tid,at,now,admin,client,lead,configureScriptedCampaign} from './helpers/calling-fixture.mjs';
 import {createHmac,randomUUID} from 'node:crypto';
 import {handleBehaviorCallJobs} from '../src/ai-behavior-jobs-routes.mjs';
-import {fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
+import {behaviorDispatchReadiness,fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
 import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE,prioritizeBehaviorRecovery} from '../src/ai-behavior-queue.mjs';
 import {handleScriptedPhoneCallback,finishCampaignOptOut} from '../src/scripted-phone-pilot.mjs';
 import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
@@ -60,6 +60,20 @@ async function balance(f){
 }
 const sarvam=s=>s.budget.accounts.find(a=>a.provider==='sarvam');
 function quote(v,p){return {digest:v.digest,speechSha256:p.speechSha256,expectedMicros:p.estimatedMicros,confirm:'GENERATE_REVIEWED_STATIC_PROMPT_NO_CALLS'}}
+test('AI behavior readiness blocks when either independent consent or carrier DND authority is missing',async()=>{
+ const f=fixture();try{
+  const consent=f.env.CALLING_CONSENT_SERVICE;
+  delete f.env.CALLING_CONSENT_SERVICE;
+  const noConsent=await behaviorDispatchReadiness(f.env,{now});
+  assert.equal(noConsent.ready,null);assert.equal(noConsent.reason,'consent_authority_service_required');
+  f.env.CALLING_CONSENT_SERVICE=consent;
+  const dnd=f.env.CALLING_DND_SERVICE;delete f.env.CALLING_DND_SERVICE;
+  const noDnd=await behaviorDispatchReadiness(f.env,{now});
+  assert.equal(noDnd.ready,null);assert.equal(noDnd.reason,'suppression_service_required');
+  f.env.CALLING_DND_SERVICE=dnd;
+ }finally{f.close()}
+});
+
 test('speech plan pins the same voice, typed replies, FAQs and system prompts; no customer data synthesis',async()=>{
  const q={field:'interest',text:'Interested?',type:'yes_no',choices:[],when:null,rules:[{equals:'no',reply:'Thank you for your time.',action:'end'}],retries:1,optional:false};
  const c={...config,mode:'conversational',language:'hi-en',questions:[q],faq:[{question:'Hours?',answer:'Ten to six.'}],voice:{...config.voice,prosodyVersion:1}};
