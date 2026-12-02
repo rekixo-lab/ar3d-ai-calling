@@ -6,7 +6,7 @@
   "workers_dev": false,
   "assets": {"directory": "./public"},
   "vars": {
-    "AR3D_PLIVO_CALLER_NUMBER": "+918065491333",
+    "AR3D_PLIVO_CALLER_NUMBER": "",
     "AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED": "enabled"
   },
   "d1_databases": [
