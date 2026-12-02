@@ -134,7 +134,7 @@ export const REQUIRED_COLUMNS = Object.freeze({
       'customer_segment','plot_size_preference','visit_date_preference','lead_source_detail','lead_source_reference','enquiry_at']),
     lead_consent_claims: Object.freeze(['tenant_id','id','lead_id','destination','declared_status','consent_type','purpose_code','channel','evidence_reference','captured_at','expires_at','source_name','source_reference','submitted_by','submitted_at','review_status','reviewed_by','reviewed_at','review_reason']),
     conversation_simulations: Object.freeze(['tenant_id','state_json','expires_at']),
-    lead_opt_out_events: Object.freeze(['tenant_id','id','lead_id','source','reason','actor','created_at','captured_at']),
+    lead_opt_out_events: Object.freeze(['tenant_id','id','lead_id','source','reason','actor','created_at']),
     lead_consent_evidence: Object.freeze(['tenant_id','lead_id','review_status','submitted_by']),
     call_campaign_drafts: Object.freeze(['tenant_id','status','language_mode']),
     call_campaign_candidates: Object.freeze(['tenant_id','campaign_id','lead_id']),
