@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture,configureScriptedCampaign,tid,lead,now,at} from './helpers/calling-fixture.mjs';
 import {randomUUID} from 'node:crypto';
-import {reviewDigest,noticeSessionDoc,exactNoticeSession} from '../src/industry-notice-common.mjs';
+import {reviewDigest,noticeSessionDoc,exactNoticeSession,noticeDeliveryAvailable} from '../src/industry-notice-common.mjs';
 const id='77777777-7777-4777-8777-777777777777',snapshot='88888888-8888-4888-8888-888888888888';
 function seedConsent(f,leadId,destination,purpose,reference){
  const capturedAt=new Date(now-3600000).toISOString();
@@ -53,9 +53,28 @@ test('notice claims are one-use and the exact session contains no private record
  }finally{f.close()}
 });
 
-import {fundNoticeJob,dispatchNoticeJob,recoverNoticeJob} from '../src/industry-notice-dispatch.mjs';
+import {fundNoticeJob,dispatchNoticeJob,recoverNoticeJob,noticeDispatchConfig} from '../src/industry-notice-dispatch.mjs';
 import {handleScriptedPhoneCallback} from '../src/scripted-phone-pilot.mjs';
 import {createHmac} from 'node:crypto';
+test('notice readiness requires independent consent and carrier DND authorities before review or funding',async()=>{
+ const f=fixture();try{
+  configureScriptedCampaign(f);
+  Object.assign(f.env,{AR3D_AUTO_CDR_SETTLEMENT:'approved',AR3D_NOTICE_CARRIER_APPROVAL_REFERENCE:'provider-reviewed'});
+  const j=await seed(f);
+  assert.ok(await noticeDispatchConfig(f.env,{now}));
+  assert.equal(noticeDeliveryAvailable(f.env,j),true);
+  const consent=f.env.CALLING_CONSENT_SERVICE;delete f.env.CALLING_CONSENT_SERVICE;
+  assert.equal(await noticeDispatchConfig(f.env,{now}),null);
+  assert.equal(noticeDeliveryAvailable(f.env,j),false);
+  f.env.CALLING_CONSENT_SERVICE=consent;
+  const dnd=f.env.CALLING_DND_SERVICE;delete f.env.CALLING_DND_SERVICE;
+  assert.equal(await noticeDispatchConfig(f.env,{now}),null);
+  assert.equal(noticeDeliveryAvailable(f.env,j),false);
+  f.env.CALLING_DND_SERVICE=dnd;
+  assert.ok(await noticeDispatchConfig(f.env,{now}));
+ }finally{f.close()}
+});
+
 test('reviewed general notice shares wallet, submits once, handles signed consent and settles exact CDR',async()=>{
  const f=fixture();try{
   configureScriptedCampaign(f);
