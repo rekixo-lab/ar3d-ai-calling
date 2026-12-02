@@ -110,6 +110,7 @@ test('First-party consent queue filters purpose-specific claims across supported
    assert.equal(data.claimsTotal,1,purpose);
    assert.equal(data.claims.length,1,purpose);
    assert.equal(data.claims[0].purpose,purpose);
+   assert.equal(data.claims[0].enquiryAt,f.r.db.prepare('SELECT enquiry_at FROM leads WHERE tenant_id=? AND id=?').get(tid,lead).enquiry_at);
    assert.equal(data.claims[0].executionAllowed,false);
   }
  }finally{f.close()}

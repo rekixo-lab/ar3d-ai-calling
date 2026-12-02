@@ -107,7 +107,7 @@ async function pendingEvidenceQueue(req,env,user,url){
     c.channel,c.evidence_reference AS evidenceReference,c.captured_at AS capturedAt,
     c.expires_at AS expiresAt,c.source_name AS sourceName,c.source_reference AS sourceReference,
     c.submitted_at AS submittedAt,l.name AS leadName,l.consent_status AS consentStatus,
-    l.dnd_status AS dndStatus,
+    l.dnd_status AS dndStatus,l.enquiry_at AS enquiryAt,
     EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=c.tenant_id AND o.lead_id=c.lead_id) AS optedOut
    FROM lead_consent_claims c JOIN leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id
    WHERE c.tenant_id=? AND c.review_status='pending' AND (?='all' OR c.purpose_code=?)

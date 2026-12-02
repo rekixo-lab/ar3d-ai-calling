@@ -3147,7 +3147,7 @@ async function callingAdminPanel(main,client=null){
      const item=div('card stack');
      item.append(node('strong',{text:(claim.leadName||claim.leadId.slice(0,8))+' · ending '+claim.destinationLast4}),
       node('p',{class:'muted',text:'Declared: '+claim.declaredStatus+' · Type: '+(claim.consentType||'—')+' · Purpose: '+claim.purpose+' · Channel: '+(claim.channel||'—')}),
-      node('p',{class:'muted',text:'Evidence: '+(claim.evidenceReference||'—')+' · Captured: '+(claim.capturedAt||'—')+' · Expires: '+(claim.expiresAt||'No recorded expiry')}),
+      node('p',{class:'muted',text:'Enquiry: '+(claim.enquiryAt||'Missing')+' · Evidence: '+(claim.evidenceReference||'—')+' · Captured: '+(claim.capturedAt||'—')+' · Expires: '+(claim.expiresAt||'No recorded expiry')}),
       node('p',{class:'muted',text:'Source: '+(claim.sourceName||'—')+' · Source reference: '+(claim.sourceReference||'—')}));
      const actions=div('formrow');
      const approve=btn('Approve consent evidence',async()=>{
@@ -3388,7 +3388,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
   const workflow=div('card',title('Customer list'));workflow.id='customer-workflow';
   if(editable){
     const upload=div('card import-card',title('Upload customer file'),
-      node('p',{class:'muted',text:'CSV or Excel (.xlsx) · up to 1,000 customers per file · Name, Mobile, Lead Source and Consent Declared are required. For Property Information / Site Visit follow-ups, include the written/digital Enquiry Date; the follow-up window is at most 7 days. Use Unknown when consent is not known.'}));
+      node('p',{class:'muted',text:'CSV or Excel (.xlsx) · up to 1,000 customers per file · Name, Mobile, Lead Source and Consent Declared are required. For Property Information / Site Visit / School Admission enquiries, include the written/digital Enquiry Date; the follow-up window is at most 7 days. Use Unknown when consent is not known.'}));
     content.prepend(upload);
     const template=btn('Download CSV / Excel-compatible template',()=>{const header='Name,Mobile,Location,Budget Min,Budget Max,Requirements,Customer Segment,Plot Size,Visit Date,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call';const href=URL.createObjectURL(new Blob([header+'\r\n'],{type:'text/csv;charset=utf-8'}));const a=node('a',{href,download:'ar3d-customer-template.csv'});document.body.append(a);a.click();a.remove();URL.revokeObjectURL(href)},true);upload.append(template);
     const picker=node('input',{class:'field',type:'file',accept:'.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),previewBox=div(''),csvBox=div('formrow',lab('Excel .xlsx or CSV file',picker));
@@ -3423,7 +3423,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
           const select=node('select',{class:'field','aria-label':labels[field]||field},[node('option',{value:'',text:'Not mapped'}),...result.columns.map(c=>node('option',{value:String(c.index),text:(c.index+1)+'. '+c.label}))]);
           columnSelects.set(field,select);select.addEventListener('change',invalidateImport);mapBox.append(lab(labels[field]||field,select));
         }
-        mapBox.prepend(node('p',{class:'note',text:'Map Name, Mobile, Lead Source and Consent Declared for every customer. For Property Information / Site Visit follow-ups also map Enquiry Date and provide the verifiable written/digital enquiry date. Enter Yes, No or Unknown; choose Unknown when consent is not known. Consent=Yes is only the client declaration and remains pending AR3D evidence review; Do Not Call=Yes blocks the number. The follow-up window is at most 7 days from the enquiry and explicit consent. Unmapped columns are ignored. Never import private bank, account or identity details.'}));
+        mapBox.prepend(node('p',{class:'note',text:'Map Name, Mobile, Lead Source and Consent Declared for every customer. For Property Information / Site Visit / School Admission enquiries also map Enquiry Date and provide the verifiable written/digital enquiry date. Enter Yes, No or Unknown; choose Unknown when consent is not known. Consent=Yes is only the client declaration and remains pending AR3D evidence review; Do Not Call=Yes blocks the number. The follow-up window is at most 7 days from the enquiry and explicit consent. Unmapped columns are ignored. Never import private bank, account or identity details.'}));
       }catch(e){columnSelects=null;mapBox.replaceChildren();asError(e)}
       finally{inspectBtn.disabled=false;previewBtn.disabled=false;picker.disabled=false}
     },true);
