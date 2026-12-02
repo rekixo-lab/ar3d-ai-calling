@@ -111,24 +111,24 @@ function configuration(env){
 
 function validApprovalReference(value){
  return typeof value==='string'&&value.trim()===value&&value.length>=4&&value.length<=160&&
-  !/[\\u0000-\\u001f\\u007f-\\u009f]/u.test(value);
+  !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
 }
 function approvedCommercialCaller(env,communicationType){
  if(communicationType==='promotional'){
   const caller=env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER,approvalReference=env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE;
-  return /^\\+91140\\d{7}$/.test(caller||'')&&validApprovalReference(approvalReference)?
+  return /^\+91140\d{7}$/.test(caller||'')&&validApprovalReference(approvalReference)?
    {caller,communicationType,approvalReference}:null;
  }
  if(communicationType==='service'){
   const caller=env.AR3D_PLIVO_SERVICE_CALLER_NUMBER,approvalReference=env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
-  if(env.AR3D_PLIVO_SERVICE_CALLER_SERIES!=='landline'||!/^\\+91[1-9]\\d{9}$/.test(caller||'')||
-     /^\\+91140|^\\+91160/.test(caller||'')||!validApprovalReference(approvalReference))return null;
+  if(env.AR3D_PLIVO_SERVICE_CALLER_SERIES!=='landline'||!/^\+91[1-9]\d{9}$/.test(caller||'')||
+     /^\+91140|^\+91160/.test(caller||'')||!validApprovalReference(approvalReference))return null;
   return {caller,communicationType,approvalReference,serviceCallerSeries:'landline'};
  }
  if(communicationType==='bfsi_service'){
   const caller=env.AR3D_PLIVO_BFSI_CALLER_NUMBER,approvalReference=env.AR3D_PLIVO_BFSI_CALLER_APPROVAL_REFERENCE,
    regulatorLicense=env.AR3D_PLIVO_BFSI_REGULATOR_LICENSE;
-  if(!/^\\+91160\\d{7}$/.test(caller||'')||!validApprovalReference(approvalReference)||
+  if(!/^\+91160\d{7}$/.test(caller||'')||!validApprovalReference(approvalReference)||
      !validApprovalReference(regulatorLicense))return null;
   return {caller,communicationType,approvalReference,regulatorLicense};
  }
@@ -158,12 +158,12 @@ export async function approvedCampaignPhone(env,{communicationType='promotional'
 }
 function commercialCallerApproved(config){
  if(config?.communicationType==='promotional')
-  return /^\\+91140\\d{7}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference);
+  return /^\+91140\d{7}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference);
  if(config?.communicationType==='service')
-  return config.serviceCallerSeries==='landline'&&/^\\+91[1-9]\\d{9}$/.test(config.caller||'')&&
-   !/^\\+91140|^\\+91160/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference);
+  return config.serviceCallerSeries==='landline'&&/^\+91[1-9]\d{9}$/.test(config.caller||'')&&
+   !/^\+91140|^\+91160/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference);
  if(config?.communicationType==='bfsi_service')
-  return /^\\+91160\\d{7}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference)&&
+  return /^\+91160\d{7}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference)&&
    validApprovalReference(config.regulatorLicense);
  return false;
 }
