@@ -20,6 +20,7 @@ export const noticeEligibility="EXISTS(SELECT 1 FROM leads l WHERE l.tenant_id=i
 // Explicit provider authorization for carrier text-to-speech and this purpose.
 // Neither approval nor identity is inferred from a pilot or an import.
 export function noticeDeliveryAvailable(env,j){
+ if(typeof env?.CALLING_CONSENT_SERVICE?.fetch!=='function'||typeof env?.CALLING_DND_SERVICE?.fetch!=='function')return false;
  const approved=env.AR3D_NOTICE_CARRIER_APPROVAL_REFERENCE;
  if(!reference(approved,10)||j.provider_ref!==approved)return false;
  if(j.delivery_mode==='general')return j.private_speech_ref===null;
