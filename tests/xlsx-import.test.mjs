@@ -138,3 +138,56 @@ test('XLSX column inspection and explicit mapping share the bounded parser',asyn
  assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).columns.length,4);
  assert.ok(!e.log.some(x=>x.sql.includes('INSERT INTO leads')));
 });
+
+test('XLSX numeric date cells convert to India-local dates and consent timestamps',async()=>{
+ const workbookXml=workbook.replace('<sheets>','<workbookPr date1904="0"/><sheets>');
+ const dateSheet=`<worksheet><sheetData>
+ <row r="1">
+  <c r="A1" t="inlineStr"><is><t>Name</t></is></c>
+  <c r="B1" t="inlineStr"><is><t>Mobile Number</t></is></c>
+  <c r="C1" t="inlineStr"><is><t>Visit Date Preference</t></is></c>
+  <c r="D1" t="inlineStr"><is><t>Enquiry Date</t></is></c>
+  <c r="E1" t="inlineStr"><is><t>Consent Declared</t></is></c>
+  <c r="F1" t="inlineStr"><is><t>Consent Type</t></is></c>
+  <c r="G1" t="inlineStr"><is><t>Consent Purpose</t></is></c>
+  <c r="H1" t="inlineStr"><is><t>Consent Channel</t></is></c>
+  <c r="I1" t="inlineStr"><is><t>Consent Evidence Reference</t></is></c>
+  <c r="J1" t="inlineStr"><is><t>Consent Captured At</t></is></c>
+  <c r="K1" t="inlineStr"><is><t>Consent Expires At</t></is></c>
+ </row>
+ <row r="2">
+  <c r="A2" t="inlineStr"><is><t>Excel date buyer</t></is></c>
+  <c r="B2"><v>9876543210</v></c>
+  <c r="C2"><v>46355</v></c>
+  <c r="D2"><v>46355</v></c>
+  <c r="E2" t="inlineStr"><is><t>Yes</t></is></c>
+  <c r="F2" t="inlineStr"><is><t>Explicit</t></is></c>
+  <c r="G2" t="inlineStr"><is><t>property_information</t></is></c>
+  <c r="H2" t="inlineStr"><is><t>website_form</t></is></c>
+  <c r="I2" t="inlineStr"><is><t>excel-evidence-001</t></is></c>
+  <c r="J2"><v>46355.4166666667</v></c>
+  <c r="K2"><v>46360</v></c>
+ </row>
+ </sheetData></worksheet>`;
+ const rows=await parseLeadXlsx(zip({
+  'xl/workbook.xml':workbookXml,
+  'xl/_rels/workbook.xml.rels':rels,
+  'xl/worksheets/sheet1.xml':dateSheet
+ }));
+ assert.equal(rows[0].visitDatePreference,'2026-11-30');
+ assert.equal(rows[0].enquiryDate,'2026-11-30');
+ assert.equal(rows[0].consentCapturedAt,'2026-11-30T04:30:00.000Z');
+ assert.equal(rows[0].consentExpiresAt,'2026-12-05T18:29:59.999Z');
+});
+
+test('XLSX rejects the fictitious 1900 leap-day serial',async()=>{
+ const dateSheet=`<worksheet><sheetData>
+ <row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Mobile Number</t></is></c><c r="C1" t="inlineStr"><is><t>Visit Date</t></is></c></row>
+ <row r="2"><c r="A2" t="inlineStr"><is><t>Excel date buyer</t></is></c><c r="B2"><v>9876543210</v></c><c r="C2"><v>60</v></c></row>
+ </sheetData></worksheet>`;
+ await assert.rejects(parseLeadXlsx(zip({
+  'xl/workbook.xml':workbook,
+  'xl/_rels/workbook.xml.rels':rels,
+  'xl/worksheets/sheet1.xml':dateSheet
+ })),/invalid Excel date serial/);
+});
