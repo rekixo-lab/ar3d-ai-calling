@@ -40,7 +40,7 @@ test('two companies: CSV and manual numbers are called and answers land only in 
   const shared='9000000030'; // same buyer number in both companies
   for(const [i,c] of companies.entries()){
    // 1. CSV upload that prepares a campaign.
-   const csv=`Name,Mobile,Lead Source,Consent Declared\nShared buyer ${i},${shared},Website,Unknown\nCSV buyer ${i},90000000${40+i},Referral,Unknown`;
+   const csv=`Name,Mobile,Lead Source,Consent Declared,Enquiry Date\nShared buyer ${i},${shared},Website,Unknown,2026-11-20\nCSV buyer ${i},90000000${40+i},Referral,Unknown,2026-11-20`;
    const imported=await handleCrmRequest(json('/v1/human/import/commit',{tenantId:c.tenant,csv,campaign:{name:'Campaign '+i,language:i?'hi':'en',requestId:crypto.randomUUID()}}),f.env,c.user);
    assert.equal(imported.status,201,await imported.clone().text());
    c.campaign=(await imported.json()).campaignId;
@@ -49,6 +49,7 @@ test('two companies: CSV and manual numbers are called and answers land only in 
    const added=await worker.fetch(json('/v1/human/leads',{tenantId:c.tenant,name:'Manual buyer '+i,mobile:'90000000'+(50+i)},'POST',{Cookie:cookie,'CF-Connecting-IP':'192.0.2.10'}),f.env);
    assert.equal(added.status,201,await added.clone().text());
    const manual=f.r.db.prepare('SELECT id FROM leads WHERE tenant_id=? AND mobile_e164=?').get(c.tenant,'+9190000000'+(50+i)).id;
+   f.r.db.prepare('UPDATE leads SET enquiry_at=? WHERE tenant_id=? AND id=?').run(at,c.tenant,manual);
    const join=await handleCampaignRequest(json(`/v1/human/campaigns/${c.campaign}/candidates`,{tenantId:c.tenant,leadIds:[manual]}),f.env,c.user);
    assert.equal(join.status,200,await join.clone().text());
    assert.equal((await join.json()).inserted,1);
@@ -79,7 +80,7 @@ test('two companies: CSV and manual numbers are called and answers land only in 
    assert.equal(r.status,202,await r.text());
   }
   // 5. Dispatcher: one call at a time per company, each answered fully.
-  const config=await approvedCampaignPhone(f.env);
+  const config=await approvedCampaignPhone(f.env,{communicationType:'service'});
   const dialed={[tid]:[],[tid2]:[]};let clock=now,seq=0;
   for(let round=0;round<3;round++){
    for(const c of companies){

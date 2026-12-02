@@ -4,6 +4,9 @@ import {fixture,tid,cid,lead,now,at,until,admin,client,route,setup,accepted,seed
 import {scriptedCampaignConfiguration,inCallingWindow,runScriptedCampaignCron,tickScriptedTenant} from '../src/scripted-campaign-dispatch.mjs';
 import {approvedCampaignPhone,SCRIPTED_CALLING_POLICY} from '../src/scripted-phone-pilot.mjs';
 async function tickTenant(env,db,tid,options){
+ delete env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+ delete env.AR3D_PLIVO_SERVICE_CALLER_SERIES;
+ delete env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
  return tickScriptedTenant(env,db,tid,await approvedCampaignPhone(env,{communicationType:'service'}),options);
 }
 test('migrated database: admin approval → client start → exactly one Plivo dispatch → verified status',async()=>{
@@ -30,6 +33,12 @@ test('property enquiry follow-ups use the rented 080 service caller without a pr
   await setup(f);
   delete f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER;
   delete f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
+  const extended=await route(f,'clearances',{tenantId:tid,leadIds:[lead],purpose:'property_information',
+   dndReference:'dnd-ref',expiresAt:new Date(now+8*86400000).toISOString()},admin);
+  assert.equal(extended.status,400,'customer clearance cannot be extended beyond seven days');
   const configuration=await scriptedCampaignConfiguration(f.env);
   assert.equal(configuration.ready,true,JSON.stringify(configuration));
   let caller=null;

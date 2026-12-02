@@ -20,15 +20,16 @@ function seed(f,n,per){
  const P=r.prepare("INSERT INTO calling_policies(tenant_id,enabled,flow_id,approval_reference,expires_at,daily_limit,max_seconds,updated_by,updated_at) VALUES(?,1,?,'synthetic-approval',?,100,180,'admin',?)");
  const D=r.prepare("INSERT INTO call_campaign_drafts(tenant_id,id,name,language_mode,purpose,status,created_by,created_at,updated_at) VALUES(?,?,'Scale','hi','property_information','draft','client',?,?)");
  const R=r.prepare("INSERT INTO calling_runs(tenant_id,id,campaign_id,state,created_by,created_at,updated_at) VALUES(?,?,?,'running','client',?,?)");
- const L=r.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,'Synthetic buyer',?,'excel',?,?)");
+ const L=r.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,enquiry_at,created_at,updated_at) VALUES(?,?,'Synthetic buyer',?,'excel',?,?,?)");
  const V=r.prepare("INSERT INTO calling_clearances(tenant_id,lead_id,purpose,consent_reference,dnd_reference,expires_at,reviewed_by,reviewed_at) VALUES(?,?,'property_information','consent-ref','dnd-ref',?,'admin',?)");
  const C=r.prepare("INSERT INTO lead_consent_claims(tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,expires_at,source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at) VALUES(?,?,?,?,'yes','explicit','property_information','signed_form','consent-ref',?,?,?,?,?,?,'approved','admin',?)");
  const J=r.prepare("INSERT INTO calling_jobs(tenant_id,id,run_id,lead_id,state,flow_id,created_at,updated_at) VALUES(?,?,?,?,'queued',?,?,?)");
  c.exec('BEGIN');r.exec('BEGIN');
+ const capturedAt=new Date(anchor-3600000).toISOString();
  for(let i=0;i<n;i++){
   const t=tenantId(i),camp=crypto.randomUUID(),run=crypto.randomUUID();
   T.run(t,'scale-'+i,at,at);M.run('scale-'+i,t,at);P.run(t,SCRIPTED_CALLING_POLICY,until,at);D.run(t,camp,at,at);R.run(t,run,camp,at,at);
-  for(let k=0;k<per;k++){const lead=crypto.randomUUID(),mobile='+9190'+String(i*10+k).padStart(8,'0');L.run(t,lead,mobile,at,at);C.run(t,crypto.randomUUID(),lead,mobile,new Date(anchor-3600000).toISOString(),until,'Synthetic consent record','scale-'+i+'-'+k,'client',at,at);V.run(t,lead,until,at);J.run(t,crypto.randomUUID(),run,lead,SCRIPTED_CALLING_POLICY,at,at)}
+  for(let k=0;k<per;k++){const lead=crypto.randomUUID(),mobile='+9190'+String(i*10+k).padStart(8,'0');L.run(t,lead,mobile,capturedAt,at,at);C.run(t,crypto.randomUUID(),lead,mobile,capturedAt,until,'Synthetic consent record','scale-'+i+'-'+k,'client',at,at);V.run(t,lead,until,at);J.run(t,crypto.randomUUID(),run,lead,SCRIPTED_CALLING_POLICY,at,at)}
  }
  c.exec('COMMIT');r.exec('COMMIT');
 }

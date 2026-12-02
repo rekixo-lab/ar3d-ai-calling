@@ -292,7 +292,7 @@ test('CSV campaign → approved dial → seven signed answers → client CRM res
  for(const editDuringCall of [false,true]){
   const f=fixture();
   try{
-   const csv='Name,Mobile,Preferred Location,Lead Source,Consent Declared\nNew CSV customer,9000000005,Old city,Website,Unknown';
+   const csv='Name,Mobile,Preferred Location,Lead Source,Consent Declared,Enquiry Date\nNew CSV customer,9000000005,Old city,Website,Unknown,2026-11-20';
    const batch={tenantId:tid,csv,campaign:{name:'November CSV',language:'en',requestId:crypto.randomUUID()}};
    const commit=user=>handleCrmRequest(new Request(origin+'/v1/human/import/commit',{
     method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(batch)
@@ -316,10 +316,11 @@ test('CSV campaign → approved dial → seven signed answers → client CRM res
    assert.deepEqual(review.leads.map(x=>x.id),[csvLead]);
    const start=await route(f,'runs',{tenantId:tid,campaignId:draft.campaignId,action:'start'});
    assert.equal(start.status,202,await start.text());
-   const env=f.env,config=await approvedCampaignPhone(env);
+   const env=f.env,config=await approvedCampaignPhone(env,{communicationType:'service'});
    const waiting=await tickScriptedTenant(env,f.r.wrap,tid,config,{now,apiFetch:()=>assert.fail('clearance is required')});
    assert.equal(waiting.state,'idle_or_clearance_required');
    const capturedAt=new Date(now-3600000).toISOString(),reviewedAt=new Date(now).toISOString();
+   f.r.db.prepare('UPDATE leads SET enquiry_at=? WHERE tenant_id=? AND id=?').run(capturedAt,tid,csvLead);
    f.r.db.prepare(`INSERT INTO lead_consent_claims
     (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
      source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
