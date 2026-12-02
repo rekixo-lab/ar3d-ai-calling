@@ -140,7 +140,7 @@ export async function handleConsentRequest(req,env,user){
   try{
     let data=null;
     if(method==='POST'){
-      if(route!=='consent-evidence')return fail('method not allowed',405);
+      if(!['consent-evidence','consent-claims'].includes(route))return fail('method not allowed',405);
       data=await boundedPayload(req);
     }else if(method!=='GET')return fail('method not allowed',405);
     const tenantId=method==='GET'?url.searchParams.get('tenantId'):data.tenantId;
@@ -156,7 +156,7 @@ export async function handleConsentRequest(req,env,user){
         db.prepare(`INSERT INTO lead_consent_claims
           (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,
            evidence_reference,captured_at,source_name,source_reference,submitted_by,submitted_at,review_status)
-          VALUES(?,?,?,?,'yes','explicit',?,?,?,?,?,?,?,?,?,'pending')`)
+          VALUES(?,?,?,?,'yes','explicit',?,?,?,?,?,?,?,?,'pending')`)
           .bind(tid,claimId,leadId,lead.mobile_e164,ev.purpose,ev.source,ev.reference,ev.capturedAt,
             ev.source,ev.reference,user.id,at),
         db.prepare(`INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at)
