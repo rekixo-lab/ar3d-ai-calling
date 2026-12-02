@@ -160,9 +160,9 @@ const EXCEL_DATE_HEADERS=Object.freeze({
   consentCapturedAt:['consent captured at','consent date','permission date','consent given at'],
   consentExpiresAt:['consent expires at','consent expiry','permission expiry'],
 });
-function normalizedHeader(value){return String(value||'').trim().toLowerCase().replace(/[\\s_-]+/g,' ')}
+function normalizedHeader(value){return String(value||'').trim().toLowerCase().replace(/[\s_-]+/g,' ')}
 function excelSerialDate(raw,date1904,kind){
- if(!/^\\d+(?:\\.\\d+)?$/.test(raw))return raw;
+ if(!/^\d+(?:\.\d+)?$/.test(raw))return raw;
  const serial=Number(raw),whole=Math.floor(serial),fraction=serial-whole;
  if(!Number.isFinite(serial)||serial<0||serial>2958465||(!date1904&&whole===60))
   fail('invalid Excel date serial');
