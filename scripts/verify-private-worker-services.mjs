@@ -1,5 +1,7 @@
-// Fail closed before any production D1 migration if an explicitly enabled
-// private Worker service binding points at a missing Cloudflare Worker.
+// Verify explicitly enabled private Worker services before production writes.
+// A missing optional authority disables its complete dispatch lane; malformed,
+// exposed or inaccessible services still block deployment.
+import {appendFileSync} from 'node:fs';
 import {readBoundedBytes} from '../src/scripted-speech.mjs';
 const API='https://api.cloudflare.com/client/v4';
 const kinds=['consent','dnd','notice-record','notice-identity','gst-irp'];
@@ -40,7 +42,22 @@ async function verifyExposure(accountId,token,service,fetcher){
  // Require no custom domain at all, including disabled/preview-only domains.
  if(domains.result.length)throw Error('private_worker_custom_domain_present:'+service);
 }
-export async function verifyPrivateWorkerServices({accountId,token,env=process.env,fetcher=fetch,kind=null}={}){
+export function privateServiceReadinessOverrides(missing,env={}){
+ if(!Array.isArray(missing)||missing.some(x=>typeof x!=='string'))throw Error('invalid_private_worker_missing_list');
+ const set=new Set(missing),overrides={};
+ if(set.has('ar3d-calling-consent')||set.has('ar3d-calling-dnd')){
+  overrides.AR3D_CONSENT_BINDING_READY='false';
+  overrides.AR3D_DND_BINDING_READY='false';
+ }
+ if(set.has('ar3d-calling-notice-record')||set.has('ar3d-calling-notice-identity'))
+  overrides.AR3D_NOTICE_BINDINGS_READY='false';
+ if(set.has('ar3d-calling-gst-irp')){
+  if(env.AR3D_GST_IRP_ENABLED==='approved')throw Error('gst_irp_worker_missing_when_enabled');
+  overrides.AR3D_GST_IRP_BINDING_READY='false';
+ }
+ return overrides;
+}
+export async function verifyPrivateWorkerServices({accountId,token,env=process.env,fetcher=fetch,kind=null,allowMissing=false}={}){
  if(typeof accountId!=='string'||!/^[a-f0-9]{32}$/i.test(accountId)||typeof token!=='string'||token.length<20)
   throw Error('private_worker_inspection_credentials_missing');
  if(kind!==null&&!kinds.includes(kind))throw Error('invalid_private_worker_kind');
@@ -66,19 +83,30 @@ export async function verifyPrivateWorkerServices({accountId,token,env=process.e
   try{await response.body?.cancel()}catch{}
   verified.push(item.service);
  }
- if(missing.length)throw Error('required_private_workers_missing:'+missing.join(','));
+ if(missing.length&&!allowMissing)throw Error('required_private_workers_missing:'+missing.join(','));
  for(const service of verified)await verifyExposure(accountId,token,service,fetcher);
- return {verified};
+ return {verified,missing};
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
  try{
-  const args=process.argv.slice(2);
-  if(args.length&&!(args.length===2&&args[0]==='--kind'&&kinds.includes(args[1])))throw Error('invalid_private_worker_kind');
+  const args=process.argv.slice(2),allowMissing=args.includes('--allow-missing');
+  const kindIndex=args.indexOf('--kind'),kind=kindIndex>=0?args[kindIndex+1]:null;
+  if(args.some((arg,i)=>arg==='--kind'&&(i!==kindIndex||!kinds.includes(args[i+1])))||
+     args.some(arg=>!['--allow-missing','--kind',...(kind? [kind]:[])].includes(arg))||
+     kind!==null&&kindIndex<0||kindIndex>=0&&(!kind||kindIndex!==args.length-2)||
+     allowMissing&&kind!==null)throw Error('invalid_private_worker_kind');
   const result=await verifyPrivateWorkerServices({
    accountId:process.env.CLOUDFLARE_ACCOUNT_ID,
    token:process.env.CLOUDFLARE_API_TOKEN,
-   env:process.env,kind:args[1]??null
+   env:process.env,kind,allowMissing
   });
+  if(allowMissing&&result.missing.length){
+   const overrides=privateServiceReadinessOverrides(result.missing,process.env);
+   if(Object.keys(overrides).length&&!process.env.GITHUB_ENV)throw Error('private_worker_readiness_output_unavailable');
+   for(const [name,value] of Object.entries(overrides))appendFileSync(process.env.GITHUB_ENV,name+'='+value+'\\n',{encoding:'utf8',mode:0o600});
+   console.log('Missing private Workers:',result.missing.join(', '));
+   console.log('Dependent commercial dispatch lanes disabled for this release.');
+  }
   console.log('Private Worker services verified:',result.verified.length?result.verified.join(', '):'none required');
  }catch(e){
   console.error('Production publish blocked by private Worker preflight:',String(e?.message||'inspection failed'));
