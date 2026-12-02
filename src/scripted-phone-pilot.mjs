@@ -427,7 +427,7 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
     Math.min(consentUntil,localDndUntil,carrierDndUntil)>clock();
   };
   const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(localDndUntil)&&
-   Number.isSafeInteger(carrierDndUntil)&&Math.min(consentUntil,localDndUntil,carrierDndUntil)>Date.now());
+   Number.isSafeInteger(carrierDndUntil)&&Math.min(consentUntil,localDndUntil,carrierDndUntil)>clock());
   if(commercial)await refreshPermission();
   const gate=commercial?await campaignDispatchInterlock(control):{paused:false,providerBlocked:false};
   if(gate.providerBlocked){
