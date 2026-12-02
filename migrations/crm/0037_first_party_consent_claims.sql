@@ -7,7 +7,6 @@ ALTER TABLE leads ADD COLUMN lead_source_detail TEXT
 ALTER TABLE leads ADD COLUMN lead_source_reference TEXT
   CHECK(lead_source_reference IS NULL OR length(lead_source_reference) BETWEEN 4 AND 160);
 ALTER TABLE leads ADD COLUMN enquiry_at TEXT;
-ALTER TABLE lead_opt_out_events ADD COLUMN captured_at TEXT;
 
 CREATE TABLE IF NOT EXISTS lead_consent_claims (
   tenant_id TEXT NOT NULL,
