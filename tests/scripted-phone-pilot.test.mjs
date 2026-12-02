@@ -103,7 +103,7 @@ test('commercial caller routing requires exact 140, approved 080/1601 service an
   assert.equal(bfsi.caller,'+911600123456');
   assert.equal(bfsi.regulatorLicense,'synthetic-regulator-license');
 
-  f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER='+918000000000';
+  f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER='+918112345678';
   f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES='080';
   assert.equal(await approvedCampaignPhone(f.env,{communicationType:'service'}),null,
    'a malformed 080 caller must not pass the service route');
