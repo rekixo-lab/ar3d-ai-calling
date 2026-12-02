@@ -318,7 +318,7 @@ export async function runScriptedCampaignCron(baseEnv,{now=Date.now(),apiFetch=f
  if(baseEnv.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled')return {processed:0};
  // Bad schedule inputs fail closed before making any provider or CRM request.
  if(!Number.isSafeInteger(now)||now<0)throw Error('invalid Calling cron time');
- const config=await approvedCampaignPhone(baseEnv);
+ const config=await approvedCampaignPhone(baseEnv,{communicationType:'promotional'});
  if(!config)return {processed:0};
  const cfg=settings||await dispatchSettings(baseEnv);
  let {env,meter}=budgetedEnv(baseEnv,cfg.queryBudget);
