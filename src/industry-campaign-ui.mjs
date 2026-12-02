@@ -53,7 +53,7 @@ function industryNoticePanel(tenantId,content,{admin=false,editable=false}={}){
   const prev=btn('Previous',()=>work(async()=>{offset=Math.max(0,offset-50);await load()}),true),next=btn('Next',()=>work(async()=>{offset+=50;await load()}),true);prev.disabled=offset===0;next.disabled=!data.hasMore;jobs.append(div('formrow',prev,next));
  };
  if(admin){
-  for(const field of [consent,dnd,provider,privateRef])field.maxLength=160;search.maxLength=80;
+  for(const field of [dnd,provider,privateRef])field.maxLength=160;search.maxLength=80;
   const date=new Date(Date.now()+86400000);expiry.value=new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
   const review=btn('Review selected recipients',()=>work(async()=>{
    if(!snapshot.value||!selectedLeads.size||!dnd.value.trim()||provider.value.trim().length<10)throw Error('Select a snapshot, recipients with approved first-party consent claims, and current DND/provider references.');
