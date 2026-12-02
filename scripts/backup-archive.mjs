@@ -68,13 +68,46 @@ export function verifyRestore(parts){
 // A separate strict gate verifies every current schema object, billing
 // links and privacy evidence, without writing decrypted customer SQL to disk.
 // Older archives remain inspectable but are not declared current-ready.
+// Keep failed restore diagnostics aggregate-only: no IDs, phones, SQL or amounts.
+export function currentRestoreDiagnostics(evidence,run={}){
+ const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+ const schema=value=>value&&typeof value==='object'?{
+  requiredObjects:count(value.requiredObjects),missingObjects:count(value.missingObjects),
+  changedObjects:count(value.changedObjects),unexpectedObjects:count(value.unexpectedObjects),
+  integrity:value.integrity===true,foreignKeys:value.foreignKeys===true,passed:value.passed===true
+ }:null;
+ const pairedFields=['sharedScopeMismatches','settledHoldsChecked','handoffScopeMismatches',
+  'handoffFundingMismatches','mismatchedReceipts','brokenLedgerLinks','overcommittedWallets',
+  'erasureEvidenceMismatches','reactivatedContacts'];
+ const paired=value=>value&&typeof value==='object'?{
+  ...Object.fromEntries(pairedFields.map(key=>[key,count(value[key])])),
+  passed:value.passed===true
+ }:null;
+ const error=typeof evidence?.error==='string'&&/^[a-z0-9_]{1,80}$/.test(evidence.error)?evidence.error:null;
+ const runnerErrorCode=typeof run?.error?.code==='string'&&/^[A-Z0-9_]{1,40}$/.test(run.error.code)?run.error.code:null;
+ return {
+  passed:evidence?.passed===true,
+  ...(schema(evidence?.control)?{control:schema(evidence.control)}:{}),
+  ...(schema(evidence?.crm)?{crm:schema(evidence.crm)}:{}),
+  ...(paired(evidence?.paired)?{paired:paired(evidence.paired)}:{}),
+  ...(error?{error}:{}),
+  ...(Number.isInteger(run?.status)?{exitStatus:run.status}:{}),
+  ...(runnerErrorCode?{runnerErrorCode}:{})
+ };
+}
+
 export function verifyCurrentRestore(parts){
  if(!Array.isArray(parts)||parts.length!==2||parts.some(b=>!Buffer.isBuffer(b)||!b.length||b.length>MAX))throw Error('Invalid restore parts');
  const frames=parts.flatMap(b=>{const len=Buffer.alloc(4);len.writeUInt32BE(b.length);return [len,b]});
  const script=fileURLToPath(new URL('./verify-current-restore.py',import.meta.url));
  const result=spawnSync('python3',['-I',script],{input:Buffer.concat(frames),timeout:180000,maxBuffer:65536,stdio:['pipe','pipe','ignore']});
  let evidence;try{evidence=JSON.parse(String(result.stdout||''))}catch{}
- if(result.error||result.status!==0||evidence?.passed!==true)throw Error('Current paired restore verification failed');
+ if(result.error||result.status!==0||evidence?.passed!==true){
+  const error=Error('paired_restore_verification_failed');
+  error.code='paired_restore_verification_failed';
+  error.diagnostics=currentRestoreDiagnostics(evidence,result);
+  throw error;
+ }
  return evidence;
 }
 function usage(){throw Error('Usage: seal <control.sql> <crm.sql> <key> <archive> | verify <archive> <key> | verify-restore <archive> <key> | verify-current-restore <archive> <key> | extract <archive> <key> <new-private-dir>')}
