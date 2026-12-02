@@ -7,7 +7,8 @@ import {behaviorDispatchReadiness,fundBehaviorJob,dispatchBehaviorJob,recoverBeh
 import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE,prioritizeBehaviorRecovery} from '../src/ai-behavior-queue.mjs';
 import {handleScriptedPhoneCallback,finishCampaignOptOut} from '../src/scripted-phone-pilot.mjs';
 import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
-import {behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit} from '../src/ai-behavior-jobs-common.mjs';
+import {behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorCommunicationType} from '../src/ai-behavior-jobs-common.mjs';
+import {approvedCampaignPhone} from '../src/scripted-phone-pilot.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
 import {handleAiBehaviorVoiceRequest,readApprovedBehaviorPack,readPinnedBehaviorPrompt} from '../src/ai-behavior-voice-routes.mjs';
 import {behaviorVoicePlan,sarvamSpeechRequest,speechEstimateMicros} from '../src/ai-behavior-voice-plan.mjs';
@@ -75,6 +76,29 @@ test('AI behavior readiness uses first-party databases and does not require exte
  }finally{f.close()}
 });
 
+
+test('AI Behavior uses 080 for service follow-ups, 1600 for BFSI notices and 140 for promotions',async()=>{
+ const f=fixture();try{
+  configureScriptedCampaign(f);
+  delete f.env.AR3D_AI_BEHAVIOR_COMMUNICATION_TYPE;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
+  const serviceType=behaviorCommunicationType(f.env,'appointment_reminder');
+  assert.equal(serviceType,'service');
+  const service=await approvedCampaignPhone(f.env,{communicationType:serviceType});
+  assert.equal(service.caller,f.env.AR3D_PLIVO_CALLER_NUMBER);
+  assert.equal(service.serviceCallerSeries,'080');
+  assert.equal(behaviorCommunicationType(f.env,'school_admission'),'service');
+  assert.equal(behaviorCommunicationType(f.env,'property_information'),'service');
+  assert.equal(behaviorCommunicationType(f.env,'banking_service_notice'),'bfsi_service');
+  const bfsi=await approvedCampaignPhone(f.env,{communicationType:behaviorCommunicationType(f.env,'banking_service_notice')});
+  assert.equal(bfsi.caller,'+911600123456');
+  assert.equal(behaviorCommunicationType(f.env,'automobile_enquiry'),'promotional');
+  const promo=await approvedCampaignPhone(f.env,{communicationType:behaviorCommunicationType(f.env,'automobile_enquiry')});
+  assert.equal(promo.caller,'+911401234567');
+ }finally{f.close()}
+});
 
 test('speech plan pins the same voice, typed replies, FAQs and system prompts; no customer data synthesis',async()=>{
  const q={field:'interest',text:'Interested?',type:'yes_no',choices:[],when:null,rules:[{equals:'no',reply:'Thank you for your time.',action:'end'}],retries:1,optional:false};
