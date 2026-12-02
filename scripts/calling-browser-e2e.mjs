@@ -684,8 +684,8 @@ try{
  await adminPage.getByRole('link',{name:'Dashboard',exact:true}).click();
  const activation=adminPage.getByRole('region',{name:'Client calling activation'});
  await activation.getByRole('button',{name:'Enable client calling',exact:true}).click();
+ await activation.getByText('Enabling client calling…',{exact:true}).waitFor({state:'detached'});
  const activationStatus=activation.getByRole('status');
- await activationStatus.waitFor();
  const activationMessage=(await activationStatus.innerText()).trim();
  const activationMatch=activationMessage.match(/^Calling enabled for (\d+) client compan(?:y|ies)\./);
  assert.ok(activationMatch,'Client activation did not complete successfully: '+activationMessage);
