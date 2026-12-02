@@ -191,7 +191,7 @@ test('explicit CRM column mapping supports arbitrary headings without inferring 
 });
 test('mapped CSV preview and commit use identical validation; inspection cannot write CRM',async()=>{
  const e=fakeEnvironment();
- const data={tenantId,format:'csv',csv:'Guardian,Contact\nSynthetic guardian,9876543210'};
+ const data={tenantId,format:'csv',csv:'Guardian,Contact,Lead Source,Consent Declared\nSynthetic guardian,9876543210,Website,Unknown'};
  let r=await worker.fetch(request('/v1/human/import/columns','POST',data),e.env);
  assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).columns[1].label,'Contact');
  assert.ok(!e.log.some(x=>/INSERT INTO leads/i.test(x.sql)));
