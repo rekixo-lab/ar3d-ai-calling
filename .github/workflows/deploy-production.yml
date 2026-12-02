@@ -25,7 +25,6 @@ on:
         default: none
         options:
           - none
-          - calling-authorities
           - notice-issuers
           - gst-irp
           - all
@@ -56,8 +55,6 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       AR3D_PLIVO_CALLER_NUMBER: ${{ vars.AR3D_PLIVO_CALLER_NUMBER || '+918065491333' }}
-      AR3D_CONSENT_BINDING_READY: ${{ vars.AR3D_CONSENT_BINDING_READY }}
-      AR3D_DND_BINDING_READY: ${{ vars.AR3D_DND_BINDING_READY }}
       AR3D_NOTICE_BINDINGS_READY: ${{ vars.AR3D_NOTICE_BINDINGS_READY }}
       AR3D_GST_IRP_BINDING_READY: ${{ vars.AR3D_GST_IRP_BINDING_READY }}
       AR3D_GST_IRP_ENABLED: ${{ vars.AR3D_GST_IRP_ENABLED }}
@@ -97,22 +94,6 @@ jobs:
             echo "::error::GST IRP is marked approved but the private GSP/IRP service binding is not ready."
             exit 1
           fi
-      - name: Report consent authority readiness without enabling commercial dispatch
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]; then
-            echo "::warning::Independent consent authority is not configured; commercial dispatch will remain disabled."
-          fi
-      - name: Report carrier DND readiness without enabling commercial dispatch
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]; then
-            echo "::warning::Carrier DND authority is not configured; commercial dispatch will remain disabled."
-          fi
       - name: Require verified 080 internal pilot caller before production publish
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
         shell: bash
@@ -132,7 +113,6 @@ jobs:
           set -euo pipefail
           test "$AUTHORITY_REVIEWED" = true || { echo "::error::Independent provider acceptance required."; exit 1; }
           case "$SELECTED_GROUP" in
-            calling-authorities) ;;
             notice-issuers) test "$AR3D_NOTICE_BINDINGS_READY" = true ;;
             gst-irp) test "$AR3D_GST_IRP_BINDING_READY" = true ;;
             all) test "$AR3D_NOTICE_BINDINGS_READY" = true && test "$AR3D_GST_IRP_BINDING_READY" = true ;;
@@ -143,8 +123,6 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && inputs.private_authorities != 'none'
         env:
           SELECTED_GROUP: ${{ inputs.private_authorities }}
-          AR3D_PRIVATE_CONSENT_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_CONSENT_SECRETS_JSON }}
-          AR3D_PRIVATE_DND_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_DND_SECRETS_JSON }}
           AR3D_PRIVATE_NOTICE_RECORD_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_NOTICE_RECORD_SECRETS_JSON }}
           AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON }}
           AR3D_PRIVATE_GST_IRP_SECRETS_JSON: ${{ secrets.AR3D_PRIVATE_GST_IRP_SECRETS_JSON }}
@@ -166,7 +144,7 @@ jobs:
           PRIVATE_DIR="$RUNNER_TEMP/ar3d-private-authority-deploy"
           while IFS= read -r kind; do
             case "$kind" in
-              consent|dnd|notice-record|notice-identity|gst-irp) ;;
+              notice-record|notice-identity|gst-irp) ;;
               *) exit 1 ;;
             esac
             if ! npx --yes wrangler@4.169.0 deploy --config "deploy/private-$kind.jsonc" --secrets-file "$PRIVATE_DIR/$kind.json" >"$PRIVATE_DIR/deploy.log" 2>&1; then
