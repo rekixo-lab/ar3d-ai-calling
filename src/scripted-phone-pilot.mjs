@@ -102,7 +102,7 @@ function phoneConfiguration(env,callerOverride=env.AR3D_PLIVO_CALLER_NUMBER){
 }
 
 function configuration(env){
- const phone=phoneConfiguration(env,env.AR3D_PLIVO_INTERNAL_PILOT_CALLER_NUMBER||env.AR3D_PLIVO_CALLER_NUMBER),destination=env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER;
+ const phone=phoneConfiguration(env,env.AR3D_PLIVO_CALLER_NUMBER),destination=env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER;
  const tenant=env.AR3D_SCRIPTED_PILOT_TENANT_ID,lead=env.AR3D_SCRIPTED_PILOT_LEAD_ID;
  if(!phone||env.AR3D_SCRIPTED_PILOT_ENABLED!=='enabled'||!MOBILE.test(destination||'')||
     !UUID.test(tenant||'')||!UUID.test(lead||''))return null;
