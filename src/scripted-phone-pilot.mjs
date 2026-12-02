@@ -484,8 +484,13 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
    // proof from the independently approved consent authority as well.
    consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
    authorityConsentUntil=consentUntil===null?null:await providerConsentExpiry(dnd.consentBinding,scope);
-   localDndUntil=authorityConsentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock(),localVerified:true});
+   localDndUntil=authorityConsentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock()});
    carrierDndUntil=localDndUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
+   if(!Number.isSafeInteger(carrierDndUntil)||carrierDndUntil<=Date.now())return false;
+   // External lookups are asynchronous. Re-read local consent and both
+   // tenant/platform suppressions after them, immediately before Plivo POST.
+   consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
+   localDndUntil=await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock()});
    return Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(authorityConsentUntil)&&authorityConsentUntil>Date.now()&&
     Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&carrierDndUntil>Date.now()&&
     Math.min(consentUntil,localDndUntil)>clock();
