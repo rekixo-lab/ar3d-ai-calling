@@ -1003,7 +1003,7 @@ test('legacy pending suppression preserves signed hangup before completing STOP'
 test('commercial POST rechecks scope-bound expiry after final authorization and preserves no-submission evidence',async()=>{
  for(const expiring of ['consent','authority','dnd','missing-authority','denied-authority',null]){
   const f=fixture();
-  const config={authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+918000000000'};
+  const config={authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+911401234567',communicationType:'promotional',callerApprovalReference:'synthetic-140-allocation'};
   try{
    let rejected=false,posted=0,checked=0;
    const control={prepare(sql){
@@ -1081,7 +1081,7 @@ test('commercial POST rechecks platform-wide DND after the final authorization c
  }})}}};
  const binding={async fetch(req){return Response.json({...await req.json(),decision:'allowed',expiresAt:Date.now()+30000})}};
  const consentBinding={async fetch(req){return Response.json({...await req.json(),audience:'ar3d_calling_consent',decision:'allowed',evidenceSha256:'a'.repeat(64),consentRecordedAt:Date.now()-1000,expiresAt:Date.now()+30000})}};
- const result=await submitScriptedPhone(control,{authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+918000000000'},
+ const result=await submitScriptedPhone(control,{authId:'SYNTHETIC123',authorization:'Basic synthetic',origin,caller:'+911401234567',communicationType:'promotional',callerApprovalReference:'synthetic-140-allocation'},
   callId,internalNumber,60,async()=>{posts++;return accepted()},
   {commercial:true,dnd:{binding,consentBinding,crmDb,tenantId:tid,leadId:lead,purpose:'property_information',consentReference:'verified-fixture'},
    beforeSubmit:async()=>true});
