@@ -229,11 +229,11 @@ try{
  await page.getByRole('button',{name:'Download CSV / Excel-compatible template',exact:true}).waitFor();
  await page.screenshot({path:'artifacts/calling-customers-'+viewport.width+'.png',fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- const file=page.locator('input[type=file]');await file.setInputFiles({name:'customers.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Mobile\r\nFictional buyer,9000000001\r\n')});
+ const file=page.locator('input[type=file]');await file.setInputFiles({name:'customers.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Mobile,Lead Source,Consent Declared\r\nFictional buyer,9000000001,Website,Unknown\r\n')});
  await page.getByRole('button',{name:'Validate & Preview',exact:true}).click();await page.getByText(/1 valid rows; 1 existing; /).waitFor();
  await page.getByRole('button',{name:'Save customers only',exact:true}).click();await page.getByText('Import finished: 0 new, 1 duplicates, 0 consent claims pending review, 0 Do Not Call entries blocked. No calls placed.',{exact:true}).waitFor();
  await page.locator('input[type=file]').setInputFiles({name:'campaign.csv',mimeType:'text/csv',
-  buffer:Buffer.from('Name,Mobile\r\nUploaded buyer,9000000005\r\n')});
+  buffer:Buffer.from('Name,Mobile,Lead Source,Consent Declared\r\nUploaded buyer,9000000005,Website,Unknown\r\n')});
  await page.getByRole('button',{name:'Validate & Preview',exact:true}).click();
  assert.equal(await page.getByLabel('Campaign name for this file').isVisible(),false);
  await page.getByText('Prepare a calling campaign',{exact:true}).click();
