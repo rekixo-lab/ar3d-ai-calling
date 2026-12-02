@@ -17,8 +17,9 @@ test('production release applies first-party consent and global suppression migr
  assert.ok(deploy.includes('migrations/crm/0037_first_party_consent_claims.sql'));
  assert.ok(deploy.includes('migrations/control/0059_global_call_suppressions.sql'));
  assert.ok(deploy.includes('first_party_calling_upgrade'));
- assert.doesNotMatch(deploy,/AR3D_CONSENT_BINDING_READY/);
+ assert.match(deploy,/AR3D_CONSENT_BINDING_READY/);
  assert.match(deploy,/AR3D_DND_BINDING_READY/);
+ assert.ok(deploy.indexOf('Require independent consent authority binding before production publish')<deploy.indexOf('Plan isolated main operation; verify both D1 and R2 identities'));
 });
 
 test('guarded production deployment embeds and verifies the actual checkout',()=>{
