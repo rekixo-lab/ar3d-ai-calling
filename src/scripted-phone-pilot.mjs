@@ -174,8 +174,7 @@ function commercialCommunicationTypeForCaller(caller){
 function callbackPhoneConfiguration(env,row,base){
  if(!row?.job_id)return base;
  const type=commercialCommunicationTypeForCaller(row.caller);
- const selected=type?approvedCommercialCaller(env,type):null;
- if(selected?.caller===row.caller)return phoneConfiguration(env,row.caller);
+ if(type)return phoneConfiguration(env,row.caller);
  // Preserve callbacks and signed hangup reconciliation for calls accepted
  // before the new caller-series gate was deployed. This does not authorize
  // any new submission from the legacy caller.
