@@ -40,7 +40,7 @@ test('two companies: CSV and manual numbers are called and answers land only in 
   const shared='9000000030'; // same buyer number in both companies
   for(const [i,c] of companies.entries()){
    // 1. CSV upload that prepares a campaign.
-   const csv=`Name,Mobile\nShared buyer ${i},${shared}\nCSV buyer ${i},90000000${40+i}`;
+   const csv=`Name,Mobile,Lead Source,Consent Declared\nShared buyer ${i},${shared},Website,Unknown\nCSV buyer ${i},90000000${40+i},Referral,Unknown`;
    const imported=await handleCrmRequest(json('/v1/human/import/commit',{tenantId:c.tenant,csv,campaign:{name:'Campaign '+i,language:i?'hi':'en',requestId:crypto.randomUUID()}}),f.env,c.user);
    assert.equal(imported.status,201,await imported.clone().text());
    c.campaign=(await imported.json()).campaignId;
