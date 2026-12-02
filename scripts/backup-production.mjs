@@ -182,6 +182,11 @@ export function requireFreshBackup(result,now=Date.now()){
   throw Error('backup_manifest_stale_or_future');
  return result;
 }
+export function safeBackupFailureCode(error){
+ const code=typeof error?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(error.code)?error.code:
+  typeof error?.message==='string'&&/^[a-z0-9_]{1,80}$/.test(error.message)?error.message:null;
+ return code;
+}
 function cli(){
  const [action,...args]=process.argv.slice(2);
  if(!['create','verify','verify-fresh','verify-downloaded','verify-fresh-downloaded'].includes(action)||action==='create'&&args.length!==3||action!=='create'&&args.length!==2)throw Error('usage');
@@ -193,5 +198,5 @@ function cli(){
  return task.then(result=>console.log(JSON.stringify(action.startsWith('verify-fresh')?requireFreshBackup(result):result))).finally(()=>key.fill(0));
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- cli().catch(()=>{console.error('Production backup bundle failed. Check private paths, key, paired restore, R2 snapshot and remote identity.');process.exitCode=1});
+ cli().catch(error=>{console.error('Production backup bundle failed. Check private paths, key, paired restore, R2 snapshot and remote identity.');const code=safeBackupFailureCode(error);if(code)console.error('Safe failure code: '+code);if(error?.diagnostics)console.error('Safe restore diagnostics: '+JSON.stringify(error.diagnostics));process.exitCode=1});
 }

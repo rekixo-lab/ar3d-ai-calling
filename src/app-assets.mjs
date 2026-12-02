@@ -512,7 +512,7 @@ function providerBalancePanel(openView){
   const synced=node('p',{class:'muted',text:'Loading last synced balance…'});
   const lastSync=node('p',{class:'muted',text:''});
   const held=node('p',{class:'muted',text:''});
-  const status=node('p',{class:'muted',role:'status',text:'Paste the full current INR balance from '+source+'.'});
+  const status=node('p',{class:'muted',role:'status',text:provider==='plivo'?'Plivo shows USD. Convert its full balance to INR using your actual settlement rate before syncing.':'Paste the full current INR balance from '+source+'.'});
   const sync=node('button',{class:'btn secondary',type:'button',disabled:'disabled',text:'Sync '+name+' balance',onclick:()=>syncProvider(provider)});
   const state={provider,name,source,card,value,synced,lastSync,held,status,sync,revision:null,row:null,pending:null,busy:false,needsRefresh:false};
   states.set(provider,state);
@@ -548,7 +548,7 @@ function providerBalancePanel(openView){
   const state=states.get(provider);
   if(state.busy||state.revision===null||state.needsRefresh)return;
   if(!state.pending){
-   const raw=prompt('Paste the full current available balance (₹) from '+state.source+'. Enter the total balance, not only the recharge amount:');
+   const raw=prompt('Paste the full current available balance in INR from '+state.source+'. For Plivo, convert its USD cash credit using your actual settlement conversion rate before syncing; Sarvam is already INR. Enter the total balance, not only the recharge amount:');
    if(raw===null)return;
    try{state.pending=Object.freeze({id:crypto.randomUUID(),provider,balanceMicros:parseProviderBalanceMicros(raw),expectedRevision:state.revision});}
    catch(error){asError(error);return;}
@@ -602,7 +602,7 @@ function providerBalancePanel(openView){
  }
  const panel=node('section',{class:'card provider-balances','aria-label':'Provider balances'},[
   div('row between',title('Provider balances','h3'),refresh),div('provider-grid',plivo,sarvam,clients),
-  node('p',{class:'muted',text:'After a recharge, paste each provider’s full current INR balance here. Sync replaces the previous balance; it does not buy credits. Estimated call costs and reservations reduce the available amount until the next sync. The provider’s actual balance applies. Client minutes are managed separately.'})
+  node('p',{class:'muted',text:'Sarvam: paste the INR balance shown in its dashboard. Plivo: its account API reports USD; convert the current USD cash credit to INR using your actual bank/card settlement rate before syncing. Do not guess an exchange rate. Sync replaces the previous observation; it does not buy credits. Costs are estimates until reconciled against provider records. Client minutes are managed separately.'})
  ]);
  return {panel,load,setClients};
 }

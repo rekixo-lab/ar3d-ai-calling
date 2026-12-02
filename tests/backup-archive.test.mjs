@@ -21,3 +21,23 @@ test('offline restore authenticates database roles and rejects dangling referenc
  assert.throws(()=>verifyRestore([control,crm+'CREATE TABLE children(parent REFERENCES leads(id)); INSERT INTO children VALUES(42);']),/crm restore failed/);
  assert.throws(()=>verifyRestore([control,crm+"ATTACH ':memory:' AS other;"]),/crm restore failed/);
 });
+
+import {currentRestoreDiagnostics} from '../scripts/backup-archive.mjs';
+
+test('current restore failure diagnostics expose aggregate counters without customer data',()=>{
+ const safe=currentRestoreDiagnostics({
+  passed:false,error:'restore_evidence_incomplete',
+  control:{requiredObjects:120,missingObjects:0,changedObjects:1,unexpectedObjects:0,integrity:true,foreignKeys:true,passed:false},
+  crm:{requiredObjects:80,missingObjects:0,changedObjects:0,unexpectedObjects:0,integrity:true,foreignKeys:true,passed:true},
+  paired:{sharedScopeMismatches:0,settledHoldsChecked:12,handoffScopeMismatches:0,
+   handoffFundingMismatches:0,mismatchedReceipts:0,brokenLedgerLinks:0,overcommittedWallets:0,
+   erasureEvidenceMismatches:0,reactivatedContacts:0,passed:false},
+  privatePhone:'+919999999999',customerId:'secret'
+ },{status:1,error:{code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'}});
+ assert.equal(safe.passed,false);
+ assert.equal(safe.control.changedObjects,1);
+ assert.equal(safe.paired.settledHoldsChecked,12);
+ assert.equal(safe.runnerErrorCode,'ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+ assert.equal(JSON.stringify(safe).includes('+919999999999'),false);
+ assert.equal(JSON.stringify(safe).includes('secret'),false);
+});
