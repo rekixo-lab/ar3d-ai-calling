@@ -127,6 +127,11 @@ jobs:
       - name: Verify exact production D1 and recordings R2 identities
         id: schema
         if: steps.config.outputs.ready == 'true'
+        env:
+          AR3D_CONSENT_BINDING_READY: 'false'
+          AR3D_DND_BINDING_READY: 'false'
+          AR3D_NOTICE_BINDINGS_READY: 'false'
+          AR3D_GST_IRP_BINDING_READY: 'false'
         shell: bash
         run: |
           set -euo pipefail
