@@ -933,7 +933,9 @@ test('production publish requires both independent consent and official carrier 
  assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
  assert.ok(workflow.includes('if [ "${AR3D_DND_BINDING_READY:-}" != "true" ]'));
  const backup=readFileSync('.github/workflows/backup-production.yml','utf8');
- assert.match(backup,/AR3D_PLIVO_CALLER_NUMBER:\s*\$\{\{ vars\.AR3D_PLIVO_CALLER_NUMBER \}\}/);
+ for(const key of ['AR3D_PLIVO_CALLER_NUMBER','AR3D_CONSENT_BINDING_READY','AR3D_DND_BINDING_READY',
+  'AR3D_NOTICE_BINDINGS_READY','AR3D_GST_IRP_BINDING_READY'])
+  assert.match(backup,new RegExp(key+':\\\\s*\\\\$\\\\{\\\\{ vars\\\\.'+key+' \\\\}\\\\}'));
  assert.ok(backup.indexOf('AR3D_PLIVO_CALLER_NUMBER:')<backup.indexOf('node scripts/main-cloudflare.mjs preflight'));
 });
 
