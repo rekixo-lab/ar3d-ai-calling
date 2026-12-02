@@ -70,6 +70,15 @@ test('CSV captures lead source, purpose-specific consent claim and Do Not Call d
  assert.equal(rows[1].consentDeclared,'no');
  assert.equal(rows[1].doNotCall,true);
 });
+test('Date-only consent capture and expiry use India-local calendar days',()=>{
+ const rows=parseLeadCsv([
+  'Name,Mobile,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At',
+  'India date lead,9876543210,Yes,Explicit,property_information,website_form,evidence-001,2026-11-30,2026-12-01'
+ ].join('\\n'));
+ assert.equal(rows[0].consentCapturedAt,'2026-11-29T18:30:00.000Z');
+ assert.equal(rows[0].consentExpiresAt,'2026-12-01T18:29:59.999Z');
+});
+
 test('CSV rejects incomplete consent claims, inferred claims without expiry and invalid Do Not Call values',()=>{
  const base='Name,Mobile,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call\n';
  for(const row of [
