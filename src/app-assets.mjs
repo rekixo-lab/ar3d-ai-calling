@@ -3166,6 +3166,10 @@ async function callingAdminPanel(main,client=null){
        notice('Consent claim rejected.');await loadQueue();
       }catch(err){asError(err)}finally{approve.disabled=false;reject.disabled=false}
      },true);
+     if(claim.declaredStatus!=='yes'){
+      approve.disabled=true;
+      item.append(node('p',{class:'err',text:'Customer declared no consent. This claim cannot be approved; reject it or leave it pending. Calling remains blocked.'}));
+     }
      if(claim.optedOut){approve.disabled=true;item.append(node('p',{class:'err',text:'Customer has opted out; this claim cannot be approved.'}))}
      actions.append(approve,reject);item.append(actions);queueData.append(item);
     }
