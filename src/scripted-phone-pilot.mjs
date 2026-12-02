@@ -1,5 +1,6 @@
 import {verifiedPlivoGet} from './plivo-signature.mjs';
 import {providerDndExpiry} from './provider-dnd.mjs';
+import {providerConsentExpiry} from './provider-consent.mjs';
 import {firstPartyConsentExpiry,firstPartyDndExpiry} from './first-party-calling-policy.mjs';
 // Shared phone questionnaire with a separately approved internal pilot and customer campaigns.
 import {signalProviderThrottle} from './capacity-signals.mjs';
@@ -415,19 +416,24 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
  try{
   // Keep the expiry, not just a boolean: a proof can expire during the
   // final durable job authorization. Never POST with a stale proof.
-  let consentUntil=null,localDndUntil=null,carrierDndUntil=null;
+  let consentUntil=null,authorityConsentUntil=null,localDndUntil=null,carrierDndUntil=null;
   const scope=commercial&&dnd?{tenantId:dnd.tenantId,leadId:dnd.leadId,destination,purpose:dnd.purpose,consentReference:dnd.consentReference}:null;
   const refreshPermission=async()=>{
    if(!commercial)return true;
    if(!scope)return false;
+   // Local review is necessary but not sufficient: require a fresh, nonce-bound
+   // proof from the independently approved consent authority as well.
    consentUntil=await firstPartyConsentExpiry(dnd.crmDb,scope,{now:clock()});
-   localDndUntil=consentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock(),localVerified:true});
+   authorityConsentUntil=consentUntil===null?null:await providerConsentExpiry(dnd.consentBinding,scope);
+   localDndUntil=authorityConsentUntil===null?null:await firstPartyDndExpiry(control,dnd.crmDb,scope,{now:clock(),localVerified:true});
    carrierDndUntil=localDndUntil===null?null:await providerDndExpiry(dnd.binding,{tenantId:dnd.tenantId,purpose:dnd.purpose,destination});
-   return Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&
-    Math.min(consentUntil,localDndUntil,carrierDndUntil)>clock();
+   return Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(authorityConsentUntil)&&authorityConsentUntil>Date.now()&&
+    Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&carrierDndUntil>Date.now()&&
+    Math.min(consentUntil,localDndUntil)>clock();
   };
-  const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(localDndUntil)&&
-   Number.isSafeInteger(carrierDndUntil)&&Math.min(consentUntil,localDndUntil,carrierDndUntil)>clock());
+  const permitted=()=>!commercial||(Number.isSafeInteger(consentUntil)&&Number.isSafeInteger(authorityConsentUntil)&&
+   authorityConsentUntil>Date.now()&&Number.isSafeInteger(localDndUntil)&&Number.isSafeInteger(carrierDndUntil)&&
+   carrierDndUntil>Date.now()&&Math.min(consentUntil,localDndUntil)>clock());
   if(commercial)await refreshPermission();
   const gate=commercial?await campaignDispatchInterlock(control):{paused:false,providerBlocked:false};
   if(gate.providerBlocked){
