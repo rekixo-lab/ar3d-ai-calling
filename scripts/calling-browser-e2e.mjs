@@ -418,6 +418,8 @@ try{
  await adminPage.getByRole('link',{name:'Company details',exact:true}).click();
  await adminPage.getByRole('heading',{name:'Demo',exact:true}).waitFor();
  await adminPage.getByRole('heading',{name:'Company Knowledge',exact:true}).waitFor();
+ await adminPage.getByRole('heading',{name:'School production review requests',exact:true}).waitFor();
+ await adminPage.getByText('No School production review requests yet.',{exact:true}).waitFor();
  await adminPage.getByRole('link',{name:'Calling Setup',exact:true}).click();
  await adminPage.getByRole('heading',{name:'Client calling activation',exact:true}).waitFor();
  await adminPage.getByRole('button',{name:'Change client'}).click();
