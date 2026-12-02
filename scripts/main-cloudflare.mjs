@@ -171,7 +171,7 @@ export function getCredentials(input) {
 }
 
 export function withMainWorkerCaller(template,internalCaller){
-  if(!/^\\+9180\\d{8}$/.test(internalCaller||'')||!template||typeof template!=='object'||
+  if(!/^\+9180\d{8}$/.test(internalCaller||'')||!template||typeof template!=='object'||
      !template.vars||typeof template.vars!=='object'||Array.isArray(template.vars))
     throw Error('invalid_verified_080_caller');
   return {...template,vars:{...template.vars,AR3D_PLIVO_CALLER_NUMBER:internalCaller}};
