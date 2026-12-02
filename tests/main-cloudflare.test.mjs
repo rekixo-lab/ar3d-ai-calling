@@ -1067,8 +1067,6 @@ test('first-party consent and platform-wide DND migrations have exact fail-close
  assert.ok(workflow.indexOf('migrations/crm/0036_ai_handoff_attempts.sql')<workflow.indexOf('migrations/crm/0037_first_party_consent_claims.sql'));
  assert.equal(workflow.includes('AR3D_CONSENT_BINDING_READY'),true);
  assert.ok(workflow.includes('Require independent consent authority binding before production publish'));
-});
-));
  assert.match(workflow,/AR3D_CONSENT_BINDING_READY:\s*\$\{\{ vars\.AR3D_CONSENT_BINDING_READY \}\}/);
  assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
  assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
