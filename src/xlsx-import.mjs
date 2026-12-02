@@ -1,7 +1,7 @@
 // Bounded, dependency-free XLSX reader for small lead sheets.
 // Reads the first visible worksheet; never evaluates formulas or executes macros.
-// ZIP (stored/deflate) and XML inputs are untrusted. Production usage requires
-// a Cloudflare Workers staging smoke test of DecompressionStream('deflate-raw').
+// ZIP (stored/deflate) and XML inputs are untrusted. Cloudflare Workers documents
+// DecompressionStream('deflate-raw') support; no staging service is required.
 import {parseLeadCsv,MAX_CSV_ROWS} from './csv-import.mjs';
 
 export const MAX_XLSX_BYTES=1024*1024;
