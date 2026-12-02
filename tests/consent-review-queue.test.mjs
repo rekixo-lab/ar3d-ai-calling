@@ -15,6 +15,14 @@ function seed(f,id,purpose,at){
   "VALUES(?,?,?,'website_form',?,?,?,?,'client')")
  .run(tid,id,lead,purpose,'internal-reference-'+id.slice(-3),at,at);
 }
+function seedClaim(f,id,purpose,at){
+ const destination=f.r.db.prepare('SELECT mobile_e164 FROM leads WHERE tenant_id=? AND id=?').get(tid,lead).mobile_e164;
+ f.r.db.prepare(`INSERT INTO lead_consent_claims
+  (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
+   source_name,source_reference,submitted_by,submitted_at,review_status)
+  VALUES(?,?,?,?,'yes','explicit',?,'website_form',?,?,?,?,?,?,'pending')`)
+  .run(tid,id,lead,destination,purpose,'claim-evidence-'+id.slice(-4),at,'Website','source-'+id.slice(-4),'client',at);
+}
 
 test('Simple client evidence queue is read-only, paged and purpose-scoped',async()=>{
  const f=fixture();
@@ -90,16 +98,20 @@ test('Queue rejects unexpected parameters, unsupported purpose and write methods
  }finally{f.close()}
 });
 
-test('Queue filters accept purpose-specific consent evidence for all supported industries',async()=>{
+test('First-party consent queue filters purpose-specific claims across supported industries',async()=>{
  const f=fixture();try{
-  seed(f,'ffffffff-ffff-4fff-8fff-ffffffffffff','school_admission','2026-11-22T00:00:00Z');
-  const school=await handleConsentRequest(get('tenantId='+tid+'&purpose=school_admission'),f.env,client);
-  assert.equal(school.status,200,await school.clone().text());
-  assert.equal((await school.json()).items[0].purpose,'school_admission');
-  seed(f,'99999999-9999-4999-8999-999999999999','appointment_reminder_v1','2026-11-23T00:00:00Z');
-  const appointment=await handleConsentRequest(get('tenantId='+tid+'&purpose=appointment_reminder_v1'),f.env,client);
-  assert.equal(appointment.status,200,await appointment.clone().text());
-  assert.equal((await appointment.json()).items[0].purpose,'appointment_reminder_v1');
+  const purposes=['school_admission','appointment_reminder_v1','finance_due_notice_v1','banking_service_v1','insurance_renewal_v1'];
+  for(let i=0;i<purposes.length;i++){
+   const purpose=purposes[i],id='f000000'+i+'-ffff-4fff-8fff-ffffffffffff';
+   seedClaim(f,id,purpose,'2026-11-22T00:00:00Z');
+   const response=await handleConsentRequest(get('tenantId='+tid+'&purpose='+purpose),f.env,client);
+   assert.equal(response.status,200,await response.clone().text());
+   const data=await response.json();
+   assert.equal(data.claimsTotal,1,purpose);
+   assert.equal(data.claims.length,1,purpose);
+   assert.equal(data.claims[0].purpose,purpose);
+   assert.equal(data.claims[0].executionAllowed,false);
+  }
  }finally{f.close()}
 });
 
