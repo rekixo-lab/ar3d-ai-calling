@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {fixture,tid,lead,admin,client,now,until,route,configureScriptedCampaign,setup,accepted} from './helpers/calling-fixture.mjs';
-import {approvedCampaignPhone,handleScriptedPhoneAdmin,handleScriptedPhoneCallback as realPhoneCallback,scriptedPromptsReady,submitScriptedPhone} from '../src/scripted-phone-pilot.mjs';
+import {approvedCampaignPhone,handleScriptedPhoneAdmin,handleScriptedPhoneCallback as realPhoneCallback,scriptedPromptsReady,reserveCampaignQuestionnaire,submitScriptedPhone} from '../src/scripted-phone-pilot.mjs';
 import {tickScriptedTenant} from '../src/scripted-campaign-dispatch.mjs';
 import worker from '../src/index.mjs';
 import {handleCrmRequest} from '../src/crm-routes.mjs';
@@ -36,6 +36,38 @@ function signed(url,params={},secret=token){
   'X-Plivo-Signature-V3':signature,'X-Plivo-Signature-V3-Nonce':nonce
  }});
 }
+
+test('customer campaign opening ignores legacy R2 MP3 and speaks current platform-wide opt-out disclosure',async()=>{
+ const f=fixture();try{
+  configureScriptedCampaign(f);
+  let r2Gets=0;
+  f.env.RECORDINGS={
+   async head(key){return key.endsWith('/opening.mp3')?null:{size:42}},
+   async get(){r2Gets++;return {size:42,body:new Uint8Array([1,2,3])}}
+  };
+  assert.equal(await scriptedPromptsReady(f.env,'hi',tid),true,
+   'tenant campaign readiness must not depend on a legacy opening.mp3');
+  const config=await approvedCampaignPhone(f.env);assert.ok(config);
+  const id=await reserveCampaignQuestionnaire(f.c.wrap,{...config,promptMode:'recorded'},{
+   id:'77777777-7777-4777-8777-777777777777',tenant_id:tid,lead_id:lead,lead_updated_at:at,
+   created_by:'client',language:'hi',destination:internalNumber
+  },now);
+  f.c.db.prepare('UPDATE scripted_phone_pilots SET provider_request_id=? WHERE id=?')
+   .run(requestId,id);
+  const hook=origin+'/v1/provider/plivo/scripted-pilot/'+id+'/answer';
+  const answer=signed(hook,{CallUUID:callId,RequestUUID:requestId,Direction:'outbound',
+   From:'918000000000',To:'919000000001'},f.env.PLIVO_AUTH_TOKEN);
+  const body=await handleScriptedPhoneCallback(answer,f.env,{now,fetcher:async()=>assert.fail('opening must not fetch external audio')}).then(r=>r.text());
+  assert.match(body,/<GetDigits/);
+  assert.match(body,/Speak voice="Polly\.Aditi"/);
+  assert.match(body,/AR3D की ओर से किसी भी कंपनी के लिए/);
+  assert.match(body,/all future AR3D calls/i);
+  assert.doesNotMatch(body,/opening\.mp3|<Play>/);
+  const legacy=await handleScriptedPhoneCallback(new Request(origin+'/v1/provider/plivo/scripted-pilot/'+id+'/audio/opening.mp3'),f.env,{now});
+  assert.equal(legacy.status,404);
+  assert.equal(r2Gets,0);
+ }finally{f.close()}
+});
 
 for(const channel of ['phone','whatsapp_voice']) test(channel+' internal pilot: consent, fixed prompts, AI answers and one CRM save',async()=>{
  const whatsapp=channel==='whatsapp_voice';
