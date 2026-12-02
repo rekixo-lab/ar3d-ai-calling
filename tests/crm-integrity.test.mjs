@@ -9,7 +9,7 @@ import {newSession,COOKIE} from '../src/human-auth.mjs';
 
 const base='https://calling.example.test';
 const other='77777777-7777-4777-8777-777777777777';
-const csv='Name,Mobile,Preferred Location,Requirements\nExisting CSV name,9000000001,New unwanted location,please overwrite\nNew customer,9000000008,Raipur,1500 sqft plot';
+const csv='Name,Mobile,Preferred Location,Requirements,Lead Source,Consent Declared\nExisting CSV name,9000000001,New unwanted location,please overwrite,Website,Unknown\nNew customer,9000000008,Raipur,1500 sqft plot,Referral,Unknown';
 const validBody=tenantId=>({tenantId,format:'csv',csv});
 async function send(f,token,route,body){
  return worker.fetch(new Request(base+'/v1/human/import/'+route,{
@@ -95,7 +95,7 @@ test('CSV rejects unknown/invalid names before any tenant CRM changes, even with
  try{
   const token=await newSession(f.env.CONTROL_DB,'client');
   const start=f.r.db.prepare('SELECT COUNT(*) AS n FROM leads').get().n;
-  const badCsv='Name,Mobile\nValid test,9000000008\n,9000000009';
+  const badCsv='Name,Mobile,Lead Source,Consent Declared\nValid test,9000000008,Website,Unknown\n,9000000009,Website,Unknown';
   for(const route of ['preview','commit']){
    const r=await send(f,token,route,{tenantId:tid,csv:badCsv});
    assert.equal(r.status,400,await r.clone().text());
