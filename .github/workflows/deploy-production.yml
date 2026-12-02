@@ -115,6 +115,15 @@ jobs:
             echo "::error::Production publish blocked: carrier DND suppression binding is not ready."
             exit 1
           fi
+      - name: Require verified 080 internal pilot caller before production publish
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "${AR3D_PLIVO_CALLER_NUMBER:-}" =~ ^\\+9180[0-9]{8}$ ]]; then
+            echo "::error::Production publish blocked: set the verified 080 internal caller as AR3D_PLIVO_CALLER_NUMBER (+9180 plus 8 digits)."
+            exit 1
+          fi
       - name: Verify selected private authority review and exact production target
         if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && inputs.private_authorities != 'none'
         env:
