@@ -926,6 +926,7 @@ test('production publish requires both independent consent and official carrier 
  const plan=workflow.indexOf('Plan isolated main operation; verify both D1 and R2 identities');
  assert.ok(consentGuard>=0&&dndGuard>consentGuard&&plan>dndGuard,
   'consent and carrier DND gates must run before Cloudflare preflight and remote writes');
+ assert.match(workflow,/AR3D_PLIVO_CALLER_NUMBER:\s*\$\{\{ vars\.AR3D_PLIVO_CALLER_NUMBER \}\}/);
  assert.match(workflow,/AR3D_CONSENT_BINDING_READY:\s*\$\{\{ vars\.AR3D_CONSENT_BINDING_READY \}\}/);
  assert.match(workflow,/AR3D_DND_BINDING_READY:\s*\$\{\{ vars\.AR3D_DND_BINDING_READY \}\}/);
  assert.ok(workflow.includes('if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]'));
