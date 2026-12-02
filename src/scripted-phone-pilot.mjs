@@ -45,7 +45,10 @@ const promptKey=(language,prompt,tenant)=> (tenant?'scripted-phone-campaigns/'+t
 export const SCRIPTED_CALLING_POLICY='ar3d-fixed-plivo-v1';
 export async function campaignPromptMode(env,language,tenant){
  if(!['hi','en'].includes(language)||tenant!==undefined&&!UUID.test(tenant))return null;
- const files=await Promise.allSettled(PROMPTS.map(name=>Promise.resolve().then(()=>env.RECORDINGS.head(promptKey(language,name,tenant)))));
+ // Customer campaign opening disclosure is rendered from the current frozen
+ // platform script. Never require or replay a legacy tenant opening.mp3.
+ const required=tenant?PROMPTS.filter(name=>name!=='opening'):PROMPTS;
+ const files=await Promise.allSettled(required.map(name=>Promise.resolve().then(()=>env.RECORDINGS.head(promptKey(language,name,tenant)))));
  if(files.every(file=>file.status==='fulfilled'&&file.value&&file.value.size>0&&file.value.size<=ANSWER_MAX_BYTES))return 'recorded';
  // The authenticated owner's manual-balance mode includes standard client
  // scripts. It never enables a missing internal acceptance-test recording.
@@ -200,7 +203,10 @@ function directOpening(row){
 
 function responseFor(config,row,{repeatCue=false,directOpeningCue=false,combinedIntro=false}={}){
  const builtin=row.job_id&&JSON.parse(row.survey_json).phoneMeta?.promptMode==='builtin';
- const audio=name=>builtin?(builtinCampaignPrompt(row,name)||'<Hangup/>'):play(callback(config,row.id,'audio/'+name+'.mp3'));
+ const audio=name=>{
+  if(row.job_id&&name==='opening')return builtinCampaignPrompt(row,'opening')||'<Hangup/>';
+  return builtin?(builtinCampaignPrompt(row,name)||'<Hangup/>'):play(callback(config,row.id,'audio/'+name+'.mp3'));
+ };
  if(row.phase==='consent'){
   const action=escapeXml(callback(config,row.id,'consent'));
   // Internal acceptance: allow time to hear the complete recorded notice and
@@ -390,13 +396,10 @@ export async function reserveCampaignQuestionnaire(control,config,job,now){
  const id=crypto.randomUUID(),survey=beginFixedVoicePreview({language:job.language,now}).state;
  // Still starts in keypad consent, never a direct/preconsented greeting.
  if(config.engine!==sarvamEngine)throw Error('speech_engine_unavailable');
- let prompts={};
- if(config.promptMode==='builtin'){
-  const company=await control.prepare("SELECT display_name FROM tenants WHERE id=? AND status='active'").bind(job.tenant_id).first();
-  const name=company?.display_name;
-  if(typeof name!=='string'||!name.trim()||name.length>160||/[\u0000-\u001f\u007f]/u.test(name))throw Error('campaign_company_name_unavailable');
-  prompts={promptMode:'builtin',companyName:name.trim()};
- }
+ const company=await control.prepare("SELECT display_name FROM tenants WHERE id=? AND status='active'").bind(job.tenant_id).first();
+ const name=company?.display_name;
+ if(typeof name!=='string'||!name.trim()||name.length>160||/[\u0000-\u001f\u007f]/u.test(name))throw Error('campaign_company_name_unavailable');
+ const prompts={promptMode:config.promptMode,companyName:name.trim()};
  survey.phoneMeta={mode:'campaign_consent',engine:'sarvam',...prompts,costMeterVersion:1,
   sttRoundedSeconds:0,sttFailedRequests:0,sttAudioMs:0,sttDurationUnknown:0,
   llmRequests:0,llmInputTokens:0,llmOutputTokens:0,llmUsageUnknown:0};
@@ -941,6 +944,7 @@ export async function handleScriptedPhoneCallback(req,env,{now=Date.now(),fetche
    const row=await control.prepare('SELECT language,tenant_id,job_id,survey_json FROM scripted_phone_pilots WHERE id=? AND expires_at>? AND provider_account_id=? AND hangup_at IS NULL')
     .bind(id,now,config.authId).first();
    if(row?.job_id&&(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||env.AR3D_CAMPAIGN_SARVAM_DISCLOSURE!=='approved'))return error('not_found',404);
+   if(row?.job_id&&arg==='opening.mp3')return error('not_found',404);
    const audio=row&&!isSchoolVoiceSession(row)&&!isNoticeSession(row)&&!isBehaviorCallSession(row)?await env.RECORDINGS.get(promptKey(row.language,arg.slice(0,-4),row.job_id?row.tenant_id:null)):null;
    if(!audio||audio.size<1||audio.size>ANSWER_MAX_BYTES)return error('not_found',404);
    return new Response(audio.body,{headers:{...headers,'Content-Type':'audio/mpeg','Content-Length':String(audio.size)}});
