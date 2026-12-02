@@ -55,6 +55,7 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      AR3D_CONSENT_BINDING_READY: ${{ vars.AR3D_CONSENT_BINDING_READY }}
       AR3D_DND_BINDING_READY: ${{ vars.AR3D_DND_BINDING_READY }}
       AR3D_NOTICE_BINDINGS_READY: ${{ vars.AR3D_NOTICE_BINDINGS_READY }}
       AR3D_GST_IRP_BINDING_READY: ${{ vars.AR3D_GST_IRP_BINDING_READY }}
@@ -93,6 +94,15 @@ jobs:
           set -euo pipefail
           if [ "${AR3D_GST_IRP_ENABLED:-}" = "approved" ] && [ "${AR3D_GST_IRP_BINDING_READY:-}" != "true" ]; then
             echo "::error::GST IRP is marked approved but the private GSP/IRP service binding is not ready."
+            exit 1
+          fi
+      - name: Require independent consent authority binding before production publish
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${AR3D_CONSENT_BINDING_READY:-}" != "true" ]; then
+            echo "::error::Production publish blocked: independent consent authority binding is not ready."
             exit 1
           fi
       - name: Require official carrier DND binding before production publish
