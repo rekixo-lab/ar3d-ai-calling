@@ -165,6 +165,24 @@ function commercialCallerApproved(config){
  return false;
 }
 
+function commercialCommunicationTypeForCaller(caller){
+ if(/^\\+91140\\d{7}$/.test(caller||''))return 'promotional';
+ if(/^\\+911601\\d{6}$/.test(caller||''))return 'service';
+ if(/^\\+911600\\d{6}$/.test(caller||''))return 'bfsi_service';
+ return null;
+}
+function callbackPhoneConfiguration(env,row,base){
+ if(!row?.job_id)return base;
+ const type=commercialCommunicationTypeForCaller(row.caller);
+ const selected=type?approvedCommercialCaller(env,type):null;
+ if(selected?.caller===row.caller)return phoneConfiguration(env,row.caller);
+ // Preserve callbacks and signed hangup reconciliation for calls accepted
+ // before the new caller-series gate was deployed. This does not authorize
+ // any new submission from the legacy caller.
+ if(row.caller===env.AR3D_PLIVO_CALLER_NUMBER)return phoneConfiguration(env,row.caller);
+ return null;
+}
+
 async function currentMfa(db,user,now){
  return db.prepare(`SELECT m.enabled_at FROM human_mfa_settings m JOIN human_sessions s ON s.user_id=m.user_id
   WHERE m.user_id=? AND s.token_hash=? AND m.enabled_at IS NOT NULL AND s.created_at>=m.enabled_at
@@ -968,7 +986,7 @@ async function applyPhoneAnswer(config,env,row,answer,now,fetcher=fetch){
 export async function handleScriptedPhoneCallback(req,env,{now=Date.now(),fetcher=fetch}={}){
  const url=new URL(req.url);
  if(!url.pathname.startsWith(HOOK+'/'))return null;
- const config=phoneConfiguration(env);
+ let config=phoneConfiguration(env);
  if(req.method!=='GET'||!config||url.origin.replace(/^wss:/,'https:')!==config.origin||url.href.length>8192)
   return error('pilot_callback_unavailable',404);
  const [id,step,arg,...rest]=url.pathname.slice(HOOK.length+1).split('/');
@@ -1003,7 +1021,10 @@ export async function handleScriptedPhoneCallback(req,env,{now=Date.now(),fetche
   const whatsapp=!row.job_id&&JSON.parse(row.survey_json||'{}').phoneMeta?.channel==='whatsapp_voice';
   if(whatsapp){
    if(step!=='hangup'&&row.caller!==whatsAppSender(env))return end();
-  }else if(row.caller!==config.caller)return end();
+  }else{
+   config=callbackPhoneConfiguration(env,row,config);
+   if(!config||row.caller!==config.caller)return end();
+  }
   if(isBehaviorCallSession(row)){
    if(row.expires_at<=now&&(step!=='hangup'||now-row.expires_at>86400000))return end();
    return await handleBehaviorVoiceCallback(env,config,row,step,arg,params,{now,fetcher,finishOptOut:finishCampaignOptOut});
