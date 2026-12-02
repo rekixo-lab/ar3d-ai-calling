@@ -110,7 +110,7 @@ function configuration(env){
 }
 
 export async function approvedCampaignPhone(env){
- if(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||typeof env.CALLING_DND_SERVICE?.fetch!=='function')return null;
+ if(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||typeof env.CALLING_CONSENT_SERVICE?.fetch!=='function'||typeof env.CALLING_DND_SERVICE?.fetch!=='function')return null;
  const config=configuration(env);
  if(!config)return null;
  // Campaign speech changes require separate operator review of disclosure
