@@ -18,7 +18,7 @@ test('CSV commit stores consent as pending evidence and makes Do Not Call a one-
   const csv=[
    'Name,Mobile,Lead Source,Source Reference,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call',
    'Synthetic opted-in lead,9876543210,Website,web-001,Yes,Explicit,property_information,Website Form,consent-001,2026-11-30T10:00:00Z,,No',
-   'Synthetic opted-out lead,9876543211,Referral,ref-002,Unknown,,,,,,,,Yes'
+   'Synthetic opted-out lead,9876543211,Referral,ref-002,Unknown,,,,,,,Yes'
   ].join('\\n');
   const response=await handleCrmRequest(request(csv),f.env,client);
   assert.equal(response.status,201,await response.clone().text());
