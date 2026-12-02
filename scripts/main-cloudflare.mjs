@@ -734,14 +734,20 @@ const recentControlGroups=Object.freeze({
  semantic_claims:['ai_semantic_request_claims'],
  gst_irp:['credit_gst_irp_registrations'],
  external_crm_control:['external_crm_connectors'],
- handoff_routes:['ai_handoff_routes']
+ handoff_routes:['ai_handoff_routes'],
+ global_suppressions:['global_call_suppressions']
 });
-const recentControlStates=new Set(['control_recent_release_upgrade','control_gst_document_upgrade','control_billing_reconcile_upgrade','control_chargeback_adjustment_upgrade','control_semantic_irp_upgrade','control_semantic_claim_upgrade','control_gst_irp_upgrade','control_external_crm_connector_upgrade']);
+const recentCrmGroups=Object.freeze({
+ external_crm_outbox:['external_crm_sync_settings','external_crm_outbox'],
+ handoff_attempts:['ai_handoff_attempts'],
+ first_party_consent:['lead_consent_claims']
+});
+const recentControlStates=new Set(['control_recent_release_upgrade','control_global_suppressions_upgrade','control_gst_document_upgrade','control_billing_reconcile_upgrade','control_chargeback_adjustment_upgrade','control_semantic_irp_upgrade','control_semantic_claim_upgrade','control_gst_irp_upgrade','control_external_crm_connector_upgrade']);
 export function recentReleasePlan(missing,binding){
  if(!Array.isArray(missing)||new Set(missing).size!==missing.length)return null;
  if(!missing.length)return [];
  const set=new Set(missing);
- const groups=binding==='CONTROL_DB'?recentControlGroups:binding==='CRM_DB'?{external_crm_outbox:['external_crm_sync_settings','external_crm_outbox'],handoff_attempts:['ai_handoff_attempts']}:null;
+ const groups=binding==='CONTROL_DB'?recentControlGroups:binding==='CRM_DB'?recentCrmGroups:null;
  if(!groups)return null;
  const selected=[];
  for(const [key,tables] of Object.entries(groups)){
@@ -768,7 +774,7 @@ export function checkTables(tables, binding, mode) {
     if(binding==='CRM_DB'&&exact(['lead_consent_claims']))return 'crm_first_party_consent_upgrade';
     if(binding==='CONTROL_DB'&&exact(['external_crm_connectors']))return 'control_external_crm_connector_upgrade';
     if(binding==='CRM_DB'&&exact(['external_crm_sync_settings','external_crm_outbox']))return 'crm_external_crm_outbox_upgrade';
-    if(binding==='CRM_DB'&&recentReleasePlan(missing,binding)?.includes('handoff_attempts'))return 'crm_recent_release_upgrade';
+    if(binding==='CRM_DB'&&recentReleasePlan(missing,binding)?.length)return 'crm_recent_release_upgrade';
     if(binding==='CONTROL_DB'&&exact(['ai_semantic_request_claims','credit_gst_irp_registrations']))return 'control_semantic_irp_upgrade';
     if(binding==='CONTROL_DB'&&exact(['credit_gst_irp_registrations']))return 'control_gst_irp_upgrade';
     if(binding==='CONTROL_DB'&&exact(['ai_semantic_request_claims']))return 'control_semantic_claim_upgrade';
@@ -901,7 +907,8 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
       if (binding === 'CRM_DB') {
         const triggers = await query(id, "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_%'");
         checkSafetyTriggers(triggers,{allowCallIntentUpgrade:state === 'crm_call_intent_upgrade',
-          allowFirstPartyConsentUpgrade:['crm_first_party_consent_upgrade','first_party_calling_upgrade'].includes(state)});
+          allowFirstPartyConsentUpgrade:['crm_first_party_consent_upgrade','first_party_calling_upgrade'].includes(state)||
+           pendingRelease.includes('first_party_consent')});
         if(names.includes('industry_campaigns'))checkIndustryCampaignTriggers(triggers);
         if(names.includes('industry_call_jobs'))checkIndustryJobTriggers(triggers);
         if(names.includes('industry_funded_admissions'))checkIndustryAdmissionTriggers(triggers);
@@ -1025,7 +1032,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         if(['control_global_suppressions_upgrade','first_party_calling_upgrade'].includes(state)&&binding==='CONTROL_DB'&&table==='global_call_suppressions')continue;
         if(['crm_first_party_consent_upgrade','first_party_calling_upgrade'].includes(state)&&binding==='CRM_DB'&&table==='lead_consent_claims')continue;
         if(state==='control_recent_release_upgrade'&&!names.includes(table)&&Object.values(recentControlGroups).flat().includes(table))continue;
-        if(state==='crm_recent_release_upgrade'&&!names.includes(table)&&['external_crm_sync_settings','external_crm_outbox','ai_handoff_attempts'].includes(table))continue;
+        if(state==='crm_recent_release_upgrade'&&!names.includes(table)&&Object.values(recentCrmGroups).flat().includes(table))continue;
         if(state==='control_external_crm_connector_upgrade'&&table==='external_crm_connectors')continue;
         if(state==='crm_external_crm_outbox_upgrade'&&['external_crm_sync_settings','external_crm_outbox'].includes(table))continue;
         if(state==='control_semantic_irp_upgrade'&&['ai_semantic_request_claims','credit_gst_irp_registrations'].includes(table))continue;
@@ -1081,7 +1088,7 @@ export async function inspectCloudflare({ credentials, mode, apiFetch = fetch, t
         if (state === 'crm_scripted_results_upgrade' && table === 'scripted_call_results')continue;
         const columns = await query(id, 'PRAGMA table_info(' + table + ')');
         let allowMissing=[];
-        if(binding==='CRM_DB'&&['crm_first_party_consent_upgrade','first_party_calling_upgrade'].includes(state)){
+        if(binding==='CRM_DB'&&(['crm_first_party_consent_upgrade','first_party_calling_upgrade'].includes(state)||pendingRelease.includes('first_party_consent'))){
           const presentColumns=new Set(columns.map(x=>x.name));
           if(table==='leads'){
             const sourceColumns=['lead_source_detail','lead_source_reference','enquiry_at'];
@@ -1118,8 +1125,9 @@ export function verifiedSchemaState(modes) {
   if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'external_crm_connectors_upgrade';
   if(modes?.CONTROL_DB==='control_external_crm_connector_upgrade'&&modes?.CRM_DB==='ready')return 'control_external_crm_connector_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'crm_external_crm_outbox_upgrade';
-  if(recentControlStates.has(modes?.CONTROL_DB)&&modes?.CRM_DB==='crm_external_crm_outbox_upgrade')return 'recent_release_upgrade';
-  if((modes?.CONTROL_DB==='ready'||recentControlStates.has(modes?.CONTROL_DB))&&modes?.CRM_DB==='crm_recent_release_upgrade')return 'recent_release_upgrade';
+  const recentCrmStates=new Set(['crm_recent_release_upgrade','crm_external_crm_outbox_upgrade','crm_first_party_consent_upgrade']);
+  if(recentControlStates.has(modes?.CONTROL_DB)&&recentCrmStates.has(modes?.CRM_DB))return 'recent_release_upgrade';
+  if(modes?.CONTROL_DB==='ready'&&recentCrmStates.has(modes?.CRM_DB))return 'recent_release_upgrade';
   if(modes?.CONTROL_DB==='control_recent_release_upgrade'&&modes?.CRM_DB==='ready')return 'recent_release_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_followup_upgrade')return 'crm_behavior_followup_upgrade';
   if(modes?.CONTROL_DB==='ready'&&modes?.CRM_DB==='crm_behavior_call_upgrade')return 'crm_behavior_call_upgrade';
@@ -1237,7 +1245,7 @@ async function run() {
   // account ID, database UUID, token or credential-derived worker URL.
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT,'schema_state='+state+'\n');
-    for(const key of [...Object.keys(recentControlGroups),'external_crm_outbox','handoff_attempts'])
+    for(const key of [...Object.keys(recentControlGroups),...Object.keys(recentCrmGroups)])
       appendFileSync(process.env.GITHUB_OUTPUT,'needs_'+key+'='+String(pendingRelease.includes(key))+'\n');
   }
   console.log('AR3D main Cloudflare identity verified. CONTROL_DB=' + modes.CONTROL_DB + ', CRM_DB=' + modes.CRM_DB + '.');
