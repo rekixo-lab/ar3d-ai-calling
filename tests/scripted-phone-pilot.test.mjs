@@ -69,6 +69,20 @@ test('customer campaign opening ignores legacy R2 MP3 and speaks current platfor
  }finally{f.close()}
 });
 
+test('approved campaign phone requires both private consent and carrier DND authority bindings',async()=>{
+ const f=fixture();try{
+  await setup(f);
+  assert.ok(await approvedCampaignPhone(f.env));
+  const consent=f.env.CALLING_CONSENT_SERVICE;delete f.env.CALLING_CONSENT_SERVICE;
+  assert.equal(await approvedCampaignPhone(f.env),null);
+  f.env.CALLING_CONSENT_SERVICE=consent;
+  const dnd=f.env.CALLING_DND_SERVICE;delete f.env.CALLING_DND_SERVICE;
+  assert.equal(await approvedCampaignPhone(f.env),null);
+  f.env.CALLING_DND_SERVICE=dnd;
+  assert.ok(await approvedCampaignPhone(f.env));
+ }finally{f.close()}
+});
+
 for(const channel of ['phone','whatsapp_voice']) test(channel+' internal pilot: consent, fixed prompts, AI answers and one CRM save',async()=>{
  const whatsapp=channel==='whatsapp_voice';
  const f=fixture();
