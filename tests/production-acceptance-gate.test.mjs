@@ -17,7 +17,8 @@ test('production release applies first-party consent and global suppression migr
  const verifier=readFileSync(new URL('../scripts/verify-private-worker-services.mjs',import.meta.url),'utf8');
  assert.ok(deploy.includes('migrations/crm/0037_first_party_consent_claims.sql'));
  assert.ok(deploy.includes('migrations/control/0059_global_call_suppressions.sql'));
- assert.ok(deploy.includes('first_party_calling_upgrade'));
+ assert.ok(deploy.includes("steps.schema.outputs.needs_first_party_consent == 'true'"));
+ assert.ok(deploy.includes("steps.schema.outputs.needs_global_suppressions == 'true'"));
  assert.match(deploy,/AR3D_CONSENT_BINDING_READY/);
  assert.match(deploy,/AR3D_DND_BINDING_READY/);
  assert.ok(deploy.includes('node scripts/verify-private-worker-services.mjs --allow-missing'));
