@@ -46,12 +46,14 @@ async function review(f,id,data,user=admin,time=now){
   const row=f.r.db.prepare('SELECT mobile_e164 FROM leads WHERE tenant_id=? AND id=?').get(tid,data.leadId);
   if(row&&!f.r.db.prepare("SELECT 1 FROM lead_consent_claims WHERE tenant_id=? AND lead_id=? AND destination=? AND purpose_code='school_admission' AND review_status='approved'").get(tid,data.leadId,row.mobile_e164)){
    const captured=new Date(time-3600000).toISOString(),reviewed=new Date(time).toISOString();
+   const prior=f.r.db.prepare('SELECT MAX(submitted_at) AS latest FROM lead_consent_claims WHERE tenant_id=? AND lead_id=? AND purpose_code=?').get(tid,data.leadId,'school_admission');
+   const submitted=new Date(Math.max(Date.now(),prior?.latest?Date.parse(prior.latest):0)+1).toISOString();
    f.r.db.prepare(`INSERT INTO lead_consent_claims
     (tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,
      source_name,source_reference,submitted_by,submitted_at,review_status,reviewed_by,reviewed_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(tid,crypto.randomUUID(),data.leadId,row.mobile_e164,'yes','explicit','school_admission','website_form',
-     'guardian-consent-record',captured,'School admission form','guardian-form-001','client',reviewed,'approved',admin.id,reviewed);
+     'guardian-consent-record',captured,'School admission form','guardian-form-001','client',submitted,'approved',admin.id,reviewed);
   }
  }
  return route(f,'/'+id+'/review',data,user,'POST',time);
