@@ -57,7 +57,7 @@ test('evidence submission forbids grant/dnd flags, invalid source, future time a
     {...body,consentStatus:'granted'},
     {...body,dndStatus:'allowed'},
     {...body,source:'approved'},
-    {...body,purpose:'marketing'},
+    {...body,purpose:'Marketing!!'},
     {...body,reference:'x'},
     {...body,capturedAt:'2035-01-01T00:00:00Z'},
     {...body,capturedAt:'2026-01-01'},
@@ -79,6 +79,19 @@ test('manual CRM consent evidence creates a pending first-party claim and never 
  assert.ok(log.some(x=>x.sql.includes('INSERT OR IGNORE INTO lead_consent_claims')));
  assert.ok(log.some(x=>x.sql.includes('consent_claim.submitted')));
  assert.ok(!log.some(x=>/UPDATE leads|INSERT INTO calls/.test(x.sql)));
+});
+
+test('consent purpose codes cover School, appointment, finance, banking, insurance and custom AI',async()=>{
+ const purposes=['school_admission','appointment_reminder_v1','finance_due_notice_v1',
+  'banking_service_v1','insurance_renewal_v1','automobile_enquiry'];
+ for(const purpose of purposes){
+  const {env}=stub();
+  const response=await worker.fetch(req(path.replace('consent-evidence','consent-claims'),'POST',{...body,purpose}),env);
+  assert.equal(response.status,201,purpose+': '+await response.clone().text());
+  const result=await response.json();
+  assert.equal(result.consentGranted,false);
+  assert.equal(result.executionAllowed,false);
+ }
 });
 
 test('signed-in tenant viewer can read evidence; foreign tenant gets 403',async()=>{
