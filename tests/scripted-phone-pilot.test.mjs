@@ -133,12 +133,12 @@ test('commercial caller routing requires exact 140, approved 080/1601 service an
 test('approved Plivo 080 main caller is reused for service calls without extra route variables',async()=>{
  const f=fixture();try{
   await setup(f);
-  f.env.AR3D_PLIVO_CALLER_NUMBER='+918065491333';
+  f.env.AR3D_PLIVO_CALLER_NUMBER='+918000000000';
   delete f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
   delete f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES;
   delete f.env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
   const service=await approvedCampaignPhone(f.env,{communicationType:'service'});
-  assert.equal(service.caller,'+918065491333');
+  assert.equal(service.caller,'+918000000000');
   assert.equal(service.serviceCallerSeries,'080');
   assert.equal(service.callerApprovalReference,'plivo-080-allocation');
   const promotional=await approvedCampaignPhone(f.env,{communicationType:'promotional'});
