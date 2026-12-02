@@ -45,22 +45,24 @@ export async function firstPartyConsentExpiry(db,scope,{now=Date.now()}={}){
  }catch{return null}
 }
 
-export async function firstPartyDndExpiry(controlDb,crmDb,scope,{now=Date.now()}={}){
+export async function firstPartyDndExpiry(controlDb,crmDb,scope,{now=Date.now(),localVerified=false}={}){
  if(!controlDb?.prepare||!crmDb?.prepare||!scope||!uuid(scope.tenantId)||
     !uuid(scope.leadId)||!mobile(scope.destination)||!purpose(scope.purpose)||
     !Number.isSafeInteger(now)||now<0)return null;
  try{
-  const [globalBlock,local]=await Promise.all([
-   controlDb.prepare('SELECT 1 AS blocked FROM global_call_suppressions WHERE mobile_e164=? LIMIT 1')
-    .bind(scope.destination).first(),
-   crmDb.prepare(`SELECT l.mobile_e164 AS mobile,l.consent_status AS consentStatus,l.dnd_status AS dndStatus,
-     EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AS optedOut,
-     EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id
-       AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)) AS erased
-    FROM leads l WHERE l.tenant_id=? AND l.id=? AND l.mobile_e164=? LIMIT 1`)
-    .bind(scope.tenantId,scope.leadId,scope.destination).first()
-  ]);
-  if(globalBlock||!local||local.mobile!==scope.destination||local.consentStatus==='denied'||
+  const globalBlock=await controlDb.prepare('SELECT 1 AS blocked FROM global_call_suppressions WHERE mobile_e164=? LIMIT 1')
+   .bind(scope.destination).first();
+  if(globalBlock)return null;
+  // The commercial submit path has just verified the exact local lead,
+  // consent state, opt-out event and erasure receipt in firstPartyConsentExpiry.
+  if(localVerified)return now+60000;
+  const local=await crmDb.prepare(`SELECT l.mobile_e164 AS mobile,l.consent_status AS consentStatus,l.dnd_status AS dndStatus,
+    EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AS optedOut,
+    EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id
+      AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)) AS erased
+   FROM leads l WHERE l.tenant_id=? AND l.id=? AND l.mobile_e164=? LIMIT 1`)
+   .bind(scope.tenantId,scope.leadId,scope.destination).first();
+  if(!local||local.mobile!==scope.destination||local.consentStatus==='denied'||
      local.dndStatus==='blocked'||Number(local.optedOut)!==0||Number(local.erased)!==0)return null;
   return now+60000;
  }catch{return null}
