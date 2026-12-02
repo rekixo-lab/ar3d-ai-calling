@@ -77,7 +77,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
    if(!exact(d,reviewFields)||!uuid(d.agentId)||!Number.isInteger(d.revision)||d.revision<1||d.revision>100||!digest(d.configDigest)||!digest(d.manifestDigest)||
     !purposeCode(d.purposeCode)||!callSeconds(d.maxSeconds)||!ids(d.leadIds)||d.confirmReviewedPublicPurpose!==true||!reference(d.dndReference)||
     !reference(d.providerReference,10)||!Number.isSafeInteger(d.reviewExpiresAt)||d.reviewExpiresAt<=now+d.maxSeconds*1000+30000||d.reviewExpiresAt>now+7*86400000)return err('invalid_behavior_recipient_review');
-   const phoneConfig=await approvedCampaignPhone(env);
+   const phoneConfig=await approvedCampaignPhone(env,{communicationType:env.AR3D_AI_BEHAVIOR_COMMUNICATION_TYPE||'promotional'});
    if(!phoneConfig)return err('approved_carrier_setup_required',409);
    const pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId:tid,agentId:d.agentId,revision:d.revision,configDigest:d.configDigest,manifestDigest:d.manifestDigest}));
    await assertCurrentPropertyKnowledge(db,tid,pack.config);
