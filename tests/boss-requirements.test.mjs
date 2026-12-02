@@ -37,10 +37,10 @@ function fake(role='client_admin'){
   }}}},async batch(xs){return xs.map(()=>({meta:{changes:1}}))}};
   return {env:{CONTROL_DB,CRM_DB},log};
 }
-const spreadsheet='Name,Mobile,Customer Type,Plot Size,Visit Date Preference\n'+
-  'A,9876543210,previous inquiry,30x40 ft,2026-12-08\n'+
-  'B,9123456780,unknown contact,1200 sqft,\n'+
-  'C,9234567890,,,';
+const spreadsheet='Name,Mobile,Customer Type,Plot Size,Visit Date Preference,Lead Source,Consent Declared\n'+
+  'A,9876543210,previous inquiry,30x40 ft,2026-12-08,Website,Unknown\n'+
+  'B,9123456780,unknown contact,1200 sqft,,Referral,Unknown\n'+
+  'C,9234567890,,,,Other,Unknown';
 test('Boss spreadsheet supports both categories, size, visit date and safe unclassified default',()=>{
   const rows=parseLeadCsv(spreadsheet);
   assert.deepEqual(rows.map(r=>r.customerSegment),['prior_inquiry','unknown_contact','unclassified']);
