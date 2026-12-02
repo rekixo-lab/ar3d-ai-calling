@@ -184,6 +184,7 @@ export async function handleCrmRequest(req,env,user){
         consentDeclaredYes:rows.filter(row=>row.consentDeclared==='yes').length,
         consentDeclaredNo:rows.filter(row=>row.consentDeclared==='no').length,
         consentUnknown:rows.filter(row=>row.consentDeclared==='unknown').length,
+        doNotCall:rows.filter(row=>row.doNotCall).length,
         ...(campaignId?{campaignId,campaignCustomers:selected.total}:{}),
         notice:'Consent declarations are pending evidence review. Do Not Call entries were suppressed. No calls were placed.'},201);
     }
