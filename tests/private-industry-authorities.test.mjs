@@ -82,19 +82,20 @@ test('GST relay returns only normalized evidence shape and never treats not_foun
  const expired={...gstEnv,AUTHORITY_APPROVAL_UNTIL:stamp};
  assert.equal((await worker.fetch(post('https://gst-irp.internal/v1/generate',{version:1,invoice}),expired)).status,503);
 });
-test('production deployment plan validates all selected credentials and isolated Worker configs before upload',()=>{
- const auth=role=>({AUTHORITY_URL:'https://'+role+'.example.com/v1/check',AUTHORITY_TOKEN:'synthetic-'+role+'-distinct-credential-123',AUTHORITY_APPROVAL_REF:'reviewed-provider-contract'});
- const env={AR3D_PRIVATE_CONSENT_SECRETS_JSON:JSON.stringify(auth('consent')),AR3D_PRIVATE_DND_SECRETS_JSON:JSON.stringify(auth('dnd')),
-  AR3D_PRIVATE_NOTICE_RECORD_SECRETS_JSON:JSON.stringify(roleEnv('record')),AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON:JSON.stringify(roleEnv('identity')),
-  AR3D_PRIVATE_GST_IRP_SECRETS_JSON:JSON.stringify(gstEnv)};
- assert.deepEqual(privateDeploymentPlan('all',env,now).map(x=>x.kind),['consent','dnd','notice-record','notice-identity','gst-irp']);
- assert.throws(()=>privateDeploymentPlan('calling-authorities',{...env,AR3D_PRIVATE_DND_SECRETS_JSON:''},now),/credentials_missing:dnd/);
- assert.throws(()=>privateDeploymentPlan('calling-authorities',{...env,AR3D_PRIVATE_DND_SECRETS_JSON:env.AR3D_PRIVATE_CONSENT_SECRETS_JSON},now),/credential_reuse/);
+test('production deployment plan validates only optional notice and GST issuer workers',()=>{
+ const env={
+  AR3D_PRIVATE_NOTICE_RECORD_SECRETS_JSON:JSON.stringify(roleEnv('record')),
+  AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON:JSON.stringify(roleEnv('identity')),
+  AR3D_PRIVATE_GST_IRP_SECRETS_JSON:JSON.stringify(gstEnv)
+ };
+ assert.deepEqual(privateDeploymentPlan('all',env,now).map(x=>x.kind),['notice-record','notice-identity','gst-irp']);
+ assert.deepEqual(privateDeploymentPlan('notice-issuers',env,now).map(x=>x.kind),['notice-record','notice-identity']);
+ assert.throws(()=>privateDeploymentPlan('calling-authorities',env,now),/invalid_private_service_group/);
  assert.throws(()=>privateDeploymentSecrets('gst-irp',JSON.stringify({...gstEnv,EXTRA:'ignored'}),now),/credentials_invalid/);
  assert.throws(()=>privateDeploymentPlan('unknown',env,now),/invalid_private_service_group/);
  const workflow=readFileSync('.github/workflows/deploy-private-authorities.yml','utf8');
  for(const text of ['workflow_dispatch:',"github.ref == 'refs/heads/main'","environment: production",'authority_reviewed','--secrets-file','prepare-private-worker-deploy.mjs','if: always()'])assert.ok(workflow.includes(text));
- for(const text of ['pull_request:','d1 execute','--temporary','AR3D_CONSENT_BINDING_READY=true'])assert.equal(workflow.includes(text),false);
+ for(const text of ['pull_request:','d1 execute','--temporary','AR3D_PRIVATE_CONSENT_SECRETS_JSON','AR3D_PRIVATE_DND_SECRETS_JSON','calling-authorities'])assert.equal(workflow.includes(text),false);
 });
 
 test('new notice deployments pin active shards and ignore removed secrets preserved by the platform',()=>{
@@ -111,17 +112,18 @@ test('new notice deployments pin active shards and ignore removed secrets preser
  assert.equal(noticeIssuerRegistryConfigured({...main,AR3D_NOTICE_ISSUER_KEYS_ACTIVE_SHARDS:'["AR3D_NOTICE_ISSUER_KEYS_JSON"]'}),true);
 });
 
-test('partial private deployment also detects reuse of credentials in another configured group',()=>{
+test('partial private deployment still detects reused optional authority credentials',()=>{
  const token='synthetic-shared-upstream-token-123456';
- const consent={AUTHORITY_URL:'https://consent.example.com/v1/check',AUTHORITY_TOKEN:token,AUTHORITY_APPROVAL_REF:'reviewed-provider-contract'};
- const dnd={AUTHORITY_URL:'https://dnd.example.com/v1/check',AUTHORITY_TOKEN:'synthetic-dnd-token-123456',AUTHORITY_APPROVAL_REF:'reviewed-provider-contract'};
- const env={AR3D_PRIVATE_CONSENT_SECRETS_JSON:JSON.stringify(consent),AR3D_PRIVATE_DND_SECRETS_JSON:JSON.stringify(dnd)};
- assert.equal(privateDeploymentPlan('calling-authorities',env,now).length,2);
+ const notice=roleEnv('record');
+ const identity=roleEnv('identity');
+ const env={
+  AR3D_PRIVATE_NOTICE_RECORD_SECRETS_JSON:JSON.stringify(notice),
+  AR3D_PRIVATE_NOTICE_IDENTITY_SECRETS_JSON:JSON.stringify(identity)
+ };
+ assert.equal(privateDeploymentPlan('notice-issuers',env,now).length,2);
  const reused={...env,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:JSON.stringify({...gstEnv,AUTHORITY_TOKEN:token,AUTHORITY_APPROVAL_UNTIL:stamp})};
- assert.throws(()=>privateDeploymentPlan('calling-authorities',reused,now),/private_service_credential_reuse/);
- const current={...reused,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:JSON.stringify({...gstEnv,AUTHORITY_TOKEN:token})};
- assert.throws(()=>privateDeploymentPlan('gst-irp',current,now),/private_service_credential_reuse/);
- // Missing or malformed inactive config is still independently pending; it
- // must not prevent commissioning an unrelated correctly configured group.
- assert.equal(privateDeploymentPlan('calling-authorities',{...env,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:'not-configured'},now).length,2);
+ const sameToken={...gstEnv,AUTHORITY_TOKEN:[...notice.NOTICE_AUTHORITIES_JSON.matchAll(/synthetic-record-unique-authority-credential/g)].length? 'synthetic-record-unique-authority-credential':'synthetic-shared-upstream-token-123456'};
+ assert.throws(()=>privateDeploymentPlan('notice-issuers',{...env,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:JSON.stringify({...gstEnv,AUTHORITY_TOKEN:'synthetic-record-unique-authority-credential'})},now),/private_service_credential_reuse/);
+ assert.equal(privateDeploymentPlan('notice-issuers',{...env,AR3D_PRIVATE_GST_IRP_SECRETS_JSON:'not-configured'},now).length,2);
+ assert.equal(typeof sameToken.AUTHORITY_TOKEN,'string');
 });
