@@ -1,7 +1,7 @@
 // First-party consent and suppression checks for every commercial Plivo path.
 // Client CSV declarations are claims only. A Super Admin must review the
-// evidence reference; the dial path also requires a fresh independent consent
-// authority proof and carrier DND proof before it can submit to Plivo.
+// purpose-bound evidence in AR3D's own immutable consent ledger. The dial path
+// rechecks that ledger and AR3D's own opt-out registry immediately before Plivo.
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
 const mobile=x=>typeof x==='string'&&/^\+91[6-9]\d{9}$/.test(x);
 const purpose=x=>typeof x==='string'&&/^[a-z][a-z0-9_]{2,63}$/.test(x);
