@@ -54,7 +54,7 @@ export function buildPlivoReadinessSnapshot(env){
  const external=[
   {id:'india_kyc',verified:false,label:'India business KYC and permitted traffic classification require Plivo/provider confirmation'},
   {id:'approved_caller',verified:false,label:'Approved Plivo Indian caller number and verified live route require provider confirmation'},
-  {id:'consent_dnd',verified:false,label:'Live recipient consent, DND evidence, call-time rules and recording notice require operator sign-off'},
+  {id:'telecom_preference',verified:false,label:'Carrier-side NCPR preference scrubbing, permitted traffic classification, call-time rules and recording notice require Plivo/access-provider confirmation'},
   {id:'internal_pilot',verified:false,label:'Real signed Plivo internal pilot call, audio quality and CRM result require human acceptance'},
   {id:'admin_mfa',verified:false,label:'Per-account MFA rollout and operator access review require production sign-off'}
  ];
@@ -140,7 +140,7 @@ export function productionSetupActions(snapshot,audioPacks,internalLead){
   step('backup_restore','Operator','Configure scheduled encrypted paired D1/R2 backups and pass an isolated restore drill',false,
    'Configure the dedicated private backup R2 bucket, 32-byte encryption key and scoped source/destination credentials described in docs/production-backup.md. Then run the scheduled workflow and verify the downloaded encrypted D1/R2 bundle; no production restore is performed.'),
   step('custom_ai_acceptance','Operator/customer','Complete real Custom AI call and reconcile audio, CRM, wallet, CDR and provider costs',false,
-   'Use an explicitly consenting internal recipient only after carrier/DND gates pass. Verify signed session, interruption, playback acknowledgement, measured reply, CRM result, wallet settlement and both Plivo/Sarvam expenses.'),
+   'Use an explicitly consenting internal recipient only on the approved Plivo route. Verify signed session, interruption, playback acknowledgement, measured reply, CRM result, wallet settlement and both Plivo/Sarvam expenses.'),
   step('live_staff_transfer','Operator','Verify a staffed human handoff destination and signed completion',false,
    'Configure an actually staffed destination and prove transfer, fallback, opt-out and audit behavior. A handoff request or callback task is not a live transfer.'),
   step('independent_security_review','Independent reviewer','Complete independent security and commercial audit',false,
