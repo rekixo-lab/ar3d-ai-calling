@@ -67,7 +67,9 @@ test('both provider cards distinguish an untouched balance from a synced zero',a
  assert.equal(f.button('Sync Sarvam balance').disabled,false);
  assert.equal(f.posts().length,0);
  assert.deepEqual(f.requests.map(r=>r.path),[endpoint]);
- assert.doesNotMatch(f.panel.panel.textContent,/80\/USD|USD|receipt|approval reference|cost per/);
+ assert.match(f.panel.panel.textContent,/Plivo.*USD.*convert.*INR/);
+ assert.match(f.panel.panel.textContent,/Sarvam.*INR/);
+ assert.doesNotMatch(f.panel.panel.textContent,/80\/USD|receipt|approval reference|cost per/);
 });
 
 test('sync replaces each current balance with exact micros and its own expected revision',async()=>{
