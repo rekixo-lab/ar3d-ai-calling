@@ -246,7 +246,8 @@ function jobRow(f,id){return f.r.db.prepare('SELECT * FROM ai_behavior_call_jobs
 const callUuid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',requestUuid='synthetic-behavior-request';
 function signed(f,j,step,extra={}){
  const u=new URL(origin+'/v1/provider/plivo/scripted-pilot/'+j.session_id+'/'+step);
- for(const [k,v] of Object.entries({CallUUID:callUuid,RequestUUID:requestUuid,Direction:'outbound',From:'918000000000',To:'919000000001',...extra}))u.searchParams.set(k,v);
+ const caller=f.c.db.prepare('SELECT caller FROM scripted_phone_pilots WHERE id=?').get(j.session_id)?.caller||'+918000000000';
+ for(const [k,v] of Object.entries({CallUUID:callUuid,RequestUUID:requestUuid,Direction:'outbound',From:caller.replace(/^\\+/,''),To:'919000000001',...extra}))u.searchParams.set(k,v);
  const nonce='synthetic-behavior-nonce',pairs=[...u.searchParams].sort(([a],[b])=>a<b?-1:a>b?1:0);
  const sig=createHmac('sha256',f.env.PLIVO_AUTH_TOKEN).update(u.origin+u.pathname+'?'+pairs.map(([k,v])=>k+'='+v).join('&')+'.'+nonce).digest('base64');
  return new Request(u,{headers:{'X-Plivo-Signature-V3':sig,'X-Plivo-Signature-V3-Nonce':nonce}});
