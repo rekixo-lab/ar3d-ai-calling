@@ -74,12 +74,6 @@ export function configureScriptedCampaign(f){
   VALUES('synthetic-completed-pilot',?,?,?,'admin','hi',?,?,1,?,'completed',?,'{"phoneMeta":{"engine":"sarvam"}}',?,?)`)
   .run(tid,f.env.AR3D_SCRIPTED_PILOT_LEAD_ID,at,f.env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER,
    f.env.AR3D_PLIVO_CALLER_NUMBER,now+600000,f.env.PLIVO_AUTH_ID,at,now);
- // Separate completed pilot evidence for the approved 140-series promotional route.
- f.c.db.prepare(`INSERT INTO scripted_phone_pilots(id,tenant_id,lead_id,lead_updated_at,actor_id,language,destination,caller,
-  rate_slot,expires_at,phase,provider_account_id,survey_json,created_at,hangup_at)
-  VALUES('synthetic-promotional-completed-pilot',?,?,?,'admin','hi',?,?,1,?,'completed',?,'{"phoneMeta":{"engine":"sarvam"}}',?,?)`)
-  .run(tid,f.env.AR3D_SCRIPTED_PILOT_LEAD_ID,at,f.env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER,
-   f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER,now+600000,f.env.PLIVO_AUTH_ID,at,now);
 }
 export async function setup(f){
  configureScriptedCampaign(f);
