@@ -55,6 +55,14 @@ export function configureScriptedCampaign(f){
   AR3D_SCRIPTED_CAMPAIGNS_ENABLED:'enabled',AR3D_FUNDED_CAMPAIGN_DISPATCH:'approved',AR3D_FUNDED_CUMULATIVE_SECONDS:'600000',AR3D_PLIVO_FUNDED_CUMULATIVE_SECONDS:'600000',AR3D_SARVAM_FUNDED_CUMULATIVE_SECONDS:'600000',AR3D_PLIVO_BUDGET_CURRENCY:'USD',AR3D_PLIVO_BUDGET_CEILING_MICROS:'600000000',AR3D_PLIVO_BUDGET_PULSE_MICROS:'10000',AR3D_SARVAM_BUDGET_CURRENCY:'INR',AR3D_SARVAM_BUDGET_CEILING_MICROS:'6000000000',AR3D_SARVAM_BUDGET_PULSE_MICROS:'100000',PLIVO_AUTH_ID:'SYNTHETIC123',
   PLIVO_AUTH_TOKEN:'synthetic-token-value'.replaceAll('-',''),
   AR3D_PLIVO_CALLER_NUMBER:'+918000000000',AR3D_PLIVO_RECORDING_AUTH:'confirmed',
+  AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER:'+911401234567',
+  AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE:'synthetic-promotional-approval',
+  AR3D_PLIVO_SERVICE_CALLER_NUMBER:'+918000000000',AR3D_PLIVO_SERVICE_CALLER_SERIES:'landline',
+  AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE:'synthetic-service-approval',
+  AR3D_PLIVO_BFSI_CALLER_NUMBER:'+911601234567',
+  AR3D_PLIVO_BFSI_CALLER_APPROVAL_REFERENCE:'synthetic-bfsi-approval',
+  AR3D_PLIVO_BFSI_REGULATOR_LICENSE:'synthetic-regulator-license',
+  AR3D_NOTICE_COMMUNICATION_TYPE:'service',AR3D_AI_BEHAVIOR_COMMUNICATION_TYPE:'promotional',
   AR3D_SCRIPTED_PILOT_ENABLED:'enabled',AR3D_SCRIPTED_PILOT_ORIGIN:'https://app.example.invalid',
   AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER:'+919000000009',AR3D_SCRIPTED_PILOT_TENANT_ID:tid,
   AR3D_SCRIPTED_PILOT_LEAD_ID:'88888888-8888-4888-8888-888888888888',
@@ -66,6 +74,12 @@ export function configureScriptedCampaign(f){
   VALUES('synthetic-completed-pilot',?,?,?,'admin','hi',?,?,1,?,'completed',?,'{"phoneMeta":{"engine":"sarvam"}}',?,?)`)
   .run(tid,f.env.AR3D_SCRIPTED_PILOT_LEAD_ID,at,f.env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER,
    f.env.AR3D_PLIVO_CALLER_NUMBER,now+600000,f.env.PLIVO_AUTH_ID,at,now);
+ // Separate completed pilot evidence for the approved 140-series promotional route.
+ f.c.db.prepare(`INSERT INTO scripted_phone_pilots(id,tenant_id,lead_id,lead_updated_at,actor_id,language,destination,caller,
+  rate_slot,expires_at,phase,provider_account_id,survey_json,created_at,hangup_at)
+  VALUES('synthetic-promotional-completed-pilot',?,?,?,'admin','hi',?,?,1,?,'completed',?,'{"phoneMeta":{"engine":"sarvam"}}',?,?)`)
+  .run(tid,f.env.AR3D_SCRIPTED_PILOT_LEAD_ID,at,f.env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER,
+   f.env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER,now+600000,f.env.PLIVO_AUTH_ID,at,now);
 }
 export async function setup(f){
  configureScriptedCampaign(f);
