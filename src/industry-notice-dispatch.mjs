@@ -18,7 +18,9 @@ export {noticeDeliveryAvailable} from './industry-notice-common.mjs';
 export async function noticeDispatchConfig(baseEnv,{now=Date.now()}={}){
  try{
   if(!enabled(baseEnv)||!reference(baseEnv.AR3D_NOTICE_CARRIER_APPROVAL_REFERENCE,10))return null;
-  const env=await resolveFundingEnv(baseEnv),config=await approvedCampaignPhone(env);
+  const env=await resolveFundingEnv(baseEnv);
+  if(typeof env?.CALLING_CONSENT_SERVICE?.fetch!=='function'||typeof env?.CALLING_DND_SERVICE?.fetch!=='function')return null;
+  const config=await approvedCampaignPhone(env);
   if(!config||!fundedDispatchApproved(env)||!automaticMinuteSettlementApproved(env))return null;
   const gate=await campaignDispatchInterlock(env.CONTROL_DB);
   if(gate.paused||gate.providerBlocked||await providerThrottledUntil(env)>now)return null;
