@@ -146,11 +146,13 @@ export async function handleCrmRequest(req,env,user){
         WHERE json_extract(row.value,'$.doNotCall')=1
         AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)`)
         .bind(user.id,stamp,rowsJson,tid));
-      statements.push(db.prepare(`UPDATE leads SET consent_status='denied',dnd_status='blocked',updated_at=?
-        WHERE tenant_id=? AND mobile_e164 IN (
-          SELECT json_extract(value,'$.mobile') FROM json_each(?) WHERE json_extract(value,'$.doNotCall')=1
-        ) AND EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=leads.tenant_id AND o.lead_id=leads.id)`)
-        .bind(stamp,tid,rowsJson));
+      if(leadRows.some(row=>row.doNotCall)){
+        statements.push(db.prepare(`UPDATE leads SET consent_status='denied',dnd_status='blocked',updated_at=?
+          WHERE tenant_id=? AND mobile_e164 IN (
+            SELECT json_extract(value,'$.mobile') FROM json_each(?) WHERE json_extract(value,'$.doNotCall')=1
+          ) AND EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=leads.tenant_id AND o.lead_id=leads.id)`)
+          .bind(stamp,tid,rowsJson));
+      }
       // D1.batch is transactional: leads, claims, opt-outs and audit commit together.
       statements.push(db.prepare(`INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at)
         VALUES(?,?,'human:'||?,?,?,?)`).bind(tid,crypto.randomUUID(),user.id,isXlsx?'leads.xlsx_import':'leads.csv_import',String(rows.length),stamp));
