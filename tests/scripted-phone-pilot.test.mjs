@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {fixture,tid,lead,admin,client,now,until,route,configureScriptedCampaign,setup,accepted} from './helpers/calling-fixture.mjs';
+import {fixture,tid,lead,admin,client,now,at,until,route,configureScriptedCampaign,setup,accepted} from './helpers/calling-fixture.mjs';
 import {approvedCampaignPhone,handleScriptedPhoneAdmin,handleScriptedPhoneCallback as realPhoneCallback,scriptedPromptsReady,reserveCampaignQuestionnaire,submitScriptedPhone} from '../src/scripted-phone-pilot.mjs';
 import {tickScriptedTenant} from '../src/scripted-campaign-dispatch.mjs';
 import worker from '../src/index.mjs';
@@ -177,7 +177,7 @@ test('Sarvam microphone transcription requires writable membership, origin and e
  }finally{f.close()}
 });
 
-test('queued customer call uses signed callbacks, scoped audio and durable opt-out',async()=>{
+test('queued customer call uses current disclosure, scoped question audio and durable opt-out',async()=>{
  const f=fixture();
  try{
   await setup(f);
@@ -194,10 +194,13 @@ test('queued customer call uses signed callbacks, scoped audio and durable opt-o
   const answer=await handleScriptedPhoneCallback(request('answer',{
    ALegRequestUUID:'synthetic-plivo-request-123',To:internalNumber,From:config.caller,Direction:'outbound'
   }),env,{now});
-  assert.match(await answer.text(),/GetDigits/);
+  const opening=await answer.text();
+  assert.match(opening,/GetDigits/);
+  assert.match(opening,/Speak voice="Polly\.Aditi"/);
+  assert.match(opening,/सभी आगे की कॉल/);
   const audio=await handleScriptedPhoneCallback(new Request(hook+'/audio/opening.mp3'),env,{now});
-  assert.equal(audio.status,200);
-  assert.deepEqual(audioKeys,['scripted-phone-campaigns/'+tid+'/hi/opening.mp3']);
+  assert.equal(audio.status,404,'legacy customer campaign opening.mp3 must never be replayed');
+  assert.deepEqual(audioKeys,[]);
   for(let i=0;i<2;i++){
    const stopped=await handleScriptedPhoneCallback(request('consent',{Digits:'2'}),env,{now});
    assert.match(await stopped.text(),/<Hangup/);
