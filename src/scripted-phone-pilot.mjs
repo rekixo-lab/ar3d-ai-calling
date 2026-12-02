@@ -90,9 +90,9 @@ const iso=now=>new Date(now).toISOString();
 const normalizePhone=value=>String(value||'').replace(/^\+/,'');
 const escapeXml=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'})[c]);
 
-function phoneConfiguration(env){
+function phoneConfiguration(env,callerOverride=env.AR3D_PLIVO_CALLER_NUMBER){
  const authId=env.PLIVO_AUTH_ID,token=env.PLIVO_AUTH_TOKEN;
- const caller=env.AR3D_PLIVO_CALLER_NUMBER,origin=env.AR3D_SCRIPTED_PILOT_ORIGIN;
+ const caller=callerOverride,origin=env.AR3D_SCRIPTED_PILOT_ORIGIN;
  if(env.AR3D_PLIVO_RECORDING_AUTH!=='confirmed'||
     !/^[A-Za-z0-9]{8,64}$/.test(authId||'')||!/^[A-Za-z0-9]{16,128}$/.test(token||'')||
     !/^\+91[1-9]\d{9}$/.test(caller||'')||
@@ -102,17 +102,48 @@ function phoneConfiguration(env){
 }
 
 function configuration(env){
- const phone=phoneConfiguration(env),destination=env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER;
+ const phone=phoneConfiguration(env,env.AR3D_PLIVO_INTERNAL_PILOT_CALLER_NUMBER||env.AR3D_PLIVO_CALLER_NUMBER),destination=env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER;
  const tenant=env.AR3D_SCRIPTED_PILOT_TENANT_ID,lead=env.AR3D_SCRIPTED_PILOT_LEAD_ID;
  if(!phone||env.AR3D_SCRIPTED_PILOT_ENABLED!=='enabled'||!MOBILE.test(destination||'')||
     !UUID.test(tenant||'')||!UUID.test(lead||''))return null;
  return {...phone,destination,tenant,lead};
 }
 
-export async function approvedCampaignPhone(env){
+function validApprovalReference(value){
+ return typeof value==='string'&&value.trim()===value&&value.length>=4&&value.length<=160&&
+  !/[\\u0000-\\u001f\\u007f-\\u009f]/u.test(value);
+}
+function approvedCommercialCaller(env,communicationType){
+ if(communicationType==='promotional'){
+  const caller=env.AR3D_PLIVO_PROMOTIONAL_CALLER_NUMBER,approvalReference=env.AR3D_PLIVO_PROMOTIONAL_CALLER_APPROVAL_REFERENCE;
+  return /^\\+91140\\d{7}$/.test(caller||'')&&validApprovalReference(approvalReference)?
+   {caller,communicationType,approvalReference}:null;
+ }
+ if(communicationType==='service'){
+  const caller=env.AR3D_PLIVO_SERVICE_CALLER_NUMBER,approvalReference=env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
+  if(env.AR3D_PLIVO_SERVICE_CALLER_SERIES!=='landline'||!/^\\+91[1-9]\\d{9}$/.test(caller||'')||
+     /^\\+91140|^\\+91160/.test(caller||'')||!validApprovalReference(approvalReference))return null;
+  return {caller,communicationType,approvalReference,serviceCallerSeries:'landline'};
+ }
+ if(communicationType==='bfsi_service'){
+  const caller=env.AR3D_PLIVO_BFSI_CALLER_NUMBER,approvalReference=env.AR3D_PLIVO_BFSI_CALLER_APPROVAL_REFERENCE,
+   regulatorLicense=env.AR3D_PLIVO_BFSI_REGULATOR_LICENSE;
+  if(!/^\\+91160\\d{7}$/.test(caller||'')||!validApprovalReference(approvalReference)||
+     !validApprovalReference(regulatorLicense))return null;
+  return {caller,communicationType,approvalReference,regulatorLicense};
+ }
+ return null;
+}
+export async function approvedCampaignPhone(env,{communicationType='promotional'}={}){
  if(env.AR3D_SCRIPTED_CAMPAIGNS_ENABLED!=='enabled'||typeof env.CALLING_CONSENT_SERVICE?.fetch!=='function'||typeof env.CALLING_DND_SERVICE?.fetch!=='function')return null;
- const config=configuration(env);
- if(!config)return null;
+ const internal=configuration(env),selected=approvedCommercialCaller(env,communicationType);
+ if(!internal||!selected)return null;
+ // Promotional voice uses the 140 series; service/transactional and regulated
+ // BFSI calls require their separately approved caller route. Never reuse the
+ // legacy 080 caller for promotions.
+ const phone=phoneConfiguration(env,selected.caller);
+ if(!phone)return null;
+ const config={...phone,destination:internal.destination,tenant:internal.tenant,lead:internal.lead,...selected};
  // Campaign speech changes require separate operator review of disclosure
  // and the selected engine's signed-ended internal acceptance evidence.
  const engine='sarvam';
@@ -123,7 +154,18 @@ export async function approvedCampaignPhone(env){
    AND p.caller=? AND p.destination=? AND p.tenant_id=? AND p.lead_id=?
    AND CASE WHEN json_valid(p.survey_json) THEN json_extract(p.survey_json,'$.phoneMeta.engine')=? AND json_extract(p.survey_json,'$.phoneMeta.channel') IS NULL ELSE 0 END LIMIT 1`)
   .bind(config.authId,config.caller,config.destination,config.tenant,config.lead,engine).first();
- return verified?{...phoneConfiguration(env),engine,companyName:verified.companyName}:null;
+ return verified?{...config,engine,companyName:verified.companyName}:null;
+}
+function commercialCallerApproved(config){
+ if(config?.communicationType==='promotional')
+  return /^\\+91140\\d{7}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference);
+ if(config?.communicationType==='service')
+  return config.serviceCallerSeries==='landline'&&/^\\+91[1-9]\\d{9}$/.test(config.caller||'')&&
+   !/^\\+91140|^\\+91160/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference);
+ if(config?.communicationType==='bfsi_service')
+  return /^\\+91160\\d{7}$/.test(config.caller||'')&&validApprovalReference(config.callerApprovalReference)&&
+   validApprovalReference(config.regulatorLicense);
+ return false;
 }
 
 async function currentMfa(db,user,now){
@@ -448,6 +490,7 @@ export async function submitScriptedPhone(control,config,id,destination,maxSecon
    const stopped=await control.prepare("UPDATE scripted_phone_pilots SET phase='rejected',survey_json=json_set(survey_json,'$.phoneMeta.preSubmissionBlocked',1) WHERE id=? AND phase='requested' AND provider_request_id IS NULL AND provider_call_id IS NULL").bind(id).run();
    return stopped.meta.changes===1?'cancelled':'unknown';
   };
+  if(commercial&&!commercialCallerApproved(config))return await blockBeforePost();
   if(!permitted()||gate.paused||(commercial&&(!beforeSubmit||!await beforeSubmit()))||!permitted())return await blockBeforePost();
   // Re-read the immutable consent claim, tenant/global opt-out state and the
   // carrier DND authority after all other pre-submit work. This closes the
