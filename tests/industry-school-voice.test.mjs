@@ -789,6 +789,14 @@ test('School feature defaults available without bypassing independent approvals,
   delete f.env.AR3D_INDUSTRY_SCHOOL_DISPATCH_ENABLED;
   assert.equal(industryDispatchEnabled(f.env),true);
   const status=await inspectSchoolDispatchReadiness(f.env,{now});assert.equal(status.ready,true,JSON.stringify(status));
+  const consentBinding=f.env.CALLING_CONSENT_SERVICE,dndBinding=f.env.CALLING_DND_SERVICE;
+  delete f.env.CALLING_CONSENT_SERVICE;
+  const noConsentAuthority=await inspectSchoolDispatchReadiness(f.env,{now});
+  assert.equal(noConsentAuthority.ready,false);assert.ok(noConsentAuthority.blockers.includes('independent_consent_authority_required'));
+  f.env.CALLING_CONSENT_SERVICE=consentBinding;delete f.env.CALLING_DND_SERVICE;
+  const noDndAuthority=await inspectSchoolDispatchReadiness(f.env,{now});
+  assert.equal(noDndAuthority.ready,false);assert.ok(noDndAuthority.blockers.includes('carrier_dnd_authority_required'));
+  f.env.CALLING_DND_SERVICE=dndBinding;
   const queue=await (await f.queue()).json();assert.equal(queue.dispatchEnabled,true);assert.equal(queue.dispatchReadiness.ready,true);
   assert.equal((await f.dispatch()).state,'release_unavailable');
   assert.equal((await f.authorize()).status,201);
