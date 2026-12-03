@@ -631,8 +631,8 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   assert.equal(JSON.parse(session.survey_json).phoneMeta.streamState,'ready');
   const answer=await handleScriptedPhoneCallback(signed(f,submitted,'answer'),f.env,{now:now+4000});
   const answerXml=await answer.text();
-  assert.match(answerXml,/behavior-audio\\/system_consent\\.wav/);
-  assert.doesNotMatch(answerXml,/scripted-phone-pilot\\/.*opening\\.mp3/);
+  assert.ok(answerXml.includes('behavior-audio/system_consent.wav'));
+  assert.equal(answerXml.includes('opening.mp3'),false);
   const consent=await handleScriptedPhoneCallback(signed(f,submitted,'behavior-consent',{Digits:'1'}),f.env,{now:now+5000});
   const consentXml=await consent.text();
   assert.match(consentXml,/<Stream bidirectional="true"/);
