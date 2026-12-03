@@ -114,6 +114,6 @@ if __name__ == "__main__":
     try:
         print("Verified local result", snapshot(args.private_directory, args.private_key_file, args.restore_from))
     except SnapshotFailure as error:
-        parser.exit(1, f"Snapshot failed (safe code: {error.code}). Check private storage and rclone access.\\n")
+        parser.exit(1, f"Snapshot failed (safe code: {error.code}). Check private storage and rclone access.\n")
     except (OSError, ValueError, subprocess.SubprocessError):
-        parser.exit(1, "Snapshot failed (safe code: snapshot_validation_failed). Check private storage and rclone access.\\n")
+        parser.exit(1, "Snapshot failed (safe code: snapshot_validation_failed). Check private storage and rclone access.\n")
