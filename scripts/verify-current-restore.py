@@ -47,7 +47,7 @@ def schema(db):
                      if not t.startswith(("--", "/*")))
     return {(kind, name): canonical(sql) for kind, name, sql in db.execute(
         "SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL "
-        "AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_cf_KV','d1_migrations')")}
+        "AND substr(name,1,7)<>'sqlite_' AND name NOT IN ('_cf_KV','d1_migrations')")}
 
 
 def current_schema(kind):
@@ -69,29 +69,33 @@ def load_dump(kind, sql):
     try:
         db.set_authorizer(authorize)
         db.executescript(sql)
-        expected, actual = current_schema(kind), schema(db)
-        missing = len(set(expected) - set(actual))
-        changed = sum(actual.get(k) != v for k, v in expected.items() if k in actual)
-        # Compatibility with installations migrated before 56c8314. Hash the
-        # entire ordered set of (type, name, canonical DDL) from the five
-        # retired migrations at 56c8314^; any partial or modified set fails.
-        historical = {
-            "control": "6ac534d810a70231d1eafe388c19b0b25e19daf851068795eccde34651782731",
-            "crm": "cb81e5dfbecd483d87f694c4e348cbf1bb3d7b308aa5a463e84bbdaac50c269b",
-        }
-        extra = sorted((k, actual[k]) for k in actual.keys() - expected.keys())
-        digest = hashlib.sha256(json.dumps(extra, separators=(",", ":")).encode()).hexdigest()
-        unexpected = 0 if digest == historical[kind] else len(extra)
-        integrity = db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
-        foreign_keys = db.execute("PRAGMA foreign_key_check").fetchone() is None
-        status = dict(requiredObjects=len(expected), missingObjects=missing,
-                      changedObjects=changed, unexpectedObjects=unexpected,
-                      integrity=integrity, foreignKeys=foreign_keys,
-                      passed=missing == changed == unexpected == 0 and integrity and foreign_keys)
-        return db, status
+        return db, schema_status(kind, db)
     except Exception:
         db.close()
         raise
+
+
+def schema_status(kind, db):
+    expected, actual = current_schema(kind), schema(db)
+    missing = len(set(expected) - set(actual))
+    changed = sum(actual.get(k) != v for k, v in expected.items() if k in actual)
+    # Compatibility with installations migrated before 56c8314. Hash the
+    # entire ordered set of (type, name, canonical DDL) from the five
+    # retired migrations at 56c8314^; any partial or modified set fails.
+    historical = {
+        "control": "6ac534d810a70231d1eafe388c19b0b25e19daf851068795eccde34651782731",
+        "crm": "cb81e5dfbecd483d87f694c4e348cbf1bb3d7b308aa5a463e84bbdaac50c269b",
+    }
+    extra = sorted((k, actual[k]) for k in actual.keys() - expected.keys())
+    digest = hashlib.sha256(json.dumps(extra, separators=(",", ":")).encode()).hexdigest()
+    unexpected = 0 if digest == historical[kind] else len(extra)
+    integrity = db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+    foreign_keys = db.execute("PRAGMA foreign_key_check").fetchone() is None
+    status = dict(requiredObjects=len(expected), missingObjects=missing,
+                  changedObjects=changed, unexpectedObjects=unexpected,
+                  integrity=integrity, foreignKeys=foreign_keys,
+                  passed=missing == changed == unexpected == 0 and integrity and foreign_keys)
+    return status
 
 
 def handoff_pair_mismatches(control, crm):
@@ -157,8 +161,9 @@ def handoff_pair_mismatches(control, crm):
     return bad_scope, bad_funding
 
 
-def paired(control, crm):
+def paired(control, crm, dedicated_tenant=None):
     tenants = dict(control.execute("SELECT id,storage_mode FROM tenants"))
+    eligible = {tid for tid, mode in tenants.items() if mode == "shared"} if dedicated_tenant is None else {dedicated_tenant}
     # Every tenant-scoped CRM table must belong to a known shared tenant.
     # Count only; never include the ID, phone, amount or record in the report.
     bad_scope = 0
@@ -170,7 +175,7 @@ def paired(control, crm):
             continue
         bad_scope += sum(n for tid, n in crm.execute(
             "SELECT tenant_id,COUNT(*) FROM " + quoted + " GROUP BY tenant_id")
-            if tenants.get(tid) != "shared")
+            if tid not in eligible)
     receipt_sql = """SELECT provider_call_uuid,billed_seconds FROM verified_provider_call_costs
         WHERE tenant_id=? AND job_id=?
         UNION ALL SELECT provider_call_uuid,billed_seconds FROM verified_industry_call_costs
@@ -184,7 +189,7 @@ def paired(control, crm):
     mismatched = checked = 0
     for tid, job, seconds, evidence in control.execute(
             "SELECT tenant_id,job_id,charged_seconds,evidence_ref FROM tenant_minute_holds WHERE state='settled'"):
-        if tenants.get(tid) != "shared":
+        if tid not in eligible:
             continue
         checked += 1
         rows = crm.execute(receipt_sql, (tid, job) * 5).fetchall()
@@ -203,7 +208,7 @@ def paired(control, crm):
     mismatched_erasures = 0
     for tid, lead, phone, case, completed in control.execute(
             "SELECT tenant_id,lead_id,mobile_e164,case_ref,completed_at FROM customer_erasure_cases"):
-        if tenants.get(tid) != "shared":
+        if tid not in eligible:
             continue
         r = crm.execute("""SELECT mobile_e164,case_ref FROM customer_erasure_receipts
                         WHERE tenant_id=? AND lead_id=?""", (tid, lead)).fetchone()

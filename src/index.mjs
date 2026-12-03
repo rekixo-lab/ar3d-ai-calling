@@ -1,3 +1,4 @@
+import {reviewRecordingExpiry} from './recording-storage.mjs';
 import {publicLanding} from './client-applications.mjs';
 import {releaseCommit} from './release-revision.mjs';
 import {handleScriptedPhoneCallback} from './scripted-phone-pilot.mjs';
@@ -142,7 +143,9 @@ async function addLead(req,env,tenant){
 }
 async function getLeads(req,env,tenant){
   const db=resolveCrmDb(env,tenant),url=new URL(req.url);
-  const limit=Math.min(100,Math.max(1,Number(url.searchParams.get('limit')||50)||50));
+  const requested=Number(url.searchParams.get('limit')||50);
+  if(!Number.isSafeInteger(requested))return fail('invalid lead limit');
+  const limit=Math.min(100,Math.max(1,requested));
   const result=await db.prepare(`SELECT id,name,mobile_e164 AS mobile,source_type AS sourceType,
     consent_status AS consentStatus,dnd_status AS dndStatus,
     preferred_location AS preferredLocation,budget_min_inr AS budgetMinInr,
@@ -172,6 +175,11 @@ async function getAgents(req,env,tenant){
     .bind(tenant.tenant_id).all();
   return json({agents:result.results.map(a=>({id:a.id,displayName:a.displayName,
     languageMode:a.languageMode,status:a.status,questions:JSON.parse(a.questionsJson)}))});
+}
+function reviewRecordingExpiryForTick(controller,env){
+ // Traverse one bounded page per minute when explicitly configured.
+ if(controller?.cron==='* * * * *'&&Number.isSafeInteger(controller.scheduledTime))
+  return reviewRecordingExpiry(env,controller.scheduledTime);
 }
 export default {
   async fetch(req,env){
@@ -231,9 +239,9 @@ export default {
         if(tenant.role!=='client_admin')return fail('insufficient permission',403);
         return await addLead(req,env,tenant);
       }
-      if(path==='/v1/leads'&&isGet(req))return getLeads(req,env,tenant);
+      if(path==='/v1/leads'&&isGet(req))return await getLeads(req,env,tenant);
       if(path==='/v1/agents'&&isPost(req))return await addAgent(req,env,tenant);
-      if(path==='/v1/agents'&&isGet(req))return getAgents(req,env,tenant);
+      if(path==='/v1/agents'&&isGet(req))return await getAgents(req,env,tenant);
       return fail('not found',404);
     }catch(e){
       const message=e instanceof Error?e.message:'unexpected error';
@@ -248,8 +256,11 @@ export default {
   async scheduled(controller,env,ctx){
     // Reuse the existing minute trigger without spending another cron slot.
     // Enqueueing has no SQL work; the queue consumer gets its own invocation.
-    const tick=Promise.all([enqueueWhatsAppTick(controller,env),enqueueRazorpayRecoveryTick(controller,env),enqueueHandoffRecoveryTick(controller,env),
-      runExternalCrmSync(env,{now:Number.isSafeInteger(controller?.scheduledTime)?controller.scheduledTime:Date.now(),limit:3}).catch(()=>({processed:0}))]);
+    const tick=Promise.all([reviewRecordingExpiryForTick(controller,env),enqueueWhatsAppTick(controller,env),enqueueRazorpayRecoveryTick(controller,env),enqueueHandoffRecoveryTick(controller,env),
+      runExternalCrmSync(env,{now:Number.isSafeInteger(controller?.scheduledTime)?controller.scheduledTime:Date.now(),limit:3}).catch(()=>{
+        console.error('AR3D external CRM sync tick failed');
+        return {processed:0,failed:true};
+      })]);
     if(typeof ctx?.waitUntil==='function'){
       ctx.waitUntil(tick);
       return handleCallingCron(controller,env);

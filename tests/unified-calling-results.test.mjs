@@ -143,3 +143,31 @@ test('unified results and CSV export stay tenant-scoped and exports require admi
   const adminExport=await route(f,'all-results',{tenantId:tid,format:'csv'},admin,'GET');assert.equal(adminExport.status,200);
  }finally{f.close()}
 });
+
+test('historical date and customer search include records beyond 5,001 newer jobs',async()=>{
+ const f=fixture();
+ try{
+  await setup(f);
+  const db=f.r.db;
+  const old=db.prepare('SELECT * FROM calling_jobs WHERE tenant_id=?').get(tid);
+  const columns=Object.keys(old),later='2026-11-22T00:00:00.000Z';
+  const insertJob=db.prepare('INSERT INTO calling_jobs ('+columns.join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
+  const insertLead=db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,'New customer',?,'excel',?,?)");
+  db.exec('BEGIN');
+  for(let i=0;i<5002;i++){
+   const id=crypto.randomUUID(),leadId=crypto.randomUUID();
+   insertLead.run(tid,leadId,'+9191'+String(i).padStart(8,'0'),later,later);
+   const job={...old,id,lead_id:leadId,created_at:later,updated_at:later};
+   insertJob.run(...columns.map(k=>job[k]));
+  }
+  db.exec('COMMIT');
+  for(const filter of [{from:'2026-11-20',to:'2026-11-20'},{q:'Fictional buyer'}]){
+   const args={tenantId:tid,category:'real_estate',...filter};
+   const response=await route(f,'all-results',args,client,'GET');
+   assert.equal(response.status,200);
+   assert.deepEqual((await response.json()).results.map(r=>r.id),[old.id]);
+   const csv=await route(f,'all-results',{...args,format:'csv'},client,'GET');
+   assert.equal(csv.headers.get('X-AR3D-Export-Count'),'1');
+  }
+ }finally{f.close()}
+});
