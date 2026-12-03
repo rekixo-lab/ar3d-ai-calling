@@ -18,6 +18,7 @@ const SESSION='synthetic-browser-session-only';
 const TEST_EMAIL='sandbox-operator@example.invalid';
 const TEST_PASSWORD='FictionalBrowserTestPassword2026!';
 let invalidRequests=0;
+const invalidPaths=[];
 const respond=(res,code,body,type='application/json',extra={})=>{
   res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store',...extra});
   res.end(typeof body==='string'?body:JSON.stringify(body));
@@ -122,10 +123,10 @@ const server=http.createServer(async(req,res)=>{
           notice:'Saved into local fictional fixture; no call placed'});
       }
     }
-    invalidRequests++;
+    invalidRequests++;invalidPaths.push(req.method+' '+path);
     return respond(res,404,{error:'not found'});
-  }catch{
-    invalidRequests++;
+  }catch(error){
+    invalidRequests++;invalidPaths.push(req.method+' '+new URL(req.url,'http://127.0.0.1').pathname+' '+String(error?.message||'fixture error'));
     return respond(res,400,{error:'synthetic fixture rejected request'});
   }
 });
@@ -225,7 +226,7 @@ try{
     console.log(viewport.name+': authenticated browser E2E + signout + sidebar PASS');
   }
   // Missing favicon requests are harmless and never reach remote services.
-  assert.ok(invalidRequests<=3,'unexpected fixture requests');
+  assert.ok(invalidRequests<=3,'unexpected fixture requests ('+invalidRequests+'): '+invalidPaths.join(' | '));
   console.log('Browser E2E PASS: 3 responsive viewports, no real calls/DB/customer data/vendor network');
 }finally{
   await browser?.close();
