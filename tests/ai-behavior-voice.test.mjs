@@ -594,12 +594,12 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_call_jobs').get().n,0);
   f.c.db.prepare("INSERT INTO tenants(id,slug,display_name,plan_code,storage_mode,status,created_at,updated_at) VALUES(?, 'other','Other client','starter','shared','active',?,?)").run(other,at,at);
   const foreignConsent=await internal('POST',{tenantId:other,action:'consent',
-   confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_AI_PROCESSING_AND_RECORDING'});
+   confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_LIVE_AI_SPEECH_PROCESSING_AND_TRANSCRIPT_RETENTION'});
   assert.equal(foreignConsent.status,409);
   assert.equal((await foreignConsent.json()).error,'internal_test_tenant_mismatch');
 
   const consent=await expect(await internal('POST',{tenantId:tid,action:'consent',
-   confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_AI_PROCESSING_AND_RECORDING'}),201);
+   confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_LIVE_AI_SPEECH_PROCESSING_AND_TRANSCRIPT_RETENTION'}),201);
   assert.equal(consent.consent.status,'pending');
   assert.equal(consent.callsStarted,0);
   const submittedClaim=f.r.db.prepare(`SELECT c.*,l.mobile_e164 AS currentMobile,l.consent_status AS consentStatus,l.dnd_status AS dndStatus,l.enquiry_at AS enquiryAt,
