@@ -78,7 +78,7 @@ async function internalTestSnapshot(env,tenantId,now){
   notice:'Configure the existing AR3D Internal test tenant, lead and verified test number before preparing a call.'});
  const readiness=await behaviorDispatchReadiness(env,{now,purposeCode:INTERNAL_TEST_PURPOSE});
  const semanticCapacity=await internalTestSemanticCapacity(env,now),semanticConfigured=semanticCapacity.ready,versions=[];
- const wallet=await env.CONTROL_DB.prepare('SELECT balance_seconds AS seconds FROM tenant_minute_ledger WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT 1').bind(tenantId).first();
+ const wallet=await env.CONTROL_DB.prepare('SELECT balance_seconds AS seconds FROM tenant_minute_ledger WHERE tenant_id=? ORDER BY sequence DESC LIMIT 1').bind(tenantId).first();
  const walletSeconds=Number.isSafeInteger(wallet?.seconds)?wallet.seconds:0;
  const budgetConfig=readiness.ready?moneyBudgetConfig(readiness.ready.env):null;
  const providerPosition=budgetConfig?await providerBudgetPosition(env.CONTROL_DB,budgetConfig):{ready:false,remainingSeconds:0,reason:'provider_funding_not_configured'};
@@ -168,7 +168,7 @@ async function prepareInternalTestJob(env,user,tenantId,d,now){
  if(!providerPosition.ready||providerPosition.remainingSeconds<90)return err('provider_balance_or_budget_insufficient',409);
  if(!realtimeDurationAllowed(env,90)||!realtimeBudgetOkay(budgetConfig,pack))
   return err('realtime_funding_or_capacity_required',409);
- const wallet=await env.CONTROL_DB.prepare('SELECT balance_seconds AS seconds FROM tenant_minute_ledger WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT 1').bind(tenantId).first();
+ const wallet=await env.CONTROL_DB.prepare('SELECT balance_seconds AS seconds FROM tenant_minute_ledger WHERE tenant_id=? ORDER BY sequence DESC LIMIT 1').bind(tenantId).first();
  if(!Number.isSafeInteger(wallet?.seconds)||wallet.seconds<90)return err('internal_test_wallet_minutes_required',409);
  const active=await env.CRM_DB.prepare("SELECT id,state FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=? AND purpose_code=? AND state NOT IN('settled','revoked','not_submitted','blocked') ORDER BY reviewed_at DESC LIMIT 1")
   .bind(tenantId,scope.leadId,INTERNAL_TEST_PURPOSE).first();
