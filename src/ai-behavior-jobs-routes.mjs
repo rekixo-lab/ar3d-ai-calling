@@ -9,7 +9,7 @@ import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
 import {assertCurrentPropertyKnowledge} from './ai-behavior-property-knowledge.mjs';
 import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorVoiceEvidence,behaviorCommunicationType} from './ai-behavior-jobs-common.mjs';
 import {behaviorDispatchConfig,behaviorDispatchReadiness} from './ai-behavior-dispatch.mjs';
-import {moneyBudgetConfig} from './provider-cost-reservations.mjs';
+import {moneyBudgetConfig,providerBudgetPosition} from './provider-cost-reservations.mjs';
 import {readBehaviorAccountingRows,behaviorProviderEvidence,staffProviderEvidence} from './ai-behavior-provider-evidence.mjs';
 import {firstPartyConsentExpiry,firstPartyDndExpiry} from './first-party-calling-policy.mjs';
 import {semanticFundingConfig} from './ai-behavior-semantic.mjs';
@@ -79,6 +79,9 @@ async function internalTestSnapshot(env,tenantId,now){
  const semanticCapacity=await internalTestSemanticCapacity(env,now),semanticConfigured=semanticCapacity.ready,versions=[];
  const wallet=await env.CONTROL_DB.prepare('SELECT balance_seconds AS seconds FROM tenant_minute_ledger WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT 1').bind(tenantId).first();
  const walletSeconds=Number.isSafeInteger(wallet?.seconds)?wallet.seconds:0;
+ const budgetConfig=readiness.ready?moneyBudgetConfig(readiness.ready.env):null;
+ const providerPosition=budgetConfig?await providerBudgetPosition(env.CONTROL_DB,budgetConfig):{ready:false,remainingSeconds:0,reason:'provider_funding_not_configured'};
+ const providerFundingReady=providerPosition.ready===true&&providerPosition.remainingSeconds>=90;
  const rows=await env.CONTROL_DB.prepare("SELECT v.agent_id AS id,v.revision,v.config_sha256 AS digest,v.config_json AS configJson FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tenantId).all();
  for(const row of rows.results){
   try{
@@ -88,7 +91,7 @@ async function internalTestSnapshot(env,tenantId,now){
    const pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId,agentId:row.id,revision:row.revision,configDigest:row.digest}));
    if(!realtimeBehaviorPack(pack))continue;
    await assertCurrentPropertyKnowledge(env.CRM_DB,tenantId,pack.config);
-   const fundingReady=!!readiness.ready&&realtimeBudgetOkay(moneyBudgetConfig(readiness.ready.env),pack)&&realtimeDurationAllowed(env,90);
+   const fundingReady=providerFundingReady&&!!budgetConfig&&realtimeBudgetOkay(budgetConfig,pack)&&realtimeDurationAllowed(env,90);
    versions.push({id:row.id,revision:row.revision,digest:row.digest,manifestDigest:pack.manifestSha256,
     name:pack.config.name,category:pack.config.category,language:pack.config.language,prompts:pack.manifest.entries.length,
     realtime:true,naturalReady:semanticConfigured,fundingReady,
@@ -99,7 +102,8 @@ async function internalTestSnapshot(env,tenantId,now){
  return reply({state:'ready',tenantId,tenantName:scope.tenant.display_name,numberLast4:scope.destination.slice(-4),
   consent:{status:scope.consentStatus,blocked:scope.blocked,claimId:scope.claim?.id||null,expiresAt:scope.claim?.expiresAt||null},
   readiness:{carrierReady:!!readiness.ready,reason:readiness.reason,callingWindowOpen:readiness.windowOpen,
-   semanticFundingConfigured:semanticConfigured,semanticRequestsRemaining:semanticCapacity.remaining,walletSeconds,walletReady:walletSeconds>=90,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,
+   semanticFundingConfigured:semanticConfigured,semanticRequestsRemaining:semanticCapacity.remaining,walletSeconds,walletReady:walletSeconds>=90,
+   providerBudgetReady:providerFundingReady,providerRemainingSeconds:providerPosition.remainingSeconds,providerBudgetReason:providerPosition.reason||null,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,
    configuredSharedSlots:realtimeConcurrencyLimit(env),providerAccountLiveVerified:false},
   versions,jobs:jobs.results.map(j=>({...j,verifiedAt:Number.isSafeInteger(j.verifiedAt)?new Date(j.verifiedAt).toISOString():null,
    reviewExpiresAt:Number.isSafeInteger(j.reviewExpiresAt)?new Date(j.reviewExpiresAt).toISOString():null})),
@@ -159,7 +163,9 @@ async function prepareInternalTestJob(env,user,tenantId,d,now){
  if(pack.config.mode!=='conversational'||!realtimeBehaviorPack(pack)||
   pack.config.voice.semanticVersion!==1||pack.config.voice.groundedRepliesVersion!==1)
   return err('internal_test_requires_live_grounded_conversational_agent',409);
- if(!realtimeDurationAllowed(env,90)||!realtimeBudgetOkay(moneyBudgetConfig(readiness.ready.env),pack))
+ const budgetConfig=moneyBudgetConfig(readiness.ready.env),providerPosition=await providerBudgetPosition(env.CONTROL_DB,budgetConfig);
+ if(!providerPosition.ready||providerPosition.remainingSeconds<90)return err('provider_balance_or_budget_insufficient',409);
+ if(!realtimeDurationAllowed(env,90)||!realtimeBudgetOkay(budgetConfig,pack))
   return err('realtime_funding_or_capacity_required',409);
  const wallet=await env.CONTROL_DB.prepare('SELECT balance_seconds AS seconds FROM tenant_minute_ledger WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT 1').bind(tenantId).first();
  if(!Number.isSafeInteger(wallet?.seconds)||wallet.seconds<90)return err('internal_test_wallet_minutes_required',409);
