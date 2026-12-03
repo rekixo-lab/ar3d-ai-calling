@@ -304,7 +304,7 @@ export async function handleCrmRequest(req,env,user){
       }
       const safeField=/^[a-z][a-z0-9_]{0,39}$/;
       const privateField=/(?:^|_)(?:otp|password|passcode|pin|cvv|aadhaar|aadhar|ssn|account_number|card_number|phone_number|mobile|email|diagnosis)(?:_|$)/i;
-      const privateValue=/(?:[\\d०-९][\\s-]?){8}|[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}|\\b(?:otp|password|cvv|aadhaar|aadhar|pin number|account number)\\b|ओटीपी|पासवर्ड|आधार/iu;
+      const privateValue=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:otp|password|cvv|aadhaar|aadhar|pin number|account number)\b|ओटीपी|पासवर्ड|आधार/iu;
       const results=jobs.map(j=>{
         let detail={};try{detail=JSON.parse(j.resultJson)}catch{}
         const config=configs.get(j.agentId+':'+j.revision);
@@ -315,7 +315,7 @@ export async function handleCrmRequest(req,env,user){
               !(typeof value==='string'||typeof value==='number')||
               (typeof value==='number'&&!Number.isFinite(value)))continue;
             const answer=String(value).normalize('NFC').trim();
-            if(!answer||answer.length>160||/[\\u0000-\\u001f\\u007f-\\u009f]/u.test(answer)||privateValue.test(answer))continue;
+            if(!answer||answer.length>160||/[\u0000-\u001f\u007f-\u009f]/u.test(answer)||privateValue.test(answer))continue;
             const question=config?.questions.get(field);
             answers.push({field,question:typeof question==='string'&&question.length<=250?question:field,answer});
           }
