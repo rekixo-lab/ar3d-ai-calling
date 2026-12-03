@@ -13,7 +13,7 @@ const TEMPLATE_CATEGORY=Object.freeze({
  insurance_renewal_v1:['insurance','Insurance','Insurance Renewal AI']
 });
 const PRIVATE_FIELD=/(?:^|_)(?:otp|password|passcode|pin|cvv|aadhaar|aadhar|ssn|account_number|card_number|phone_number|mobile|email|diagnosis)(?:_|$)/i;
-const PRIVATE_VALUE=/(?:[\\d०-९][\\s-]?){8}|[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}|\\b(?:otp|password|cvv|aadhaar|aadhar|pin number|account number)\\b|ओटीपी|पासवर्ड|आधार/iu;
+const PRIVATE_VALUE=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:otp|password|cvv|aadhaar|aadhar|pin number|account number)\b|ओटीपी|पासवर्ड|आधार/iu;
 const SAFE_FIELD=/^[a-z][a-z0-9_]{0,39}$/;
 const PROPERTY_LABELS=Object.freeze({
  propertyType:'Property type',location:'Location',area:'Area',size:'Size',
@@ -33,7 +33,7 @@ const iso=value=>{
 const safeText=(value,max=160)=>{
  if(!(typeof value==='string'||typeof value==='number')||(typeof value==='number'&&!Number.isFinite(value)))return null;
  const text=String(value).normalize('NFC').trim();
- return !text||text.length>max||/[\\u0000-\\u001f\\u007f-\\u009f]/u.test(text)||PRIVATE_VALUE.test(text)?null:text;
+ return !text||text.length>max||/[\u0000-\u001f\u007f-\u009f]/u.test(text)||PRIVATE_VALUE.test(text)?null:text;
 };
 const outcomeLabel=value=>({
  completed:'Completed',declined:'Declined',needs_review:'Needs review',ended:'Ended',
@@ -46,7 +46,7 @@ const outcomeLabel=value=>({
 const indiaDate=value=>value?new Date(value).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}):'';
 function dateBounds(url){
  const from=url.searchParams.get('from')||'',to=url.searchParams.get('to')||'';
- if(from&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(from)||to&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(to))throw Error('invalid date filter');
+ if(from&&!/^\d{4}-\d{2}-\d{2}$/.test(from)||to&&!/^\d{4}-\d{2}-\d{2}$/.test(to))throw Error('invalid date filter');
  const fromMs=from?Date.parse(from+'T00:00:00+05:30'):-Infinity;
  const toMs=to?Date.parse(to+'T23:59:59.999+05:30'):Infinity;
  if(from&&(!Number.isFinite(fromMs)||new Date(fromMs+330*60000).toISOString().slice(0,10)!==from)||
@@ -208,7 +208,7 @@ function filterRows(rows,{category,outcome,fromMs,toMs,q}){
 }
 function csvCell(value){
  let text=String(value??'');
- if(/^[\\s\\u0000-\\u001f]*[=+@-]/u.test(text))text="'"+text;
+ if(/^[\s\u0000-\u001f]*[=+@-]/u.test(text))text="'"+text;
  return '"'+text.replace(/"/g,'""')+'"';
 }
 function csvDocument(rows){
@@ -219,7 +219,7 @@ function csvDocument(rows){
   r.connectedSeconds,r.chargedSeconds,indiaDate(r.createdAt),
   (r.answers||[]).map(a=>a.question+': '+a.answer).join(' | '),(r.effects||[]).join(' | ')
  ]);
- return '\\ufeff'+[headers,...data].map(row=>row.map(csvCell).join(',')).join('\\r\\n');
+ return '\ufeff'+[headers,...data].map(row=>row.map(csvCell).join(',')).join('\r\n');
 }
 export async function handleUnifiedCallingResults(req,{env,user,member,db,tenantId}){
  const url=new URL(req.url);
@@ -231,8 +231,8 @@ export async function handleUnifiedCallingResults(req,{env,user,member,db,tenant
  const category=url.searchParams.get('category')||'all',outcome=url.searchParams.get('outcome')||'all',
   q=(url.searchParams.get('q')||'').trim().toLocaleLowerCase(),format=url.searchParams.get('format')||'json';
  const offsetRaw=url.searchParams.get('offset')||'0',limitRaw=url.searchParams.get('limit')||'50';
- if(!CATEGORY_KEYS.has(category)||!OUTCOME_KEYS.has(outcome)||q.length>80||/[\\u0000-\\u001f\\u007f]/u.test(q)||
-  !/^\\d{1,6}$/.test(offsetRaw)||!/^\\d{1,3}$/.test(limitRaw)||Number(offsetRaw)>100000||
+ if(!CATEGORY_KEYS.has(category)||!OUTCOME_KEYS.has(outcome)||q.length>80||/[\u0000-\u001f\u007f]/u.test(q)||
+  !/^\d{1,6}$/.test(offsetRaw)||!/^\d{1,3}$/.test(limitRaw)||Number(offsetRaw)>100000||
   Number(limitRaw)<1||Number(limitRaw)>100||!['json','csv'].includes(format))return Response.json({error:'invalid_results_filter'},{status:400});
  let dates;try{dates=dateBounds(url)}catch{return Response.json({error:'invalid_results_filter'},{status:400})}
  try{
