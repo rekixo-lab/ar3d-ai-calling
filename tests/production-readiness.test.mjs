@@ -67,8 +67,8 @@ test('readiness distinguishes public exposure from a partial or inaccessible zon
 
 test('read-only production readiness inventory runs on a six-hour schedule without enabling backup restore',()=>{
  const workflow=readFileSync('.github/workflows/production-readiness.yml','utf8');
- assert.match(workflow,/schedule:\\s+- cron: '23 \\*\\/6 \\* \\* \\*'/);
- assert.match(workflow,/backup_and_restore:[\\s\\S]*?default: false/);
+ assert.match(workflow,/schedule:\s+- cron: '23 \*\/6 \* \* \*'/);
+ assert.match(workflow,/backup_and_restore:[\s\S]*?default: false/);
  assert.ok(workflow.includes('Check all setup items without disclosing values or writing production'));
  assert.ok(workflow.includes('Check exact public production revision without calls or writes'));
  assert.doesNotMatch(workflow,/plivo calls? enabled|dispatch campaign|d1 execute|wrangler deploy/i);
