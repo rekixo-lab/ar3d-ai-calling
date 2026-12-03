@@ -123,7 +123,7 @@ export const behaviorDeadline=j=>j.max_seconds*1000+25000;
 const behaviorServicePurposes=new Set([
  'property_information','site_visit','school_admission','appointment_reminder',
  'service_reminder','service_update','customer_support_followup',
- 'finance_emi_notice','emi_due_notice','loan_due_notice','payment_due_notice'
+ 'finance_emi_notice','emi_due_notice','loan_due_notice','payment_due_notice','internal_ai_test'
 ]);
 const behaviorBfsiPurposes=new Set([
  'banking_service_notice','insurance_renewal_notice','policy_renewal_notice'
