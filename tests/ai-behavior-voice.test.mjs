@@ -92,6 +92,7 @@ test('AI Behavior uses 080 for service follow-ups, 1600 for BFSI notices and 140
   assert.equal(service.serviceCallerSeries,'080');
   assert.equal(behaviorCommunicationType(f.env,'school_admission'),'service');
   assert.equal(behaviorCommunicationType(f.env,'property_information'),'service');
+  assert.equal(behaviorCommunicationType(f.env,'internal_ai_test'),'service');
   assert.equal(behaviorCommunicationType(f.env,'banking_service_notice'),'bfsi_service');
   const bfsi=await approvedCampaignPhone(f.env,{communicationType:behaviorCommunicationType(f.env,'banking_service_notice')});
   assert.equal(bfsi.caller,'+911600123456');
