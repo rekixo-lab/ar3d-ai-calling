@@ -12,6 +12,10 @@ test('custom behavior UI is wired into Super Admin client editor, version API an
  assert.match(js,/\/v1\/human\/ai-behaviors/);
  assert.ok(js.includes('groundedRepliesVersion:1'));
  assert.ok(js.includes('function behaviorInternalTestPanel()'));
+ const panelStart=js.indexOf('function behaviorInternalTestPanel()');
+ const internalWork=js.slice(js.indexOf(' function work(task){',panelStart),js.indexOf(' function render(){',panelStart));
+ assert.match(internalWork,/for\(const x of card\.querySelectorAll\('button,input,select'\)\)x\.disabled=false/);
+ assert.match(internalWork,/if\(failure\)status\.textContent='Action not confirmed:'/);
  assert.ok(js.includes('/v1/human/ai-behavior-jobs/internal-test'));
  assert.ok(js.includes('Legacy fixed-question internal test (uploaded MP3)'));
  assert.ok(js.includes('Authorize and queue one real Custom AI call'));
