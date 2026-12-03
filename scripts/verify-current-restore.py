@@ -2,6 +2,7 @@
 No network, files created from customer data, provider calls, or live restore.
 Inputs are length-prefixed SQL buffers on stdin, not arguments or logs.
 """
+import hashlib
 import json
 import pathlib
 import re
@@ -71,7 +72,16 @@ def load_dump(kind, sql):
         expected, actual = current_schema(kind), schema(db)
         missing = len(set(expected) - set(actual))
         changed = sum(actual.get(k) != v for k, v in expected.items() if k in actual)
-        unexpected = len(set(actual) - set(expected))
+        # Compatibility with installations migrated before 56c8314. Hash the
+        # entire ordered set of (type, name, canonical DDL) from the five
+        # retired migrations at 56c8314^; any partial or modified set fails.
+        historical = {
+            "control": "6ac534d810a70231d1eafe388c19b0b25e19daf851068795eccde34651782731",
+            "crm": "cb81e5dfbecd483d87f694c4e348cbf1bb3d7b308aa5a463e84bbdaac50c269b",
+        }
+        extra = sorted((k, actual[k]) for k in actual.keys() - expected.keys())
+        digest = hashlib.sha256(json.dumps(extra, separators=(",", ":")).encode()).hexdigest()
+        unexpected = 0 if digest == historical[kind] else len(extra)
         integrity = db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         foreign_keys = db.execute("PRAGMA foreign_key_check").fetchone() is None
         status = dict(requiredObjects=len(expected), missingObjects=missing,
