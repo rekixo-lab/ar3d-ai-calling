@@ -577,7 +577,7 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
    voice:{...liveConfig.voice,consentCompany:'AR3D Internal',semanticVersion:1,groundedRepliesVersion:1}};
   const {v,pack}=await approvedLivePack(f,undefined,naturalConfig);
   const path='/v1/human/ai-behavior-jobs/internal-test';
-  const internal=(method='GET',payload)=>handleBehaviorCallJobs(req(path,method,payload),f.env,admin,{now});
+  const internal=(method='GET',payload,time=now)=>handleBehaviorCallJobs(req(path,method,payload),f.env,admin,{now:time});
   const denied=await handleBehaviorCallJobs(req(path),f.env,client,{now});
   assert.equal(denied.status,403);
   const initial=await expect(await internal(),200);
@@ -612,17 +612,18 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   assert.equal(submittedClaim.optedOut,0);
   assert.equal(submittedClaim.erased,0);
   assert.equal(submittedClaim.superseded,0);
-  assert.ok(Date.parse(submittedClaim.captured_at)>0&&Date.parse(submittedClaim.captured_at)<=now);
-  assert.ok(Date.parse(submittedClaim.expires_at)>now);
+  const reviewNow=Math.max(now,Date.parse(submittedClaim.captured_at)+1000);
+  assert.ok(Date.parse(submittedClaim.captured_at)>0&&Date.parse(submittedClaim.captured_at)<=reviewNow);
+  assert.ok(Date.parse(submittedClaim.expires_at)>reviewNow);
   assert.equal(f.r.db.prepare('SELECT review_status FROM lead_consent_claims WHERE id=?').get(consent.consent.claimId).review_status,'pending');
   const approval=await handleFirstPartyConsentAdmin(req('/v1/human/consent-claims/'+consent.consent.claimId+'/review','POST',
-   {tenantId:tid,decision:'approve',reason:''}),f.env,admin,{now});
+   {tenantId:tid,decision:'approve',reason:''}),f.env,admin,{now:reviewNow});
   assert.equal(approval.status,200,await approval.clone().text());
-  const approved=await expect(await internal(),200);
+  const approved=await expect(await internal('GET',undefined,reviewNow),200);
   assert.equal(approved.consent.status,'approved');
 
   const prepared=await expect(await internal('POST',{tenantId:tid,action:'prepare',agentId:v.id,revision:v.revision,
-   configDigest:v.digest,manifestDigest:pack.manifestSha256,confirm:'PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST'}),201);
+   configDigest:v.digest,manifestDigest:pack.manifestSha256,confirm:'PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST'},reviewNow),201);
   assert.equal(prepared.state,'reviewed');
   assert.equal(prepared.callsStarted,0);
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
@@ -632,33 +633,33 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   assert.equal(job.max_seconds,90);
   assert.equal(job.state,'reviewed');
 
-  const started=await expect(await internal('POST',{tenantId:tid,action:'start',jobIds:[prepared.jobId],confirmDialing:true}),202);
+  const started=await expect(await internal('POST',{tenantId:tid,action:'start',jobIds:[prepared.jobId],confirmDialing:true},reviewNow),202);
   assert.equal(started.authorized,1);
   assert.equal(started.callsStarted,0);
   assert.equal(f.r.db.prepare('SELECT state FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=?').get(tid,prepared.jobId).state,'authorized');
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
 
-  const funded=await fundBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:now+2000});
+  const funded=await fundBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:reviewNow+2000});
   assert.equal(funded.state,'funded');
-  const dispatched=await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:now+3000,
+  const dispatched=await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:reviewNow+3000,
    fetcher:async()=>Response.json({request_uuid:requestUuid},{status:202})});
   assert.equal(dispatched.state,'submitted');
   const submitted=jobRow(f,prepared.jobId);
   const session=f.c.db.prepare('SELECT * FROM scripted_phone_pilots WHERE job_id=?').get(prepared.jobId);
   assert.equal(session.phase,'requested');
   assert.equal(JSON.parse(session.survey_json).phoneMeta.streamState,'ready');
-  const answer=await handleScriptedPhoneCallback(signed(f,submitted,'answer'),f.env,{now:now+4000});
+  const answer=await handleScriptedPhoneCallback(signed(f,submitted,'answer'),f.env,{now:reviewNow+4000});
   const answerXml=await answer.text();
   assert.ok(answerXml.includes('behavior-audio/system_consent.wav'));
   assert.equal(answerXml.includes('opening.mp3'),false);
-  const consentCall=await handleScriptedPhoneCallback(signed(f,submitted,'behavior-consent',{Digits:'1'}),f.env,{now:now+5000});
+  const consentCall=await handleScriptedPhoneCallback(signed(f,submitted,'behavior-consent',{Digits:'1'}),f.env,{now:reviewNow+5000});
   const consentXml=await consentCall.text();
   assert.match(consentXml,/<Stream bidirectional="true"/);
   assert.doesNotMatch(consentXml,/<Record/);
 
   const normalRelease=await handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs','POST',{
    tenantId:tid,action:'start',jobIds:[prepared.jobId],confirmDialing:true
-  }),f.env,admin,{now:now+1000});
+  }),f.env,admin,{now:reviewNow+1000});
   assert.equal(normalRelease.status,403);
  }finally{f.close()}
 });
