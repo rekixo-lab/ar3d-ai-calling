@@ -226,7 +226,7 @@ try{
  await page.getByRole('heading',{name:'Request Changes'}).locator('..').screenshot({path:'artifacts/script-editor-'+viewport.width+'.png'});
 
  await page.getByRole('link',{name:'Customers / Excel',exact:true}).click();
- await page.getByRole('button',{name:'Download CSV / Excel-compatible template',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Download Universal CSV template',exact:true}).waitFor();
  await page.screenshot({path:'artifacts/calling-customers-'+viewport.width+'.png',fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  const file=page.locator('input[type=file]');await file.setInputFiles({name:'customers.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Mobile,Lead Source,Consent Declared\r\nFictional buyer,9000000001,Website,Unknown\r\n')});
