@@ -78,7 +78,7 @@ test('unified results combine legacy Real Estate, Custom AI and Finance notice c
   assert.equal(response.status,200,await response.clone().text());
   const body=await response.json();
   assert.equal(body.total,3);
-  assert.deepEqual(new Set(body.results.map(x=>x.categoryKey)),new Set(['real_estate','custom','finance']));
+  assert.deepEqual(new Set(body.results.map(x=>x.categoryKey)),new Set(['real_estate','custom:automobile','finance']));
   const custom=body.results.find(x=>x.id===customJobId);
   assert.equal(custom.category,'Automobile');
   assert.equal(custom.agentName,'Vehicle Assistant');
