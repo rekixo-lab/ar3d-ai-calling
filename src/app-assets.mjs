@@ -2752,9 +2752,13 @@ function unifiedCallResultsPanel(tenantId,content,role){
   const answers=result.answers||[];
   if(!answers.length&&!result.effects?.length)return '—';
   const details=node('details',{},[node('summary',{text:answers.length?'View '+answers.length+' answers':'View outcome'})]);
-  if(answers.length)details.append(table(['AI question','Customer answer'],answers.map(a=>[a.question,a.answer])));
-  if(result.effects?.length)details.append(node('p',{class:'muted',text:'Outcome: '+result.effects.join(' · ')}));
-  if(result.partial)details.append(node('p',{class:'note',text:result.partialReviewed?'Partial answers reviewed':'Partial answers — review required'}));
+  details.addEventListener('toggle',()=>{
+   if(!details.open||details.dataset.loaded)return;
+   details.dataset.loaded='true';
+   if(answers.length)details.append(table(['AI question','Customer answer'],answers.map(a=>[a.question,a.answer])));
+   if(result.effects?.length)details.append(node('p',{class:'muted',text:'Outcome: '+result.effects.join(' · ')}));
+   if(result.partial)details.append(node('p',{class:'note',text:result.partialReviewed?'Partial answers reviewed':'Partial answers — review required'}));
+  });
   return details;
  }
  async function load(){
