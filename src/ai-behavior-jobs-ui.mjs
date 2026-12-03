@@ -242,9 +242,9 @@ function behaviorInternalTestPanel(){
    configDigest:selected.digest,manifestDigest:selected.manifestDigest,confirm:'PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST'});
   await load();
  }),true);
- const start=btn('Start one real Custom AI call',()=>work(async()=>{
+ const start=btn('Authorize and queue one real Custom AI call',()=>work(async()=>{
   const job=currentJob();if(!job||job.state!=='reviewed')throw Error('Prepare one test job first and refresh its status.');
-  if(!confirm('Place exactly ONE real call to your configured internal number ending '+snapshot.numberLast4+' using the new real-time Custom AI? Maximum call time: 90 seconds. Plivo and Sarvam charges and an AR3D Internal wallet reservation may apply. Live speech is processed by Sarvam AI and the consented result is saved in CRM. No bulk calls will run.'))return;
+  if(!confirm('Authorize exactly ONE real call to your configured internal number ending '+snapshot.numberLast4+' using the new real-time Custom AI? Maximum call time: 90 seconds. The existing funded dispatch queue will reserve the AR3D Internal wallet and submit it after final checks. Plivo and Sarvam charges may apply. Live speech is processed by Sarvam AI and the consented result is saved in CRM. No bulk calls will run.'))return;
   await api(endpoint,'POST',{tenantId:snapshot.tenantId,action:'start',jobIds:[job.id],confirmDialing:true});
   await load();
  }),true);
@@ -316,7 +316,8 @@ function behaviorInternalTestPanel(){
     jobArea.append(node('p',{class:'success',text:'The internal Custom AI test call is settled. Review its answers in Results / CRM.'}));
     start.disabled=true;
    }else{
-    jobArea.append(node('p',{class:'note',text:'The test job is '+job.state.replaceAll('_',' ')+'. Refresh to verify provider submission, signed hangup and settlement. Do not redial while its outcome is unresolved.'}));
+    const queueActive=['authorized','claiming','funded','claimed','posting','submitted'].includes(job.state);
+    jobArea.append(node('p',{class:'note',text:queueActive?'The funded dispatch queue is processing this one internal call ('+job.state.replaceAll('_',' ')+'). Refresh shortly to verify Plivo submission, signed hangup and settlement. Do not click again.':'The test job is '+job.state.replaceAll('_',' ')+'. Refresh to verify provider submission, signed hangup and settlement. Do not redial while its outcome is unresolved.'}));
     start.disabled=true;
    }
   }else start.disabled=true;
