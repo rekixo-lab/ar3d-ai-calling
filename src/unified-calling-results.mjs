@@ -63,7 +63,47 @@ function propertyAnswers(raw){
   return value===null?[]:[{field:key,question,answer:value}];
  });
 }
-async function readLegacy(db,tid){
+const RESULT_BATCH=500;
+function resultWindow(column,filters,cursor,numeric,outcomeColumn){
+ const conditions=[],args=[];
+ for(const [operator,ms] of [['>=',filters.fromMs],['<=',filters.toMs]]){
+  if(Number.isFinite(ms)){
+   conditions.push(numeric?column+' '+operator+' ?':'julianday('+column+') '+operator+' julianday(?)');
+   args.push(numeric?ms:new Date(ms).toISOString());
+  }
+ }
+ if(filters.outcome!=='all'&&outcomeColumn){
+  conditions.push(outcomeColumn+'=?');args.push(filters.outcome);
+ }
+ if(filters.q){
+  // SQLite lower() folds ASCII. Preserve non-ASCII candidates for JS case folding.
+  const name="COALESCE(NULLIF(l.name,''),'CRM customer')";
+  conditions.push('(instr(lower('+name+'),?)>0 OR length(CAST('+name+' AS BLOB))<>length('+name+'))');
+  args.push(filters.q);
+ }
+ if(cursor){
+  conditions.push('('+column+',j.id) < (?,?)');
+  args.push(cursor.time,cursor.id);
+ }
+ return {sql:conditions.map(c=>' AND '+c).join(''),args};
+}
+function nextCursor(rows,field){
+ const last=rows.at(-1);
+ return rows.length===RESULT_BATCH?{time:last[field],id:last.id}:null;
+}
+async function matchingResults(read,filters,...args){
+ let cursor=null;
+ const rows=[];
+ do{
+  const page=await read(...args,filters,cursor);
+  rows.push(...filterRows(page.rows,filters));
+  if(rows.length>=MAX_ENGINE_ROWS)return {rows:rows.slice(0,MAX_ENGINE_ROWS),truncated:true};
+  cursor=page.next;
+ }while(cursor);
+ return {rows,truncated:false};
+}
+async function readLegacy(db,tid,filters,cursor){
+ const window=resultWindow('j.created_at',filters,cursor,false,'j.state');
  const rows=await db.prepare(`SELECT j.id,j.lead_id AS leadId,l.name,c.name AS campaign,c.purpose,
   j.state,j.provider_status AS outcome,j.duration_seconds AS connectedSeconds,j.error_code AS errorCode,
   j.updated_at AS updatedAt,j.created_at AS createdAt,j.reserved_at AS reservedAt,
@@ -77,7 +117,7 @@ async function readLegacy(db,tid){
   JOIN leads l ON l.tenant_id=j.tenant_id AND l.id=j.lead_id
   LEFT JOIN scripted_call_results a ON a.tenant_id=j.tenant_id AND a.job_id=j.id
   LEFT JOIN verified_provider_call_costs v ON v.tenant_id=j.tenant_id AND v.job_id=j.id
-  WHERE j.tenant_id=? ORDER BY j.created_at DESC,j.id DESC LIMIT ?`).bind(tid,MAX_ENGINE_ROWS).all();
+  WHERE j.tenant_id=? ${window.sql} ORDER BY j.created_at DESC,j.id DESC LIMIT ?`).bind(tid,...window.args,RESULT_BATCH).all();
  const out=[];
  for(const row of rows.results){
   let parsed={};try{parsed=JSON.parse(row.answersJson||'{}')}catch{}
@@ -90,16 +130,17 @@ async function readLegacy(db,tid){
    answers,partial,partialReviewed:row.partialReviewed===1,savedToLead:row.savedToLead===1&&!partial,
    effects:[],errorCode:row.errorCode||null,campaign:row.campaign||null,engine:'property'});
  }
- return {rows:out,truncated:rows.results.length>=MAX_ENGINE_ROWS};
+ return {rows:out,next:nextCursor(rows.results,'createdAt')};
 }
-async function readCustom(db,control,tid){
+async function readCustom(db,control,tid,filters,cursor){
+ const window=resultWindow('j.verified_at',filters,cursor,true,'j.result');
  const rows=await db.prepare(`SELECT j.id,j.lead_id AS leadId,l.name,substr(j.destination,-4) AS destinationLast4,
   j.agent_id AS agentId,j.revision,j.purpose_code AS purpose,j.language,j.result,j.connected_seconds AS connectedSeconds,
   j.billed_seconds AS chargedSeconds,j.verified_at AS verifiedAt
   FROM ai_behavior_call_jobs j JOIN leads l ON l.tenant_id=j.tenant_id AND l.id=j.lead_id
   WHERE j.tenant_id=? AND j.state='settled' AND j.revoked_at IS NULL AND j.result_json IS NOT NULL
    AND json_extract(j.result_json,'$.status')=j.result
-  ORDER BY j.verified_at DESC,j.id DESC LIMIT ?`).bind(tid,MAX_ENGINE_ROWS).all();
+  ${window.sql} ORDER BY j.verified_at DESC,j.id DESC LIMIT ?`).bind(tid,...window.args,RESULT_BATCH).all();
  if(!rows.results.length)return {rows:[],truncated:false};
  const pairs=[...new Map(rows.results.map(j=>[j.agentId+':'+j.revision,{agentId:j.agentId,revision:j.revision}])).values()];
  const versions=await control.prepare(`SELECT agent_id AS agentId,revision,config_json AS configJson FROM ai_behavior_versions
@@ -138,15 +179,16 @@ async function readCustom(db,control,tid){
    connectedSeconds:j.connectedSeconds,chargedSeconds:j.chargedSeconds,createdAt:iso(j.verifiedAt),
    capturedAt:iso(j.verifiedAt),answers,partial:false,partialReviewed:false,savedToLead:false,effects,errorCode:null,campaign:null,engine:'custom'};
  });
- return {rows:out,truncated:rows.results.length>=MAX_ENGINE_ROWS};
+ return {rows:out,next:nextCursor(rows.results,'verifiedAt')};
 }
-async function readNotices(db,tid){
+async function readNotices(db,tid,filters,cursor){
+ const window=resultWindow('j.verified_at',filters,cursor,true,'j.result');
  const rows=await db.prepare(`SELECT j.id,j.lead_id AS leadId,l.name,substr(j.destination,-4) AS destinationLast4,
   j.template_id AS templateId,j.language,j.result,j.connected_seconds AS connectedSeconds,
   j.billed_seconds AS chargedSeconds,j.verified_at AS verifiedAt
   FROM industry_notice_jobs j JOIN leads l ON l.tenant_id=j.tenant_id AND l.id=j.lead_id
   WHERE j.tenant_id=? AND j.state='settled' AND j.revoked_at IS NULL AND j.result IS NOT NULL
-  ORDER BY j.verified_at DESC,j.id DESC LIMIT ?`).bind(tid,MAX_ENGINE_ROWS).all();
+  ${window.sql} ORDER BY j.verified_at DESC,j.id DESC LIMIT ?`).bind(tid,...window.args,RESULT_BATCH).all();
  const out=rows.results.flatMap(j=>{
   const spec=TEMPLATE_CATEGORY[j.templateId];if(!spec)return [];
   const [categoryKey,category,agentName]=spec;
@@ -156,9 +198,10 @@ async function readNotices(db,tid){
    capturedAt:iso(j.verifiedAt),answers:[],partial:false,partialReviewed:false,savedToLead:false,effects:[],
    errorCode:null,campaign:null,engine:'notice'}];
  });
- return {rows:out,truncated:rows.results.length>=MAX_ENGINE_ROWS};
+ return {rows:out,next:nextCursor(rows.results,'verifiedAt')};
 }
-async function readSchool(db,control,tid){
+async function readSchool(db,control,tid,filters,cursor){
+ const window=resultWindow('z.closed_at',filters,cursor,false);
  const rows=await db.prepare(`SELECT j.id,j.lead_id AS leadId,l.name,j.snapshot_id AS snapshotId,
   j.graph_sha256 AS graphSha256,j.manifest_sha256 AS manifestSha256,j.review_revision AS reviewRevision,
   z.session_id AS sessionId,z.provider_call_uuid AS providerCallUuid,z.hangup_at AS hangupAt,
@@ -167,7 +210,7 @@ async function readSchool(db,control,tid){
   JOIN verified_industry_call_costs c ON c.tenant_id=j.tenant_id AND c.job_id=j.id
   JOIN leads l ON l.tenant_id=j.tenant_id AND l.id=j.lead_id
   WHERE j.tenant_id=? AND j.purpose='school_admission'
-  ORDER BY z.closed_at DESC,j.id DESC LIMIT ?`).bind(tid,MAX_ENGINE_ROWS).all();
+  ${window.sql} ORDER BY z.closed_at DESC,j.id DESC LIMIT ?`).bind(tid,...window.args,RESULT_BATCH).all();
  if(!rows.results.length)return {rows:[],truncated:false};
  const ids=JSON.stringify(rows.results.map(j=>j.sessionId));
  const sessions=await control.prepare(`SELECT id,lead_id AS leadId,destination,phase,survey_json AS surveyJson,turn,
@@ -195,7 +238,7 @@ async function readSchool(db,control,tid){
     effects:status==='opted_out'?['Customer opted out']:[],errorCode:null,campaign:null,engine:'school'});
   }catch{/* A mismatched or unverified historical record is intentionally omitted. */}
  }
- return {rows:out,truncated:rows.results.length>=MAX_ENGINE_ROWS};
+ return {rows:out,next:nextCursor(rows.results,'closedAt')};
 }
 function filterRows(rows,{category,outcome,fromMs,toMs,q}){
  return rows.filter(row=>{
@@ -239,12 +282,13 @@ export async function handleUnifiedCallingResults(req,{env,user,member,db,tenant
   Number(limitRaw)<1||Number(limitRaw)>100||!['json','csv'].includes(format))return Response.json({error:'invalid_results_filter'},{status:400});
  let dates;try{dates=dateBounds(url)}catch{return Response.json({error:'invalid_results_filter'},{status:400})}
  try{
-  const legacy=category==='all'||category==='real_estate'?await readLegacy(db,tenantId):{rows:[],truncated:false};
+  const filters={category,outcome,...dates,q};
+  const legacy=category==='all'||category==='real_estate'?await matchingResults(readLegacy,filters,db,tenantId):{rows:[],truncated:false};
   const shared=member.storage_mode==='shared'&&env.CONTROL_DB?.prepare;
   const [custom,notices,school]=shared?await Promise.all([
-   category==='all'||category==='custom'||category.startsWith('custom:')?readCustom(db,env.CONTROL_DB,tenantId):{rows:[],truncated:false},
-   ['all','appointment','finance','banking','insurance'].includes(category)?readNotices(db,tenantId):{rows:[],truncated:false},
-   category==='all'||category==='school'?readSchool(db,env.CONTROL_DB,tenantId):{rows:[],truncated:false}
+   category==='all'||category==='custom'||category.startsWith('custom:')?matchingResults(readCustom,filters,db,env.CONTROL_DB,tenantId):{rows:[],truncated:false},
+   ['all','appointment','finance','banking','insurance'].includes(category)?matchingResults(readNotices,filters,db,tenantId):{rows:[],truncated:false},
+   category==='all'||category==='school'?matchingResults(readSchool,filters,db,env.CONTROL_DB,tenantId):{rows:[],truncated:false}
   ]):[{rows:[],truncated:false},{rows:[],truncated:false},{rows:[],truncated:false}];
   const truncated=legacy.truncated||custom.truncated||notices.truncated||school.truncated;
   const allRows=[...legacy.rows,...custom.rows,...notices.rows,...school.rows];
@@ -261,7 +305,7 @@ export async function handleUnifiedCallingResults(req,{env,user,member,db,tenant
   const offset=Number(offsetRaw),limit=Number(limitRaw),page=rows.slice(offset,offset+limit);
   return Response.json({results:page,total:rows.length,offset,limit,hasMore:offset+page.length<rows.length,
    categories,capped:truncated,exportLimit:MAX_EXPORT_ROWS,
-   notice:truncated?'Showing the most recent bounded result window. Narrow the date or category filter to inspect older calls.':'Verified calling results only. Raw recordings, transcripts and full mobile numbers are not included.'},
+   notice:truncated?'Showing the most recent matching results. Narrow the date range for older calls.':'Verified calling results only. Raw recordings, transcripts and full mobile numbers are not included.'},
    {headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
  }catch(e){
   console.error('Unified calling results unavailable',e);

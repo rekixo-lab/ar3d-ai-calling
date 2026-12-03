@@ -41,7 +41,7 @@ export async function putEncryptedRecording(env,input,audio){
       originalContentType:ctx.contentType,retentionExpiresAt:expiresAt}
   });
   return {objectKey,expiresAt,encryption:'aes-gcm-v1',publicUrl:null,
-    notice:'Encrypted R2 object only. Retention deletion and legal recording permissions still need operator review.'};
+    notice:'Encrypted R2 object only. Expiry is recorded for the operator-configured retention review.'};
 }
 export async function decryptRecordingForAuthorizedWorker(env,objectKey,expectedTenantId,expectedCallId,encrypted){
   if(!uuid.test(expectedTenantId)||!uuid.test(expectedCallId)||
@@ -57,4 +57,39 @@ export async function decryptRecordingForAuthorizedWorker(env,objectKey,expected
   return new Uint8Array(await crypto.subtle.decrypt(
     {name:'AES-GCM',iv:encrypted.subarray(0,12),additionalData:aad},
     key,encrypted.subarray(12)));
+}
+
+// Recording keys are immutable, generated per write by putEncryptedRecording.
+// Only keys with matching owner metadata and an explicit expiration qualify.
+function expiredRecording(item,now){
+ const parts=item?.key?.split('/')||[],meta=item?.customMetadata;
+ if(parts.length!==5||parts[0]!=='tenant'||parts[2]!=='calls'||
+    !uuid.test(parts[1])||!uuid.test(parts[3])||!parts[4].endsWith('.aesgcm')||
+    !uuid.test(parts[4].slice(0,-7))||meta?.version!=='aes-gcm-v1'||
+    meta.tenantId!==parts[1]||meta.callId!==parts[3]||meta.legalHold)return false;
+ const expiry=Date.parse(meta.retentionExpiresAt||'');
+ return Number.isFinite(expiry)&&new Date(expiry).toISOString()===meta.retentionExpiresAt&&expiry<=now;
+}
+export async function reviewRecordingExpiry(env,now){
+ const mode=env.RECORDING_RETENTION_MODE;
+ if(!['audit','apply'].includes(mode))return;
+ const bucket=env.RECORDINGS,cursorKey='maintenance/recording-expiry/'+mode;
+ const checkpoint=await bucket.get(cursorKey);
+ const cursor=checkpoint?await checkpoint.text():undefined;
+ const page=await bucket.list({prefix:'tenant/',cursor,limit:100,include:['customMetadata']});
+ let due=0,removed=0;
+ for(const item of page.objects){
+  if(!expiredRecording(item,now))continue;
+  due++;
+  if(mode==='apply'){
+   const current=await bucket.head(item.key);
+   if(current?.version===item.version&&expiredRecording(current,now)){
+    await bucket.delete(item.key);
+    removed++;
+   }
+  }
+ }
+ if(page.truncated)await bucket.put(cursorKey,page.cursor);
+ else if(checkpoint)await bucket.delete(cursorKey);
+ console.info('AR3D recording expiry review',{mode,checked:page.objects.length,due,removed});
 }

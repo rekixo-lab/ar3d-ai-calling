@@ -51,6 +51,15 @@ test('HubSpot connector encrypts credentials, requires schema test and explicit 
 
   const queued=await json(await send(f,client,'POST',{action:'backfill',confirmDataTransfer:true,limit:50}),200);
   assert.equal(queued.queued,1);
+  // A historical lead created before sync was enabled can sort after the
+  // already queued first batch. Repeated backfill must advance past that row.
+  f.r.db.prepare('UPDATE external_crm_sync_settings SET enabled=0 WHERE tenant_id=?').run(tid);
+  f.r.db.prepare("INSERT INTO leads(tenant_id,id,name,mobile_e164,source_type,created_at,updated_at) VALUES(?,?,'Later buyer','+919000000099','excel',?,?)").run(tid,'ffffffff-ffff-4fff-8fff-ffffffffffff',at,new Date(Date.parse(at)+1000).toISOString());
+  f.r.db.prepare('UPDATE external_crm_sync_settings SET enabled=1 WHERE tenant_id=?').run(tid);
+  const nextBatch=await json(await send(f,client,'POST',{action:'backfill',confirmDataTransfer:true,limit:1}),200);
+  assert.equal(nextBatch.queued,1);
+  assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM external_crm_outbox WHERE lead_id='ffffffff-ffff-4fff-8fff-ffffffffffff'").get().n,1);
+  f.r.db.prepare("DELETE FROM external_crm_outbox WHERE lead_id='ffffffff-ffff-4fff-8fff-ffffffffffff'").run();
   const event=f.r.db.prepare("SELECT * FROM external_crm_outbox WHERE tenant_id=? AND event_type='lead.upsert'").get(tid);
   assert.ok(event);
   let outbound;

@@ -95,3 +95,16 @@ test('invalid signed synthetic event never reaches database',async()=>{
   valid.signature='0'.repeat(64);
   await assert.rejects(quarantineSyntheticEvent(f.db,valid),/signature/);
 });
+
+test('expiry audit preserves objects and apply requires matching owner, version and expiry',async()=>{
+ const {reviewRecordingExpiry}=await import('../src/recording-storage.mjs');
+ const stamp=Date.UTC(2026,11,3),removed=[];
+ const old={key:'tenant/'+tenant+'/calls/'+call+'/'+tenant+'.aesgcm',version:'v1',
+  customMetadata:{tenantId:tenant,callId:call,version:'aes-gcm-v1',retentionExpiresAt:new Date(stamp-1000).toISOString()}};
+ const hold={...old,customMetadata:{...old.customMetadata,legalHold:'active'}};
+ const env={RECORDINGS:{get:async()=>null,list:async()=>({objects:[old,hold],truncated:false}),head:async()=>old,delete:async k=>removed.push(k)}};
+ await reviewRecordingExpiry({...env,RECORDING_RETENTION_MODE:'audit'},stamp);
+ assert.deepEqual(removed,[]);
+ await reviewRecordingExpiry({...env,RECORDING_RETENTION_MODE:'apply'},stamp);
+ assert.deepEqual(removed,[old.key]);
+});
