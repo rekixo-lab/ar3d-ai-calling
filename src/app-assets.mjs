@@ -2336,6 +2336,7 @@ async function renderClient(id,content){
    return controls;
   },
   results:async section=>{
+   unifiedCallResultsPanel(id,section,d.role);
    campaignResultsPanel(id,section,d.role);
    const diagnostics=node('details',{class:'card'},node('summary',{text:'Call activity and diagnostics'}));
    section.append(diagnostics);
