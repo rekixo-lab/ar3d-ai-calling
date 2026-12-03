@@ -236,7 +236,7 @@ try{
   buffer:Buffer.from('Name,Mobile,Lead Source,Consent Declared\r\nUploaded buyer,9000000005,Website,Unknown\r\n')});
  await page.getByRole('button',{name:'Validate & Preview',exact:true}).click();
  assert.equal(await page.getByLabel('Campaign name for this file').isVisible(),false);
- await page.getByText('Prepare a calling campaign',{exact:true}).click();
+ await page.getByText('Prepare the existing Real Estate property-information campaign',{exact:true}).click();
  await page.getByLabel('Campaign name for this file').fill('Acceptance '+viewport.width);
  await page.getByRole('button',{name:'Import & prepare campaign'}).click();
  await page.getByText(/Campaign prepared with 1 customers from this file/).waitFor();
