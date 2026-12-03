@@ -222,7 +222,7 @@ function behaviorInternalTestPanel(){
  const consentCheck=node('input',{type:'checkbox','aria-label':'I own this test number and agree to one live AI test call'});
  let snapshot=null,busy=false;
  const refresh=btn('Refresh internal Custom AI test status',()=>work(load),true);
- const consentSubmit=btn('Record one-time test consent',()=>work(async()=>{
+ const consentSubmit=btn('Submit one-time test consent',()=>work(async()=>{
   if(!snapshot?.tenantId||!consentCheck.checked)throw Error('Confirm that you own or control this test number and agree to this one-time live AI test.');
   if(!confirm('Record your explicit one-time consent for a single live AI call to number ending '+snapshot.numberLast4+'? Your speech will be streamed to Sarvam AI; recognized answers and the call result will be stored in AR3D CRM. Raw call audio is not saved by this real-time test. This does not place a call.'))return;
   await api(endpoint,'POST',{tenantId:snapshot.tenantId,action:'consent',confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_LIVE_AI_SPEECH_PROCESSING_AND_TRANSCRIPT_RETENTION'});
