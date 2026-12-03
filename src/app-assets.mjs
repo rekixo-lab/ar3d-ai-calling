@@ -3460,7 +3460,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
       finally{previewBtn.disabled=false;inspectBtn.disabled=false;picker.disabled=false}
     }
     const commitBtn=btn('Save customers only',()=>commit(false),true);
-    const campaignBtn=btn('Import & prepare campaign (Real Estate only)',()=>commit(true));
+    const campaignBtn=btn('Import & prepare campaign',()=>commit(true));
     commitBtn.disabled=true;campaignBtn.disabled=true;
     const prepare=node('details',{},[node('summary',{text:'Prepare the existing Real Estate property-information campaign'}),node('p',{class:'muted',text:'This campaign action uses the existing Real Estate property-information workflow only. It creates a draft and does not place calls. Other industry contact uploads remain universal; their live calling workflows must be enabled separately.'}),div('formrow',lab('Campaign name for this file',importName),lab('Call language',importLanguage),campaignBtn)]);
     const importActions=div('stack',commitBtn,prepare);
