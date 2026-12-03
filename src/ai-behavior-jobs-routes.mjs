@@ -33,7 +33,7 @@ const INTERNAL_TEST_PREPARE_CONFIRM='PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST';
 async function internalTestScope(env,tenantId,now){
  const leadId=env.AR3D_SCRIPTED_PILOT_LEAD_ID,destination=env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER;
  if(!uuid(tenantId)||!uuid(leadId)||!phone(destination))return {state:'configuration_missing'};
- const tenant=await env.CONTROL_DB.prepare("SELECT id,display_name,status,storage_mode FROM tenants WHERE id=? AND display_name='AR3D Internal' AND status='active' AND storage_mode='shared'").bind(tenantId).first();
+ const tenant=await env.CONTROL_DB.prepare("SELECT id,display_name,status,storage_mode FROM tenants WHERE id=? AND status='active' AND storage_mode='shared'").bind(tenantId).first();
  if(!tenant)return {state:'internal_tenant_unavailable'};
  const db=env.CRM_DB,lead=await db.prepare("SELECT id,name,mobile_e164,updated_at,consent_status,dnd_status FROM leads WHERE tenant_id=? AND id=?").bind(tenantId,leadId).first();
  if(!lead||lead.mobile_e164!==destination)return {state:'internal_test_lead_unavailable'};
@@ -187,7 +187,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
   else if(internalTest||!await requireMembership(c,user,tid,req.method==='POST'))return err('forbidden',403);
   if(!uuid(tid))return internalTest?err('internal_test_configuration_missing',409):err('forbidden',403);
   const tenant=await c.prepare("SELECT id,display_name FROM tenants WHERE id=? AND status='active' AND storage_mode='shared'").bind(tid).first();
-  if(!tenant||internalTest&&tenant.display_name!=='AR3D Internal')return internalTest?err('internal_test_tenant_unavailable',409):err('active_shared_tenant_required',403);
+  if(!tenant)return internalTest?err('internal_test_tenant_unavailable',409):err('active_shared_tenant_required',403);
   if(internalTest&&req.method==='GET')return internalTestSnapshot(env,tid,now);
   if(internalTest&&d?.action==='consent')return submitInternalTestConsent(env,user,tid,d,now);
   if(internalTest&&d?.action==='prepare')return prepareInternalTestJob(env,user,tid,d,now);
