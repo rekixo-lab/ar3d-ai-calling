@@ -643,33 +643,34 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   assert.ok(await behaviorDispatchConfig(f.env,{now:reviewNow,purposeCode:'internal_ai_test'}),'service caller and funded dispatch readiness');
   await currentBehaviorPack(f.env,job,{latest:true});
 
-  const started=await expect(await internal('POST',{tenantId:tid,action:'start',jobIds:[prepared.jobId],confirmDialing:true},reviewNow),202);
+  const startNow=reviewNow+60000;
+  const started=await expect(await internal('POST',{tenantId:tid,action:'start',jobIds:[prepared.jobId],confirmDialing:true},startNow),202);
   assert.equal(started.authorized,1);
   assert.equal(started.callsStarted,0);
   assert.equal(f.r.db.prepare('SELECT state FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=?').get(tid,prepared.jobId).state,'authorized');
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
 
-  const funded=await fundBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:reviewNow+2000});
+  const funded=await fundBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:startNow+2000});
   assert.equal(funded.state,'funded');
-  const dispatched=await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:reviewNow+3000,
+  const dispatched=await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:startNow+3000,
    fetcher:async()=>Response.json({request_uuid:requestUuid},{status:202})});
   assert.equal(dispatched.state,'submitted');
   const submitted=jobRow(f,prepared.jobId);
   const session=f.c.db.prepare('SELECT * FROM scripted_phone_pilots WHERE job_id=?').get(prepared.jobId);
   assert.equal(session.phase,'requested');
   assert.equal(JSON.parse(session.survey_json).phoneMeta.streamState,'ready');
-  const answer=await handleScriptedPhoneCallback(signed(f,submitted,'answer'),f.env,{now:reviewNow+4000});
+  const answer=await handleScriptedPhoneCallback(signed(f,submitted,'answer'),f.env,{now:startNow+4000});
   const answerXml=await answer.text();
   assert.ok(answerXml.includes('behavior-audio/system_consent.wav'));
   assert.equal(answerXml.includes('opening.mp3'),false);
-  const consentCall=await handleScriptedPhoneCallback(signed(f,submitted,'behavior-consent',{Digits:'1'}),f.env,{now:reviewNow+5000});
+  const consentCall=await handleScriptedPhoneCallback(signed(f,submitted,'behavior-consent',{Digits:'1'}),f.env,{now:startNow+5000});
   const consentXml=await consentCall.text();
   assert.match(consentXml,/<Stream bidirectional="true"/);
   assert.doesNotMatch(consentXml,/<Record/);
 
   const normalRelease=await handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs','POST',{
    tenantId:tid,action:'start',jobIds:[prepared.jobId],confirmDialing:true
-  }),f.env,admin,{now:reviewNow+1000});
+  }),f.env,admin,{now:startNow+1000});
   assert.equal(normalRelease.status,403);
  }finally{f.close()}
 });
