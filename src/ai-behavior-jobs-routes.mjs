@@ -25,6 +25,149 @@ const view=(j,voiceEvidence=null)=>({id:j.id,leadId:j.lead_id,agentId:j.agent_id
  followup:j.followup_kind?{kind:j.followup_kind,state:j.followup_state,createdAt:j.followup_created_at,closedAt:j.followup_closed_at,resolution:j.followup_resolution,contactBlocked:j.followup_contact_blocked===1}:null});
 const taskContactScope="EXISTS(SELECT 1 FROM leads l WHERE l.tenant_id=j.tenant_id AND l.id=j.lead_id AND l.mobile_e164=j.destination AND l.consent_status<>'denied' AND l.dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)))";
 const reviewFields=['tenantId','action','agentId','revision','configDigest','manifestDigest','purposeCode','maxSeconds','leadIds','dndReference','providerReference','reviewExpiresAt','confirmReviewedPublicPurpose'];
+
+const INTERNAL_TEST_PURPOSE='internal_ai_test';
+const INTERNAL_TEST_CONSENT_CONFIRM='I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_AI_PROCESSING_AND_RECORDING';
+const INTERNAL_TEST_PREPARE_CONFIRM='PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST';
+
+async function internalTestScope(env,tenantId,now){
+ const leadId=env.AR3D_SCRIPTED_PILOT_LEAD_ID,destination=env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER;
+ if(!uuid(tenantId)||!uuid(leadId)||!phone(destination))return {state:'configuration_missing'};
+ const tenant=await env.CONTROL_DB.prepare("SELECT id,display_name,status,storage_mode FROM tenants WHERE id=? AND display_name='AR3D Internal' AND status='active' AND storage_mode='shared'").bind(tenantId).first();
+ if(!tenant)return {state:'internal_tenant_unavailable'};
+ const db=env.CRM_DB,lead=await db.prepare("SELECT id,name,mobile_e164,updated_at,consent_status,dnd_status FROM leads WHERE tenant_id=? AND id=?").bind(tenantId,leadId).first();
+ if(!lead||lead.mobile_e164!==destination)return {state:'internal_test_lead_unavailable'};
+ const [global,localOptOut,erased,claim]=await Promise.all([
+  env.CONTROL_DB.prepare('SELECT 1 AS blocked FROM global_call_suppressions WHERE mobile_e164=? LIMIT 1').bind(destination).first(),
+  db.prepare('SELECT 1 AS blocked FROM lead_opt_out_events WHERE tenant_id=? AND lead_id=? LIMIT 1').bind(tenantId,leadId).first(),
+  db.prepare('SELECT 1 AS blocked FROM customer_erasure_receipts WHERE tenant_id=? AND (lead_id=? OR mobile_e164=?) LIMIT 1').bind(tenantId,leadId,destination).first(),
+  db.prepare("SELECT id,declared_status AS declaredStatus,consent_type AS consentType,purpose_code AS purpose,channel,evidence_reference AS evidenceReference,captured_at AS capturedAt,expires_at AS expiresAt,review_status AS reviewStatus,submitted_at AS submittedAt FROM lead_consent_claims WHERE tenant_id=? AND lead_id=? AND destination=? AND purpose_code=? ORDER BY submitted_at DESC,id DESC LIMIT 1").bind(tenantId,leadId,destination,INTERNAL_TEST_PURPOSE).first()
+ ]);
+ const blocked=!!global||!!localOptOut||!!erased||lead.consent_status==='denied'||lead.dnd_status==='blocked';
+ let consentStatus='missing';
+ if(blocked)consentStatus='blocked';
+ else if(claim){
+  if(claim.declaredStatus!=='yes')consentStatus='declined';
+  else if(claim.reviewStatus==='pending')consentStatus='pending';
+  else if(claim.reviewStatus==='approved'){
+   const scope={tenantId,leadId,destination,purpose:INTERNAL_TEST_PURPOSE,consentReference:claim.evidenceReference};
+   const [consentUntil,dndUntil]=await Promise.all([
+    firstPartyConsentExpiry(db,scope,{now}),
+    firstPartyDndExpiry(env.CONTROL_DB,db,scope,{now})
+   ]);
+   consentStatus=consentUntil!==null&&dndUntil!==null?'approved':'expired_or_suppressed';
+  }else consentStatus='rejected';
+ }
+ return {state:'ready',tenant,lead,leadId,destination,blocked,globalSuppressed:!!global,claim,consentStatus};
+}
+
+async function internalTestSnapshot(env,tenantId,now){
+ const scope=await internalTestScope(env,tenantId,now);
+ if(scope.state!=='ready')return reply({state:scope.state,tenantId:uuid(tenantId)?tenantId:null,configuredNumberLast4:typeof env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER==='string'?env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER.slice(-4):null,
+  notice:'Configure the existing AR3D Internal test tenant, lead and verified test number before preparing a call.'});
+ const readiness=await behaviorDispatchReadiness(env,{now,purposeCode:INTERNAL_TEST_PURPOSE});
+ const semanticConfigured=!!semanticFundingConfig(env),versions=[];
+ const rows=await env.CONTROL_DB.prepare("SELECT v.agent_id AS id,v.revision,v.config_sha256 AS digest,v.config_json AS configJson FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tenantId).all();
+ for(const row of rows.results){
+  try{
+   const config=JSON.parse(row.configJson),voice=config.voice||{};
+   if(config.mode!=='conversational'||voice.delivery!=='live'||voice.streamAudio!=='mulaw8k'||
+      voice.semanticVersion!==1||voice.groundedRepliesVersion!==1)continue;
+   const pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId,agentId:row.id,revision:row.revision,configDigest:row.digest}));
+   if(!realtimeBehaviorPack(pack))continue;
+   await assertCurrentPropertyKnowledge(env.CRM_DB,tenantId,pack.config);
+   const fundingReady=!!readiness.ready&&realtimeBudgetOkay(moneyBudgetConfig(readiness.ready.env),pack)&&realtimeDurationAllowed(env,90);
+   versions.push({id:row.id,revision:row.revision,digest:row.digest,manifestDigest:pack.manifestSha256,
+    name:pack.config.name,category:pack.config.category,language:pack.config.language,prompts:pack.manifest.entries.length,
+    realtime:true,naturalReady:semanticConfigured,fundingReady,
+    reason:!semanticConfigured?'semantic_funding_required':!fundingReady?'realtime_funding_or_capacity_required':null});
+  }catch{/* Incomplete, stale, rejected or unverified packages are not testable. */}
+ }
+ const jobs=await env.CRM_DB.prepare("SELECT id,state,result,connected_seconds AS connectedSeconds,billed_seconds AS billedSeconds,verified_at AS verifiedAt,review_expires_at AS reviewExpiresAt FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=? AND purpose_code=? ORDER BY reviewed_at DESC,id DESC LIMIT 5").bind(tenantId,scope.leadId,INTERNAL_TEST_PURPOSE).all();
+ return reply({state:'ready',tenantId,tenantName:scope.tenant.display_name,numberLast4:scope.destination.slice(-4),
+  consent:{status:scope.consentStatus,claimId:scope.claim?.id||null,expiresAt:scope.claim?.expiresAt||null},
+  readiness:{carrierReady:!!readiness.ready,reason:readiness.reason,callingWindowOpen:readiness.windowOpen,
+   semanticFundingConfigured:semanticConfigured,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,
+   configuredSharedSlots:realtimeConcurrencyLimit(env),providerAccountLiveVerified:false},
+  versions,jobs:jobs.results.map(j=>({...j,verifiedAt:Number.isSafeInteger(j.verifiedAt)?new Date(j.verifiedAt).toISOString():null,
+   reviewExpiresAt:Number.isSafeInteger(j.reviewExpiresAt)?new Date(j.reviewExpiresAt).toISOString():null})),
+  notice:'This panel prepares one call to the configured AR3D Internal test device. It uses the approved real-time conversational package, not the legacy fixed-question MP3 questionnaire. No call is placed by Refresh, consent submission, consent review or Prepare.'});
+}
+
+async function submitInternalTestConsent(env,user,tenantId,d,now){
+ if(!exact(d,['tenantId','action','confirm'])||d.tenantId!==tenantId||d.action!=='consent'||d.confirm!==INTERNAL_TEST_CONSENT_CONFIRM)return err('explicit_internal_test_consent_required',400);
+ const scope=await internalTestScope(env,tenantId,now);
+ if(scope.state!=='ready')return err(scope.state,409);
+ if(scope.blocked)return err('internal_test_number_suppressed_or_blocked',409);
+ if(scope.claim?.declaredStatus==='no')return err('internal_test_consent_declined',409);
+ if(scope.consentStatus==='approved')return reply({consent:{status:'approved',claimId:scope.claim.id,expiresAt:scope.claim.expiresAt},callsStarted:0,replayed:true});
+ if(scope.consentStatus==='pending')return reply({consent:{status:'pending',claimId:scope.claim.id,expiresAt:scope.claim.expiresAt},callsStarted:0,replayed:true});
+ const id=crypto.randomUUID(),at=new Date(now).toISOString(),expiresAt=new Date(now+86400000).toISOString(),
+  evidenceReference='internal-ai-test-owner:'+id,sourceReference='AR3D internal test recipient confirmation';
+ await env.CRM_DB.batch([
+  env.CRM_DB.prepare("INSERT INTO lead_consent_claims(tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,expires_at,source_name,source_reference,submitted_by,submitted_at,review_status) VALUES(?,?,?,?,'yes','explicit',?,'other',?,?,?,?,?,?,?,'pending')")
+   .bind(tenantId,id,scope.leadId,scope.destination,INTERNAL_TEST_PURPOSE,evidenceReference,at,expiresAt,'AR3D Internal Test',sourceReference,user.id,at),
+  env.CRM_DB.prepare("INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at) VALUES(?,?,'human:'||?,'consent_claim.submitted',?,?)")
+   .bind(tenantId,crypto.randomUUID(),user.id,scope.leadId,at)
+ ]);
+ return reply({consent:{status:'pending',claimId:id,expiresAt},consentGranted:false,executionAllowed:false,callsStarted:0,
+  notice:'One-time internal test consent evidence was recorded as pending. Review it before preparing the call.'},201);
+}
+
+async function prepareInternalTestJob(env,user,tenantId,d,now){
+ if(!exact(d,['tenantId','action','agentId','revision','configDigest','manifestDigest','confirm'])||
+  d.tenantId!==tenantId||d.action!=='prepare'||d.confirm!==INTERNAL_TEST_PREPARE_CONFIRM||
+  !uuid(d.agentId)||!Number.isInteger(d.revision)||d.revision<1||d.revision>100||
+  !digest(d.configDigest)||!digest(d.manifestDigest))return err('invalid_internal_test_prepare',400);
+ const scope=await internalTestScope(env,tenantId,now);
+ if(scope.state!=='ready')return err(scope.state,409);
+ if(scope.blocked||scope.consentStatus!=='approved'||!scope.claim?.evidenceReference)return err('internal_test_consent_or_suppression_not_ready',409);
+ const consentScope={tenantId,leadId:scope.leadId,destination:scope.destination,purpose:INTERNAL_TEST_PURPOSE,consentReference:scope.claim.evidenceReference};
+ const [consentUntil,dndUntil]=await Promise.all([
+  firstPartyConsentExpiry(env.CRM_DB,consentScope,{now}),
+  firstPartyDndExpiry(env.CONTROL_DB,env.CRM_DB,consentScope,{now})
+ ]);
+ if(consentUntil===null||dndUntil===null)return err('internal_test_consent_or_dnd_not_ready',409);
+ const readiness=await behaviorDispatchReadiness(env,{now,purposeCode:INTERNAL_TEST_PURPOSE});
+ if(!readiness.ready)return err(readiness.reason||'internal_test_dispatch_not_ready',409);
+ if(!readiness.ready.windowOpen)return err('outside_calling_hours',409);
+ if(!semanticFundingConfig(env))return err('semantic_funding_required',409);
+ const phoneConfig=readiness.ready.config;
+ if(phoneConfig.communicationType!=='service'||phoneConfig.tenant!==tenantId||
+  phoneConfig.lead!==scope.leadId||phoneConfig.destination!==scope.destination||
+  !reference(phoneConfig.callerApprovalReference,10))return err('internal_test_service_caller_not_ready',409);
+ let pack;
+ try{
+  pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId,agentId:d.agentId,revision:d.revision,
+   configDigest:d.configDigest,manifestDigest:d.manifestDigest}));
+  await assertCurrentPropertyKnowledge(env.CRM_DB,tenantId,pack.config);
+ }catch{return err('internal_test_voice_package_not_approved_or_current',409)}
+ if(pack.config.mode!=='conversational'||!realtimeBehaviorPack(pack)||
+  pack.config.voice.semanticVersion!==1||pack.config.voice.groundedRepliesVersion!==1)
+  return err('internal_test_requires_live_grounded_conversational_agent',409);
+ if(!realtimeDurationAllowed(env,90)||!realtimeBudgetOkay(moneyBudgetConfig(readiness.ready.env),pack))
+  return err('realtime_funding_or_capacity_required',409);
+ const active=await env.CRM_DB.prepare("SELECT id,state FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=? AND purpose_code=? AND state NOT IN('settled','revoked','not_submitted','blocked') ORDER BY reviewed_at DESC LIMIT 1")
+  .bind(tenantId,scope.leadId,INTERNAL_TEST_PURPOSE).first();
+ if(active)return err('previous_internal_test_job_still_active',409);
+ const stamp=now,reviewExpiresAt=now+15*60000;
+ if(!await currentSuperAdminMfa(env.CONTROL_DB,user,stamp))return err('forbidden',403);
+ const job={tenant_id:tenantId,id:crypto.randomUUID(),lead_id:scope.leadId,agent_id:d.agentId,revision:d.revision,
+  config_sha256:pack.manifest.configDigest,manifest_sha256:pack.manifestSha256,purpose_code:INTERNAL_TEST_PURPOSE,
+  max_seconds:90,language:pack.config.language==='en'?'en':'hi',destination:scope.destination,lead_updated_at:scope.lead.updated_at,
+  consent_ref:scope.claim.evidenceReference,dnd_ref:'internal-ai-test-dnd:'+scope.claim.id,
+  provider_ref:phoneConfig.callerApprovalReference,provider_account_id:phoneConfig.authId,caller:phoneConfig.caller,
+  reviewed_by:user.id,reviewed_at:stamp,review_expires_at:reviewExpiresAt,updated_at:stamp};
+ job.review_sha256=await behaviorReviewDigest(job);
+ const saved=await env.CRM_DB.prepare("INSERT INTO ai_behavior_call_jobs(tenant_id,id,lead_id,agent_id,revision,config_sha256,manifest_sha256,purpose_code,max_seconds,language,destination,lead_updated_at,consent_ref,dnd_ref,provider_ref,provider_account_id,caller,reviewed_by,reviewed_at,review_expires_at,updated_at,review_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+  .bind(job.tenant_id,job.id,job.lead_id,job.agent_id,job.revision,job.config_sha256,job.manifest_sha256,job.purpose_code,
+   job.max_seconds,job.language,job.destination,job.lead_updated_at,job.consent_ref,job.dnd_ref,job.provider_ref,
+   job.provider_account_id,job.caller,job.reviewed_by,job.reviewed_at,job.review_expires_at,job.updated_at,job.review_sha256).run();
+ if(Number(saved.meta?.changes||0)!==1)return err('internal_test_job_conflict',409);
+ return reply({jobId:job.id,state:'reviewed',maxSeconds:job.max_seconds,destinationLast4:job.destination.slice(-4),
+  callsStarted:0,notice:'One reviewed real-time Custom AI test job is ready. No call has been placed. Use Start one test call to authorize the single call.'},201);
+}
+
 export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
  const url=new URL(req.url);if(url.pathname!==BASE)return null;
  if(!['GET','POST'].includes(req.method))return err('method_not_allowed',405);
