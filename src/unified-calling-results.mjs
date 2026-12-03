@@ -5,7 +5,7 @@ import {schoolVoicePlan,validateSchoolVoiceProgress,SCHOOL_VOICE_MODE} from './i
 
 const MAX_ENGINE_ROWS=5001,MAX_EXPORT_ROWS=5000;
 const CATEGORY_KEYS=new Set(['all','real_estate','school','appointment','finance','banking','insurance','custom']);
-const customCategoryKey=value=>'custom:'+String(value||'business').normalize('NFKD').toLocaleLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,48);
+const customCategoryKey=value=>{const slug=String(value||'business').normalize('NFKD').toLocaleLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,48);return 'custom:'+(slug||'business')};
 const OUTCOME_KEYS=new Set(['all','completed','declined','needs_review','ended','opted_out','callback_requested','transfer_requested','announcement_issued','failed','blocked','unknown','submitted','queued','reserved','reviewed','authorized','claiming','funded','revoked','no_post','not_submitted']);
 const TEMPLATE_CATEGORY=Object.freeze({
  appointment_reminder_v1:['appointment','Appointment','Appointment Reminder AI'],
