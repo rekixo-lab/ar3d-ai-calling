@@ -279,6 +279,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
   if(d.action==='start'){
    if(!exact(d,['tenantId','action','jobIds','confirmDialing'])||!ids(d.jobIds)||d.confirmDialing!==true)return err('invalid_behavior_release');
    const ready=await behaviorDispatchConfig(env,{now,purposeCode:internalTest?INTERNAL_TEST_PURPOSE:null});if(!ready)return err('provider_funding_or_settlement_required',409);
+   if(internalTest&&!ready.windowOpen)return err('outside_calling_hours',409);
    const jobIds=JSON.stringify(d.jobIds),rows=await db.prepare("SELECT * FROM ai_behavior_call_jobs WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?))").bind(tid,jobIds).all();
    if(internalTest&&(d.jobIds.length!==1||rows.results.length!==1||rows.results[0].purpose_code!==INTERNAL_TEST_PURPOSE||rows.results[0].lead_id!==env.AR3D_SCRIPTED_PILOT_LEAD_ID||tid!==env.AR3D_SCRIPTED_PILOT_TENANT_ID))return err('internal_test_job_scope_changed',409);
    if(!internalTest&&rows.results.some(j=>j.purpose_code===INTERNAL_TEST_PURPOSE))return err('internal_test_release_requires_internal_test_panel',403);
