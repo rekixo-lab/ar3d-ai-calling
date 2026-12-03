@@ -620,6 +620,24 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   assert.equal(f.r.db.prepare('SELECT state FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=?').get(tid,prepared.jobId).state,'authorized');
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
 
+  const funded=await fundBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:now+2000});
+  assert.equal(funded.state,'funded');
+  const dispatched=await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:now+3000,
+   fetcher:async()=>Response.json({request_uuid:requestUuid},{status:202})});
+  assert.equal(dispatched.state,'submitted');
+  const submitted=jobRow(f,prepared.jobId);
+  const session=f.c.db.prepare('SELECT * FROM scripted_phone_pilots WHERE job_id=?').get(prepared.jobId);
+  assert.equal(session.phase,'requested');
+  assert.equal(JSON.parse(session.survey_json).phoneMeta.streamState,'ready');
+  const answer=await handleScriptedPhoneCallback(signed(f,submitted,'answer'),f.env,{now:now+4000});
+  const answerXml=await answer.text();
+  assert.match(answerXml,/behavior-audio\\/system_consent\\.wav/);
+  assert.doesNotMatch(answerXml,/scripted-phone-pilot\\/.*opening\\.mp3/);
+  const consent=await handleScriptedPhoneCallback(signed(f,submitted,'behavior-consent',{Digits:'1'}),f.env,{now:now+5000});
+  const consentXml=await consent.text();
+  assert.match(consentXml,/<Stream bidirectional="true"/);
+  assert.doesNotMatch(consentXml,/<Record/);
+
   const normalRelease=await handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs','POST',{
    tenantId:tid,action:'start',jobIds:[prepared.jobId],confirmDialing:true
   }),f.env,admin,{now:now+1000});
