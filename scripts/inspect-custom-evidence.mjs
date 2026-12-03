@@ -2,9 +2,12 @@
 // acceptance result or a new phone call. Never log tenant, call or job IDs,
 // contact data, transcripts, monetary amounts, credential values or raw errors.
 const count=x=>{if(!Number.isSafeInteger(x)||x<0)throw Error('invalid evidence count');return x};
-export async function inspectCustomEvidence(select){
- const [totals]=await select('crm',"SELECT COUNT(*) AS total,COALESCE(SUM(state='settled'),0) AS settled,COALESCE(SUM(state='receipt'),0) AS receipt FROM ai_behavior_call_jobs",[]);
- const jobs=await select('crm',"SELECT tenant_id,id,session_id,call_uuid,request_id,hangup_at,max_seconds,billed_seconds FROM ai_behavior_call_jobs WHERE state='settled' ORDER BY verified_at DESC,id LIMIT 100",[]);
+const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
+export async function inspectCustomEvidence(select,{tenantId=null}={}){
+ if(typeof select!=='function'||tenantId!==null&&!uuid(tenantId))throw Error('invalid evidence scope');
+ const scope=tenantId===null?'':' WHERE tenant_id=?',args=tenantId===null?[]:[tenantId];
+ const [totals]=await select('crm',"SELECT COUNT(*) AS total,COALESCE(SUM(state='settled'),0) AS settled,COALESCE(SUM(state='receipt'),0) AS receipt FROM ai_behavior_call_jobs"+scope,args);
+ const jobs=await select('crm',"SELECT tenant_id,id,session_id,call_uuid,request_id,hangup_at,max_seconds,billed_seconds FROM ai_behavior_call_jobs WHERE state='settled'"+(tenantId===null?'':' AND tenant_id=?')+" ORDER BY verified_at DESC,id LIMIT 100",args);
  const out={totalReviewedJobs:count(totals.total),settledCdrJobs:count(totals.settled),pendingWalletReceipts:count(totals.receipt),sampledSettledJobs:count(jobs.length),signedSessionMatched:0,streamFinished:0,streamWithPlaybackAck:0,streamWithMeasuredReply:0,streamUsageVerified:0,clientWalletMatched:0,plivoExpenseReconciled:0,sarvamExpenseReconciled:0,bothExpensesReconciled:0,handsetQualityVerified:false,providerAccountCapacityVerified:false};
  if(jobs.length>100||jobs.length>out.settledCdrJobs)throw Error('invalid scope');
  if(!jobs.length)return out;
