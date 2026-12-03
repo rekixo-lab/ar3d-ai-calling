@@ -279,6 +279,7 @@ function behaviorInternalTestPanel(){
   status.textContent='AR3D Internal test device: ••••'+snapshot.numberLast4+' · one call only · maximum 90 seconds';
   readiness.append(node('p',{class:r.carrierReady&&r.callingWindowOpen?'success':'note',
    text:'Provider / funding readiness: '+(r.carrierReady?(r.callingWindowOpen?'Configured and calling window open':'Configured, but calling window closed'):(reasons[r.reason]||String(r.reason||'Not ready').replaceAll('_',' ')))}),
+   node('p',{class:r.walletReady?'muted':'note',text:'AR3D Internal wallet: '+(Number.isSafeInteger(r.walletSeconds)?r.walletSeconds:0)+' seconds available · 90 seconds required for this test.'}),
    node('p',{class:r.semanticFundingConfigured?'muted':'note',
     text:r.semanticFundingConfigured?'Separate Sarvam conversation funding is configured.':'Natural replies require the separate Sarvam Conversation API key, approval reference, daily limit and expiry. Configure these Worker secrets before calling.'}),
    node('p',{class:'muted',text:'The approved consent / greeting / question audio remains a reviewed voice asset. Customer turns use the real-time 8 kHz stream; approved FAQ replies can be selected and spoken dynamically. This is not the legacy fixed-question MP3 engine.'}));
@@ -304,7 +305,7 @@ function behaviorInternalTestPanel(){
    text:selected.naturalReady&&selected.fundingReady?'Approved live voice package ready · '+selected.prompts+' reviewed audio prompts · grounded conversational replies enabled.':
     (selected.reason||'This agent is not ready for a natural real-time test.')})); 
   if(!snapshot.versions.length)versionArea.append(node('p',{class:'note',text:'Create a Custom AI in the AR3D Internal tenant with Conversational mode, Live voice, structured FAQ recognition, Semantic and Grounded Replies enabled. Obtain independent script review and approve every audio prompt.'}));
-  prepare.disabled=busy||!!job||c.status!=='approved'||!r.carrierReady||!r.callingWindowOpen||!selected?.naturalReady||!selected?.fundingReady;
+  prepare.disabled=busy||!!job||c.status!=='approved'||!r.carrierReady||!r.callingWindowOpen||!r.walletReady||!selected?.naturalReady||!selected?.fundingReady;
   if(job){
    jobArea.append(table(['Internal test job','State','Outcome','Connected','Billed','Verified'],[[job.id,job.state.replaceAll('_',' '),job.result||'—',job.connectedSeconds==null?'—':job.connectedSeconds+' sec',job.billedSeconds==null?'—':job.billedSeconds+' sec',job.verifiedAt?formatIst(job.verifiedAt):'—']]));
    if(job.state==='reviewed'){
