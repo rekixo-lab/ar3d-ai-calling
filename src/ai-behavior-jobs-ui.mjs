@@ -322,6 +322,17 @@ function behaviorInternalTestPanel(){
     jobArea.append(node('p',{class:'note',text:queueActive?'The funded dispatch queue is processing this one internal call ('+job.state.replaceAll('_',' ')+'). Refresh shortly to verify Plivo submission, signed hangup and settlement. Do not click again.':'The test job is '+job.state.replaceAll('_',' ')+'. Refresh to verify provider submission, signed hangup and settlement. Do not redial while its outcome is unresolved.'}));
     start.disabled=true;
    }
+  }else if(snapshot.jobs?.length){
+   const last=snapshot.jobs[0];
+   jobArea.append(table(['Latest internal test outcome','Value'],[
+    ['Job',last.id],['State',last.state.replaceAll('_',' ')],['Result',last.result||'—'],
+    ['Connected',last.connectedSeconds==null?'—':last.connectedSeconds+' sec'],
+    ['Billed',last.billedSeconds==null?'—':last.billedSeconds+' sec'],
+    ['Verified',last.verifiedAt?formatIst(last.verifiedAt):'—']
+   ]));
+   if(last.state==='settled')jobArea.append(node('p',{class:'success',text:'Latest internal test call is settled. Review the saved recognized answers in the AR3D Internal CRM lead record. A new test requires a fresh one-time consent.'}));
+   else jobArea.append(node('p',{class:'note',text:'Latest internal test is '+last.state.replaceAll('_',' ')+'. Do not redial until its provider outcome is resolved.'}));
+   start.disabled=true;
   }else start.disabled=true;
  }
  async function load(){
