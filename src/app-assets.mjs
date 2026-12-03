@@ -2716,11 +2716,13 @@ function campaignRunProgress(run,jobs){
 function unifiedCallResultsPanel(tenantId,content,role){
  const card=div('card',title('All categories · Calling results','h3'),
   node('p',{class:'muted',text:'One read-only view of verified and recorded call outcomes across Real Estate, School, Appointment, Finance, Banking, Insurance and Custom AI. Full phone numbers, recordings and transcripts are not shown.'}));
- const category=node('select',{class:'field','aria-label':'Filter results by category'},[
+ const categoryOptions=[
   ['all','All categories'],['real_estate','Real Estate'],['school','School'],
   ['appointment','Appointment'],['finance','Finance'],['banking','Banking'],
   ['insurance','Insurance'],['custom','Custom AI']
- ].map(([value,text])=>node('option',{value,text})));
+ ];
+ const category=node('select',{class:'field','aria-label':'Filter results by category'},
+  categoryOptions.map(([value,text])=>node('option',{value,text})));
  const outcome=node('select',{class:'field','aria-label':'Filter results by outcome'},[
   ['all','All outcomes'],['completed','Completed'],['declined','Declined'],
   ['needs_review','Needs review'],['ended','Ended'],['opted_out','Opted out'],
@@ -2762,6 +2764,10 @@ function unifiedCallResultsPanel(tenantId,content,role){
    const data=await api('/v1/human/calling/all-results?'+query());
    if(!card.isConnected)return;
    total=data.total||0;hasMore=!!data.hasMore;loadedRows=data.results||[];
+   const selectedCategory=category.value;
+   category.replaceChildren(...categoryOptions.map(([value,text])=>node('option',{value,text})),
+    ...(data.categories||[]).map(item=>node('option',{value:item.key,text:item.label})));
+   category.value=[...category.options].some(option=>option.value===selectedCategory)?selectedCategory:'all';
    const label=(value)=>String(value||'—').replaceAll('_',' ');
    status.textContent=(total?'Showing '+(offset+1)+'–'+(offset+loadedRows.length)+' of '+total+' results':'No calls match these filters')+
     (data.capped?' · Latest bounded result window; narrow the date/category filter for older records':'');
