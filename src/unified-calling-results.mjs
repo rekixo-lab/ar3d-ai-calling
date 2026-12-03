@@ -231,6 +231,7 @@ export async function handleUnifiedCallingResults(req,{env,user,member,db,tenant
  const category=url.searchParams.get('category')||'all',outcome=url.searchParams.get('outcome')||'all',
   q=(url.searchParams.get('q')||'').trim().toLocaleLowerCase(),format=url.searchParams.get('format')||'json';
  const offsetRaw=url.searchParams.get('offset')||'0',limitRaw=url.searchParams.get('limit')||'50';
+ if(format==='csv'&&user?.globalRole!=='super_admin'&&member.role!=='client_admin')return Response.json({error:'client_admin_export_required'},{status:403});
  if(!CATEGORY_KEYS.has(category)||!OUTCOME_KEYS.has(outcome)||q.length>80||/[\u0000-\u001f\u007f]/u.test(q)||
   !/^\d{1,6}$/.test(offsetRaw)||!/^\d{1,3}$/.test(limitRaw)||Number(offsetRaw)>100000||
   Number(limitRaw)<1||Number(limitRaw)>100||!['json','csv'].includes(format))return Response.json({error:'invalid_results_filter'},{status:400});
@@ -256,7 +257,7 @@ export async function handleUnifiedCallingResults(req,{env,user,member,db,tenant
    return new Response(body,{status:200,headers});
   }
   const offset=Number(offsetRaw),limit=Number(limitRaw),page=rows.slice(offset,offset+limit);
-  return Response.json({results:page,total:rows.length,offset,limit,hasMore:offset+page.length<rows.length||truncated,
+  return Response.json({results:page,total:rows.length,offset,limit,hasMore:offset+page.length<rows.length,
    capped:truncated,exportLimit:MAX_EXPORT_ROWS,storageMode:member.storage_mode,
    notice:truncated?'Showing the most recent bounded result window. Narrow the date or category filter to inspect older calls.':'Verified calling results only. Raw recordings, transcripts and full mobile numbers are not included.'},
    {headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
