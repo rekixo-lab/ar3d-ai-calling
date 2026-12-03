@@ -213,4 +213,121 @@ function behaviorHandoffRoutePanel(tenantId,{admin}){
  return panel;
 }
 
+function behaviorInternalTestPanel(){
+ const endpoint='/v1/human/ai-behavior-jobs/internal-test';
+ const card=div('card',title('New Custom AI · real-time internal test','h3'));
+ const status=node('p',{class:'note',role:'status',text:'Loading the AR3D Internal test device and approved real-time agents…'});
+ const readiness=div('stack'),consentArea=div('stack'),versionArea=div('stack'),jobArea=div('stack');
+ const version=node('select',{class:'field','aria-label':'Approved real-time conversational AI'});
+ const consentCheck=node('input',{type:'checkbox','aria-label':'I own this test number and agree to one recorded live AI test call'});
+ let snapshot=null,busy=false;
+ const refresh=btn('Refresh internal Custom AI test status',()=>work(load),true);
+ const consentSubmit=btn('Record one-time test consent',()=>work(async()=>{
+  if(!snapshot?.tenantId||!consentCheck.checked)throw Error('Confirm that you own or control this test number and agree to this one-time recorded AI test.');
+  if(!confirm('Record your explicit one-time consent for a single internal AI call to number ending '+snapshot.numberLast4+'? Live speech will be processed by Sarvam AI and the call result will be stored in AR3D CRM. This does not place a call.'))return;
+  await api(endpoint,'POST',{tenantId:snapshot.tenantId,action:'consent',confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_AI_PROCESSING_AND_RECORDING'});
+  consentCheck.checked=false;await load();
+ }),true);
+ const consentApprove=btn('Approve my one-time internal test consent',()=>work(async()=>{
+  const id=snapshot?.consent?.claimId;if(!id)throw Error('Refresh the internal test consent status.');
+  if(!confirm('Approve the one-time consent evidence you just submitted for your own internal test device? This allows preparation only; it does not place a call.'))return;
+  await api('/v1/human/consent-claims/'+encodeURIComponent(id)+'/review','POST',{tenantId:snapshot.tenantId,decision:'approve',reason:''});
+  await load();
+ }),true);
+ const prepare=btn('Prepare one real-time Custom AI test (no call)',()=>work(async()=>{
+  const selected=snapshot?.versions?.find(v=>v.id===version.value);if(!selected)throw Error('Choose an approved real-time conversational AI.');
+  if(!selected.naturalReady||!selected.fundingReady)throw Error(selected.reason||'The selected agent is not ready for natural real-time replies.');
+  if(!confirm('Prepare one 90-second maximum test job for number ending '+snapshot.numberLast4+' using '+selected.name+'? This checks the approved Live voice package and funding. No phone call is placed yet.'))return;
+  await api(endpoint,'POST',{tenantId:snapshot.tenantId,action:'prepare',agentId:selected.id,revision:selected.revision,
+   configDigest:selected.digest,manifestDigest:selected.manifestDigest,confirm:'PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST'});
+  await load();
+ }),true);
+ const start=btn('Start one real Custom AI call',()=>work(async()=>{
+  const job=currentJob();if(!job||job.state!=='reviewed')throw Error('Prepare one test job first and refresh its status.');
+  if(!confirm('Place exactly ONE real call to your configured internal number ending '+snapshot.numberLast4+' using the new real-time Custom AI? Maximum call time: 90 seconds. Plivo and Sarvam charges and an AR3D Internal wallet reservation may apply. Live speech is processed by Sarvam AI and the consented result is saved in CRM. No bulk calls will run.'))return;
+  await api(endpoint,'POST',{tenantId:snapshot.tenantId,action:'start',jobIds:[job.id],confirmDialing:true});
+  await load();
+ }),true);
+ function currentJob(){
+  return snapshot?.jobs?.find(j=>!['settled','revoked','not_submitted','blocked'].includes(j.state))||null;
+ }
+ function work(task){
+  if(busy||!card.isConnected)return;
+  busy=true;for(const x of card.querySelectorAll('button,input,select'))x.disabled=true;
+  return Promise.resolve().then(task).catch(e=>{if(card.isConnected)status.textContent='Action not confirmed: '+e.message+'. Refresh and check the saved state.'})
+   .finally(()=>{busy=false;if(card.isConnected)render()});
+ }
+ function render(){
+  if(!snapshot||!card.isConnected)return;
+  readiness.replaceChildren();consentArea.replaceChildren();versionArea.replaceChildren();jobArea.replaceChildren();
+  if(snapshot.state!=='ready'){
+   status.textContent='Internal test is not configured: '+snapshot.state.replaceAll('_',' ')+'. Check the existing AR3D_SCRIPTED_PILOT tenant, lead and verified number settings.';
+   prepare.disabled=true;start.disabled=true;return;
+  }
+  const r=snapshot.readiness||{},c=snapshot.consent||{},job=currentJob();
+  const reasons={
+   custom_call_configuration_required:'Custom calling / Sarvam speech configuration is not ready',
+   carrier_approval_required:'The approved service caller route or completed internal Plivo test is not ready',
+   funding_setup_required:'Provider balances and funded-dispatch settings are not ready',
+   settlement_setup_required:'Verified Plivo CDR settlement approval is not ready',
+   dispatch_paused:'Emergency dispatch pause is active',
+   provider_review_required:'A provider safety review is blocking new calls',
+   provider_backoff:'Provider rate-limit backoff is active',
+   readiness_unavailable:'Calling readiness could not be verified',
+   outside_calling_hours:'The permitted calling window is closed'
+  };
+  status.textContent='AR3D Internal test device: ••••'+snapshot.numberLast4+' · one call only · maximum 90 seconds';
+  readiness.append(node('p',{class:r.carrierReady&&r.callingWindowOpen?'success':'note',
+   text:'Provider / funding readiness: '+(r.carrierReady?(r.callingWindowOpen?'Configured and calling window open':'Configured, but calling window closed'):(reasons[r.reason]||String(r.reason||'Not ready').replaceAll('_',' ')))}),
+   node('p',{class:r.semanticFundingConfigured?'muted':'note',
+    text:r.semanticFundingConfigured?'Separate Sarvam conversation funding is configured.':'Natural replies require the separate Sarvam Conversation API key, approval reference, daily limit and expiry. Configure these Worker secrets before calling.'}),
+   node('p',{class:'muted',text:'The approved consent / greeting / question audio remains a reviewed voice asset. Customer turns use the real-time 8 kHz stream; approved FAQ replies can be selected and spoken dynamically. This is not the legacy fixed-question MP3 engine.'}));
+  if(c.status==='pending'){
+   consentArea.append(node('p',{class:'note',text:'One-time consent evidence is pending review. Approve it below before preparing a call.'}),consentApprove);
+  }else if(c.status==='approved'){
+   consentArea.append(node('p',{class:'success',text:'One-time internal test consent is approved. It is single-use and expires '+(c.expiresAt?formatIst(c.expiresAt):'according to its recorded expiry')+'.'}));
+  }else if(c.status==='blocked'||c.status==='declined'){
+   consentArea.append(node('p',{class:'banner err',text:'This number is suppressed, blocked or has declined consent. No test call can be prepared.'}));
+  }else if(c.blocked){
+   consentArea.append(node('p',{class:'banner err',text:'This internal number is suppressed or blocked. No new consent or call can be created.'}));
+  }else if(job){
+   consentArea.append(node('p',{class:'note',text:'The current test job already uses its one-time consent claim. Do not submit another claim while this job is unresolved.'}));
+  }else{
+   consentArea.append(node('label',{class:'row'},[consentCheck,node('span',{text:'I own or control this number and explicitly agree to one AI test call, live Sarvam speech processing, call recording and saving the test result in AR3D CRM. I can decline or end the call at any time.'})]),consentSubmit);
+  }
+  const options=(snapshot.versions||[]).map(v=>node('option',{value:v.id,text:v.name+' · '+v.category+' · r'+v.revision+' · real-time'}));
+  version.replaceChildren(node('option',{value:'',text:options.length?'Choose an approved live conversational agent':'No approved Live conversational agent available'}),...options);
+  if(version.value&&!snapshot.versions.some(v=>v.id===version.value))version.value='';
+  const selected=snapshot.versions.find(v=>v.id===version.value);
+  versionArea.append(lab('Approved real-time Custom AI',version));
+  if(selected)versionArea.append(node('p',{class:selected.naturalReady&&selected.fundingReady?'muted':'note',
+   text:selected.naturalReady&&selected.fundingReady?'Approved live voice package ready · '+selected.prompts+' reviewed audio prompts · grounded conversational replies enabled.':
+    (selected.reason||'This agent is not ready for a natural real-time test.')})); 
+  if(!snapshot.versions.length)versionArea.append(node('p',{class:'note',text:'Create a Custom AI in the AR3D Internal tenant with Conversational mode, Live voice, structured FAQ recognition, Semantic and Grounded Replies enabled. Obtain independent script review and approve every audio prompt.'}));
+  prepare.disabled=busy||!!job||c.status!=='approved'||!r.carrierReady||!r.callingWindowOpen||!selected?.naturalReady||!selected?.fundingReady;
+  if(job){
+   jobArea.append(table(['Internal test job','State','Outcome','Connected','Billed','Verified'],[[job.id,job.state.replaceAll('_',' '),job.result||'—',job.connectedSeconds==null?'—':job.connectedSeconds+' sec',job.billedSeconds==null?'—':job.billedSeconds+' sec',job.verifiedAt?formatIst(job.verifiedAt):'—']]));
+   if(job.state==='reviewed'){
+    jobArea.append(node('p',{class:'note',text:'One test job is prepared. The next button will authorize exactly this one call.'}));
+    start.disabled=busy||!r.carrierReady||!r.callingWindowOpen;
+   }else if(job.state==='settled'){
+    jobArea.append(node('p',{class:'success',text:'The internal Custom AI test call is settled. Review its answers in Results / CRM.'}));
+    start.disabled=true;
+   }else{
+    jobArea.append(node('p',{class:'note',text:'The test job is '+job.state.replaceAll('_',' ')+'. Refresh to verify provider submission, signed hangup and settlement. Do not redial while its outcome is unresolved.'}));
+    start.disabled=true;
+   }
+  }else start.disabled=true;
+ }
+ async function load(){
+  snapshot=await api(endpoint);
+  render();
+ }
+ version.addEventListener('change',()=>render());
+ card.append(node('p',{class:'muted',text:'Dedicated test path for the new Custom AI engine. It uses the configured AR3D Internal test lead only, checks purpose-bound consent, the service caller, provider funding, verified settlement, an independently approved Live voice package and a single-use test claim.'}),
+  status,readiness,consentArea,versionArea,prepare,jobArea,start,refresh);
+ load().catch(e=>{status.textContent='Could not load internal Custom AI readiness: '+e.message});
+ return card;
+}
+
 `;
