@@ -577,7 +577,7 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   const {v,pack}=await approvedLivePack(f,undefined,naturalConfig);
   const path='/v1/human/ai-behavior-jobs/internal-test';
   const internal=(method='GET',payload)=>handleBehaviorCallJobs(req(path,method,payload),f.env,admin,{now});
-  const denied=await internalTestViewer(f,path);
+  const denied=await handleBehaviorCallJobs(req(path),f.env,client,{now});
   assert.equal(denied.status,403);
   const initial=await expect(await internal(),200);
   assert.equal(initial.state,'ready');
