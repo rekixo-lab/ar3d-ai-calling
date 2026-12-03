@@ -202,6 +202,8 @@ jobs:
           RCLONE_CONFIG_BACKUPVAULT_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
           RCLONE_CONFIG_BACKUPVAULT_REGION: auto
           RCLONE_CONFIG_BACKUPVAULT_ENV_AUTH: 'false'
+          # Bucket identity and read access were verified above. The scoped writer creates objects only.
+          RCLONE_CONFIG_BACKUPVAULT_NO_CHECK_BUCKET: 'true'
         run: |
           set -euo pipefail
           umask 077
