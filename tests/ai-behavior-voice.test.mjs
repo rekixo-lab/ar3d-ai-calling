@@ -607,7 +607,7 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
    configDigest:v.digest,manifestDigest:pack.manifestSha256,confirm:'PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST'}),201);
   assert.equal(prepared.state,'reviewed');
   assert.equal(prepared.callsStarted,0);
-  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
   const job=f.r.db.prepare('SELECT * FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=?').get(tid,prepared.jobId);
   assert.equal(job.purpose_code,'internal_ai_test');
   assert.equal(job.caller,'+918000000000');
@@ -618,7 +618,7 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   assert.equal(started.authorized,1);
   assert.equal(started.callsStarted,0);
   assert.equal(f.r.db.prepare('SELECT state FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=?').get(tid,prepared.jobId).state,'authorized');
-  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
 
   const funded=await fundBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:now+2000});
   assert.equal(funded.state,'funded');
