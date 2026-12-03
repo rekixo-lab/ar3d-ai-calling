@@ -86,7 +86,7 @@ async function internalTestSnapshot(env,tenantId,now){
  }
  const jobs=await env.CRM_DB.prepare("SELECT id,state,result,connected_seconds AS connectedSeconds,billed_seconds AS billedSeconds,verified_at AS verifiedAt,review_expires_at AS reviewExpiresAt FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=? AND purpose_code=? ORDER BY reviewed_at DESC,id DESC LIMIT 5").bind(tenantId,scope.leadId,INTERNAL_TEST_PURPOSE).all();
  return reply({state:'ready',tenantId,tenantName:scope.tenant.display_name,numberLast4:scope.destination.slice(-4),
-  consent:{status:scope.consentStatus,claimId:scope.claim?.id||null,expiresAt:scope.claim?.expiresAt||null},
+  consent:{status:scope.consentStatus,blocked:scope.blocked,claimId:scope.claim?.id||null,expiresAt:scope.claim?.expiresAt||null},
   readiness:{carrierReady:!!readiness.ready,reason:readiness.reason,callingWindowOpen:readiness.windowOpen,
    semanticFundingConfigured:semanticConfigured,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,
    configuredSharedSlots:realtimeConcurrencyLimit(env),providerAccountLiveVerified:false},
