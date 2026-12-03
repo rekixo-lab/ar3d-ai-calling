@@ -190,7 +190,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
   const admin=user.globalRole==='super_admin';
   if(admin){if(!await currentSuperAdminMfa(c,user,now))return err('forbidden',403)}
   else if(internalTest||!await requireMembership(c,user,tid,req.method==='POST'))return err('forbidden',403);
-  if(!uuid(tid))return internalTest?err('internal_test_configuration_missing',409):err('forbidden',403);
+  if(!uuid(tid))return internalTest&&req.method==='GET'?reply({state:'configuration_missing',configuredNumberLast4:typeof env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER==='string'?env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER.slice(-4):null,notice:'Configure the existing AR3D Internal test tenant, lead and verified number settings.'}):internalTest?err('internal_test_configuration_missing',409):err('forbidden',403);
   const tenant=await c.prepare("SELECT id,display_name FROM tenants WHERE id=? AND status='active' AND storage_mode='shared'").bind(tid).first();
   if(!tenant)return internalTest?err('internal_test_tenant_unavailable',409):err('active_shared_tenant_required',403);
   if(internalTest&&req.method==='GET')return internalTestSnapshot(env,tid,clock());
