@@ -119,8 +119,9 @@ test('unified Excel-compatible CSV exports all filtered engines without full pho
   const response=await route(f,'all-results',{tenantId:tid,format:'csv',category:'all'},client,'GET');
   assert.equal(response.status,200,await response.clone().text());
   assert.match(response.headers.get('content-type'),/text\/csv/);
-  const csv=await response.text();
-  assert.ok(csv.startsWith('\ufeff'));
+  const bytes=new Uint8Array(await response.arrayBuffer());
+  assert.deepEqual(Array.from(bytes.slice(0,3)),[239,187,191]);
+  const csv=new TextDecoder().decode(bytes);
   assert.ok(csv.includes('"Customer","Mobile last 4","Category","AI agent"'));
   assert.match(csv,/Vehicle Assistant/);assert.match(csv,/Finance Notice AI/);
   assert.match(csv,/SUV/);assert.match(csv,/1500000/);
