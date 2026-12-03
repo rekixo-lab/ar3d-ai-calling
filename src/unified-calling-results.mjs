@@ -5,6 +5,7 @@ import {schoolVoicePlan,validateSchoolVoiceProgress,SCHOOL_VOICE_MODE} from './i
 
 const MAX_ENGINE_ROWS=5001,MAX_EXPORT_ROWS=5000;
 const CATEGORY_KEYS=new Set(['all','real_estate','school','appointment','finance','banking','insurance','custom']);
+const customCategoryKey=value=>'custom:'+String(value||'business').normalize('NFKD').toLocaleLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,48);
 const OUTCOME_KEYS=new Set(['all','completed','declined','needs_review','ended','opted_out','callback_requested','transfer_requested','announcement_issued','failed','blocked','unknown','submitted','queued','reserved','reviewed','authorized','claiming','funded','revoked','no_post','not_submitted']);
 const TEMPLATE_CATEGORY=Object.freeze({
  appointment_reminder_v1:['appointment','Appointment','Appointment Reminder AI'],
@@ -132,7 +133,7 @@ async function readCustom(db,control,tid){
   const allowed=new Set(Object.keys(EFFECT_LABELS));
   const effects=Array.isArray(detail.effects)?detail.effects.filter(x=>allowed.has(x)).slice(0,8).map(x=>EFFECT_LABELS[x]):[];
   return {id:j.id,leadId:j.leadId,name:j.name||'CRM customer',destinationLast4:j.destinationLast4,
-   category:config?.category||'Business',categoryKey:'custom',agentName:config?.name||'Custom AI',
+   category:config?.category||'Business',categoryKey:customCategoryKey(config?.category),agentName:config?.name||'Custom AI',
    purpose:j.purpose,state:'settled',outcome:j.result,outcomeKey:j.result,
    connectedSeconds:j.connectedSeconds,chargedSeconds:j.chargedSeconds,createdAt:iso(j.verifiedAt),
    capturedAt:iso(j.verifiedAt),answers,partial:false,partialReviewed:false,savedToLead:false,effects,errorCode:null,campaign:null,engine:'custom'};
@@ -198,7 +199,8 @@ async function readSchool(db,control,tid){
 }
 function filterRows(rows,{category,outcome,fromMs,toMs,q}){
  return rows.filter(row=>{
-  if(category!=='all'&&row.categoryKey!==category)return false;
+  if(category==='custom'&&row.engine!=='custom')return false;
+  if(category!=='all'&&category!=='custom'&&row.categoryKey!==category)return false;
   if(outcome!=='all'&&row.outcomeKey!==outcome&&row.state!==outcome)return false;
   const time=Date.parse(row.createdAt||'');
   if(!Number.isFinite(time)||time<fromMs||time>toMs)return false;
@@ -232,7 +234,7 @@ export async function handleUnifiedCallingResults(req,{env,user,member,db,tenant
   q=(url.searchParams.get('q')||'').trim().toLocaleLowerCase(),format=url.searchParams.get('format')||'json';
  const offsetRaw=url.searchParams.get('offset')||'0',limitRaw=url.searchParams.get('limit')||'50';
  if(format==='csv'&&user?.globalRole!=='super_admin'&&member.role!=='client_admin')return Response.json({error:'client_admin_export_required'},{status:403});
- if(!CATEGORY_KEYS.has(category)||!OUTCOME_KEYS.has(outcome)||q.length>80||/[\u0000-\u001f\u007f]/u.test(q)||
+ if(!(CATEGORY_KEYS.has(category)||/^custom:[a-z0-9_]{1,48}$/.test(category))||!OUTCOME_KEYS.has(outcome)||q.length>80||/[\u0000-\u001f\u007f]/u.test(q)||
   !/^\d{1,6}$/.test(offsetRaw)||!/^\d{1,3}$/.test(limitRaw)||Number(offsetRaw)>100000||
   Number(limitRaw)<1||Number(limitRaw)>100||!['json','csv'].includes(format))return Response.json({error:'invalid_results_filter'},{status:400});
  let dates;try{dates=dateBounds(url)}catch{return Response.json({error:'invalid_results_filter'},{status:400})}
@@ -245,9 +247,9 @@ export async function handleUnifiedCallingResults(req,{env,user,member,db,tenant
    category==='all'||category==='school'?readSchool(db,env.CONTROL_DB,tenantId):{rows:[],truncated:false}
   ]):[{rows:[],truncated:false},{rows:[],truncated:false},{rows:[],truncated:false}];
   const truncated=legacy.truncated||custom.truncated||notices.truncated||school.truncated;
-  const rows=filterRows([...legacy.rows,...custom.rows,...notices.rows,...school.rows],{
-   category,outcome,...dates,q
-  });
+  const allRows=[...legacy.rows,...custom.rows,...notices.rows,...school.rows];
+  const categories=[...new Map(allRows.filter(row=>row.engine==='custom').map(row=>[row.categoryKey,{key:row.categoryKey,label:'Custom AI · '+row.category}])).values()];
+  const rows=filterRows(allRows,{category,outcome,...dates,q});
   if(format==='csv'){
    const exported=rows.slice(0,MAX_EXPORT_ROWS),body=csvDocument(exported);
    const headers={'Cache-Control':'no-store','Content-Type':'text/csv; charset=utf-8',
@@ -258,7 +260,7 @@ export async function handleUnifiedCallingResults(req,{env,user,member,db,tenant
   }
   const offset=Number(offsetRaw),limit=Number(limitRaw),page=rows.slice(offset,offset+limit);
   return Response.json({results:page,total:rows.length,offset,limit,hasMore:offset+page.length<rows.length,
-   capped:truncated,exportLimit:MAX_EXPORT_ROWS,storageMode:member.storage_mode,
+   categories,capped:truncated,exportLimit:MAX_EXPORT_ROWS,
    notice:truncated?'Showing the most recent bounded result window. Narrow the date or category filter to inspect older calls.':'Verified calling results only. Raw recordings, transcripts and full mobile numbers are not included.'},
    {headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
  }catch(e){
