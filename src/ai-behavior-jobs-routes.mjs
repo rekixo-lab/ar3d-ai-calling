@@ -27,7 +27,7 @@ const taskContactScope="EXISTS(SELECT 1 FROM leads l WHERE l.tenant_id=j.tenant_
 const reviewFields=['tenantId','action','agentId','revision','configDigest','manifestDigest','purposeCode','maxSeconds','leadIds','dndReference','providerReference','reviewExpiresAt','confirmReviewedPublicPurpose'];
 
 const INTERNAL_TEST_PURPOSE='internal_ai_test';
-const INTERNAL_TEST_CONSENT_CONFIRM='I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_AI_PROCESSING_AND_RECORDING';
+const INTERNAL_TEST_CONSENT_CONFIRM='I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_LIVE_AI_SPEECH_PROCESSING_AND_TRANSCRIPT_RETENTION';
 const INTERNAL_TEST_PREPARE_CONFIRM='PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST';
 
 async function internalTestScope(env,tenantId,now){
