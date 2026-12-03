@@ -26,6 +26,7 @@ jobs:
           node-version: '22'
       - name: Check all setup items without disclosing values or writing production
         env:
+          AR3D_PLIVO_CALLER_NUMBER: ${{ vars.AR3D_PLIVO_CALLER_NUMBER || '+918065491333' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           AR3D_MAIN_CONTROL_DB_ID: ${{ secrets.AR3D_MAIN_CONTROL_DB_ID }}
@@ -63,8 +64,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          AR3D_MAIN_CONTROL_DB_ID: ${{ secrets.AR3D_MAIN_CONTROL_DB_ID }}
-          AR3D_MAIN_CRM_DB_ID: ${{ secrets.AR3D_MAIN_CRM_DB_ID }}
+          CONTROL_DB_ID: ${{ secrets.AR3D_MAIN_CONTROL_DB_ID }}
+          CRM_DB_ID: ${{ secrets.AR3D_MAIN_CRM_DB_ID }}
           AR3D_PLIVO_CALLER_NUMBER: ${{ vars.AR3D_PLIVO_CALLER_NUMBER || '+918065491333' }}
         run: node scripts/inspect-internal-pilot.mjs
       - name: Check exact public production revision without calls or writes
