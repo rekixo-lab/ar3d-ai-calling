@@ -181,7 +181,7 @@ async function logout(){
  finally{state.me=null;state.clientTab='home';state.adminTab='overview';state.importCampaign=null;openSignIn()}
 }
 function scriptedPhonePilotPanel(){
-  const card=div('card',title('Internal phone test'));
+  const card=div('card',title('Legacy fixed-question internal test (uploaded MP3)'));
   const language=node('select',{class:'field'},[
     node('option',{value:'hi',text:'Hindi'}),
     node('option',{value:'en',text:'English'})
@@ -279,7 +279,7 @@ function scriptedPhonePilotPanel(){
         refresh().catch(()=>{});
     },1000);
   }
-  const call=btn('Call the verified internal number once',async()=>{
+  const call=btn('Call legacy fixed-question test number once',async()=>{
     const selected=config?.devices?.find(x=>x.leadId===device.value);
     if(busy||refreshing||!selected||config?.availability?.ready!==true||!window.confirm('Place one internal pilot call to the selected test number ending '+selected.destinationLast4+'? Confirm the actual recipient has been informed BEFORE this call about AI processing, text retention and their right to decline, and has explicitly agreed to the selected provider processing their speech and text. Sarvam uses recorded answers and Sarvam AI speech recognition and optional contextual interpretation. Explicitly confirm the recipient has already received and accepted the recording notice before placing this call; it will not be repeated in the greeting. No keypad required. Telephony and AI usage may be charged.'))return;
     busy=true;updateAvailability();
@@ -324,7 +324,7 @@ function scriptedPhonePilotPanel(){
     node('details',{class:'card tools'},[node('summary',{text:'Test tools · verify last call, Sarvam check, listen to answer'}),
      div('row',verifyResult,sarvamProbe,listen),verifiedReport,sarvamReport,listenReport]));
   refresh().catch(()=>{status.textContent='Pilot status requires a current MFA Super Admin session.'});
-  return card;
+  return div('stack',behaviorInternalTestPanel(),card);
 }
 function dashboard(){
  root.replaceChildren();

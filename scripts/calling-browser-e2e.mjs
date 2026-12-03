@@ -488,7 +488,7 @@ try{
  await adminPage.getByRole('link',{name:'Calling Setup'}).click();
  await adminPage.getByRole('heading',{name:'Client calling activation',exact:true}).waitFor();
  await adminPage.getByText('Internal test and platform settings',{exact:true}).click();
- assert.ok(await adminPage.getByRole('button',{name:'Call the verified internal number once'}).isDisabled());
+ assert.ok(await adminPage.getByRole('button',{name:'Call legacy fixed-question test number once'}).isDisabled());
  assert.equal(await adminPage.getByRole('combobox',{name:'Recorded prompt language'}).inputValue(),'hi');
  await adminPage.getByRole('combobox',{name:'Recorded prompt language'}).selectOption('en');
  await adminPage.getByRole('link',{name:'Company details'}).click();

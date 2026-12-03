@@ -11,6 +11,17 @@ test('custom behavior UI is wired into Super Admin client editor, version API an
  for(const title of ['Custom business category','Calling purpose','Behavior mode','Answer type','Ask only when earlier field','Answer matches','Voice speaking speed','Public speech recognition terms','Reviewed answer aliases','FAQ recognition mode','FAQ context topic','Context-only follow-up questions','Import property FAQ draft','Calling readiness and capacity','Provider and wallet evidence','Rehearse saved custom version','Use this historical draft as a new version'])assert.ok(js.includes(title),title);
  assert.match(js,/\/v1\/human\/ai-behaviors/);
  assert.ok(js.includes('groundedRepliesVersion:1'));
+ assert.ok(js.includes('function behaviorInternalTestPanel()'));
+ assert.ok(js.includes('/v1/human/ai-behavior-jobs/internal-test'));
+ assert.ok(js.includes('Legacy fixed-question internal test (uploaded MP3)'));
+ assert.ok(js.includes('Authorize and queue one real Custom AI call'));
+ assert.ok(js.includes('Plivo + Sarvam budget estimate'));
+ assert.ok(js.includes('Plivo account acceptance is not independently verified yet'));
+ assert.ok(js.includes('I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_LIVE_AI_SPEECH_PROCESSING_AND_TRANSCRIPT_RETENTION'));
+ assert.ok(js.includes('Raw call audio is not saved by this real-time test'));
+ assert.ok(js.includes('Submit one-time test consent'));
+ assert.ok(js.includes('Latest internal test outcome'));
+ assert.ok(js.includes('A new test requires a fresh one-time consent'));
  assert.ok(js.includes('Import Multi-Industry AI draft'));
  assert.ok(js.includes('Import as Custom AI draft'));
  assert.ok(js.includes('/import-industry'));

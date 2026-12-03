@@ -18,6 +18,7 @@ const SESSION='synthetic-browser-session-only';
 const TEST_EMAIL='sandbox-operator@example.invalid';
 const TEST_PASSWORD='FictionalBrowserTestPassword2026!';
 let invalidRequests=0;
+const invalidPaths=[];
 const respond=(res,code,body,type='application/json',extra={})=>{
   res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store',...extra});
   res.end(typeof body==='string'?body:JSON.stringify(body));
@@ -85,6 +86,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&path==='/v1/human/tenants')
       return respond(res,200,{tenants:[]});
     if(req.method==='GET'&&path==='/v1/human/scripted-phone-pilot')return respond(res,200,{configured:false});
+    if(req.method==='GET'&&path==='/v1/human/ai-behavior-jobs/internal-test')return respond(res,200,{state:'configuration_missing',configuredNumberLast4:null});
     if(req.method==='POST'&&path==='/v1/human/voice-preview'){
       if(req.headers.origin!=='http://127.0.0.1:'+server.address().port)
         return respond(res,403,{error:'origin required'});
@@ -121,10 +123,10 @@ const server=http.createServer(async(req,res)=>{
           notice:'Saved into local fictional fixture; no call placed'});
       }
     }
-    invalidRequests++;
+    invalidRequests++;invalidPaths.push(req.method+' '+path);
     return respond(res,404,{error:'not found'});
-  }catch{
-    invalidRequests++;
+  }catch(error){
+    invalidRequests++;invalidPaths.push(req.method+' '+new URL(req.url,'http://127.0.0.1').pathname+' '+String(error?.message||'fixture error'));
     return respond(res,400,{error:'synthetic fixture rejected request'});
   }
 });
@@ -161,7 +163,8 @@ try{
     await page.getByText('Dispatch pause status unavailable. Current Super Admin MFA required.',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Pause new campaign calls',exact:true}).isDisabled(),true);
     await page.getByText('Internal test and platform settings',{exact:true}).click();
-    await page.getByRole('heading',{name:'Internal phone test'}).waitFor();
+    await page.getByRole('heading',{name:'New Custom AI · real-time internal test',exact:true}).waitFor();
+    await page.getByRole('heading',{name:'Legacy fixed-question internal test (uploaded MP3)',exact:true}).waitFor();
     await page.getByText('Advanced diagnostics · Plivo go-live readiness',{exact:true}).click();
     await page.getByRole('heading',{name:'Plivo Go-Live Readiness'}).waitFor();
     await page.getByText('Not yet production-ready. Plivo KYC alone is not the remaining step.').waitFor();
@@ -223,7 +226,7 @@ try{
     console.log(viewport.name+': authenticated browser E2E + signout + sidebar PASS');
   }
   // Missing favicon requests are harmless and never reach remote services.
-  assert.ok(invalidRequests<=3,'unexpected fixture requests');
+  assert.ok(invalidRequests<=3,'unexpected fixture requests ('+invalidRequests+'): '+invalidPaths.join(' | '));
   console.log('Browser E2E PASS: 3 responsive viewports, no real calls/DB/customer data/vendor network');
 }finally{
   await browser?.close();

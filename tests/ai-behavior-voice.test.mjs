@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import {fixture,tid,at,now,admin,client,lead,configureScriptedCampaign} from './helpers/calling-fixture.mjs';
 import {createHmac,randomUUID} from 'node:crypto';
 import {handleBehaviorCallJobs} from '../src/ai-behavior-jobs-routes.mjs';
-import {behaviorDispatchReadiness,fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
+import {handleFirstPartyConsentAdmin} from '../src/first-party-consent-admin.mjs';
+import {behaviorDispatchConfig,behaviorDispatchReadiness,fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
 import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE,prioritizeBehaviorRecovery} from '../src/ai-behavior-queue.mjs';
 import {handleScriptedPhoneCallback,finishCampaignOptOut} from '../src/scripted-phone-pilot.mjs';
 import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
-import {behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorCommunicationType} from '../src/ai-behavior-jobs-common.mjs';
+import {behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorCommunicationType,currentBehaviorPack,behaviorReviewDigest} from '../src/ai-behavior-jobs-common.mjs';
+import {currentIndustryDispatchAuthorizer} from '../src/industry-dispatch-authority.mjs';
 import {approvedCampaignPhone} from '../src/scripted-phone-pilot.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
 import {handleAiBehaviorVoiceRequest,readApprovedBehaviorPack,readPinnedBehaviorPrompt} from '../src/ai-behavior-voice-routes.mjs';
@@ -91,6 +93,7 @@ test('AI Behavior uses 080 for service follow-ups, 1600 for BFSI notices and 140
   assert.equal(service.serviceCallerSeries,'080');
   assert.equal(behaviorCommunicationType(f.env,'school_admission'),'service');
   assert.equal(behaviorCommunicationType(f.env,'property_information'),'service');
+  assert.equal(behaviorCommunicationType(f.env,'internal_ai_test'),'service');
   assert.equal(behaviorCommunicationType(f.env,'banking_service_notice'),'bfsi_service');
   const bfsi=await approvedCampaignPhone(f.env,{communicationType:behaviorCommunicationType(f.env,'banking_service_notice')});
   assert.equal(bfsi.caller,'+911600123456');
@@ -547,6 +550,131 @@ async function approvedLivePack(f,recognitionKeyterms=undefined,customConfig=liv
  }
  return {v,pack:await readApprovedBehaviorPack(f.env,{tenantId:tid,agentId:v.id,revision:v.revision})};
 }
+
+test('Super Admin internal Custom AI test requires one-time owner consent and a reviewed real-time grounded pack before one funded release',async()=>{
+ const f=fixture();
+ try{
+  setupCallFixture(f);
+  f.c.db.prepare("UPDATE tenants SET display_name='AR3D Internal' WHERE id=?").run(tid);
+  Object.assign(f.env,{
+   AR3D_SCRIPTED_PILOT_TENANT_ID:tid,AR3D_SCRIPTED_PILOT_LEAD_ID:lead,
+   AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER:'+919000000001',
+   SARVAM_CONVERSATION_API_KEY:'synthetic-dedicated-conversation-key',
+   AR3D_SEMANTIC_FUNDING_APPROVAL_REFERENCE:'Synthetic approval for one internal AI test',
+   AR3D_SEMANTIC_DAILY_MAX:'10',
+   AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL:new Date(now+86400000).toISOString(),
+   AR3D_SARVAM_BUDGET_PULSE_MICROS:'3100000'
+  });
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_NUMBER;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_SERIES;
+  delete f.env.AR3D_PLIVO_SERVICE_CALLER_APPROVAL_REFERENCE;
+  const leadRow=f.r.db.prepare('SELECT updated_at FROM leads WHERE tenant_id=? AND id=?').get(tid,lead);
+  f.c.db.prepare("UPDATE scripted_phone_pilots SET lead_id=?,lead_updated_at=?,destination=?,caller=?,provider_account_id=? WHERE id='synthetic-completed-pilot'")
+   .run(lead,leadRow.updated_at,'+919000000001',f.env.AR3D_PLIVO_CALLER_NUMBER,f.env.PLIVO_AUTH_ID);
+  const naturalConfig={...liveConfig,mode:'conversational',language:'hi',questions:[],
+   greeting:'नमस्ते, मैं AR3D की AI सहायक हूँ।',information:'मैं आपके सवालों का जवाब दूँगी।',
+   faq:[{question:'शोरूम कहाँ है?',answer:'शोरूम 10 मार्केट रोड पर है।',retrievalVersion:3}],
+   closing:'धन्यवाद।',
+   voice:{...liveConfig.voice,consentCompany:'AR3D Internal',semanticVersion:1,groundedRepliesVersion:1}};
+  const {v,pack}=await approvedLivePack(f,undefined,naturalConfig);
+  const path='/v1/human/ai-behavior-jobs/internal-test';
+  const internal=(method='GET',payload,time=now)=>handleBehaviorCallJobs(req(path,method,payload),f.env,admin,{now:time});
+  const denied=await handleBehaviorCallJobs(req(path),f.env,client,{now});
+  assert.equal(denied.status,403);
+  const initial=await expect(await internal(),200);
+  assert.equal(initial.state,'ready');
+  assert.equal(initial.numberLast4,'0001');
+  assert.equal(initial.readiness.carrierReady,true,JSON.stringify(initial.readiness));
+  assert.equal(initial.readiness.semanticFundingConfigured,true);
+  assert.equal(initial.versions.length,1);
+  assert.equal(initial.versions[0].id,v.id);
+  assert.equal(initial.versions[0].naturalReady,true);
+  assert.equal(initial.versions[0].fundingReady,true);
+  assert.equal(initial.consent.status,'missing');
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_call_jobs').get().n,0);
+  f.c.db.prepare("INSERT INTO tenants(id,slug,display_name,plan_code,storage_mode,status,created_at,updated_at) VALUES(?, 'other','Other client','starter','shared','active',?,?)").run(other,at,at);
+  const foreignConsent=await internal('POST',{tenantId:other,action:'consent',
+   confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_LIVE_AI_SPEECH_PROCESSING_AND_TRANSCRIPT_RETENTION'});
+  assert.equal(foreignConsent.status,409);
+  assert.equal((await foreignConsent.json()).error,'internal_test_tenant_mismatch');
+
+  const consent=await expect(await internal('POST',{tenantId:tid,action:'consent',
+   confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_LIVE_AI_SPEECH_PROCESSING_AND_TRANSCRIPT_RETENTION'}),201);
+  assert.equal(consent.consent.status,'pending');
+  assert.equal(consent.callsStarted,0);
+  const submittedClaim=f.r.db.prepare(`SELECT c.*,l.mobile_e164 AS currentMobile,l.consent_status AS consentStatus,l.dnd_status AS dndStatus,l.enquiry_at AS enquiryAt,
+   EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=c.tenant_id AND o.lead_id=c.lead_id) AS optedOut,
+   EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=c.tenant_id AND (e.lead_id=c.lead_id OR e.mobile_e164=c.destination)) AS erased,
+   EXISTS(SELECT 1 FROM lead_consent_claims n WHERE n.tenant_id=c.tenant_id AND n.lead_id=c.lead_id AND n.id<>c.id
+    AND ((n.purpose_code=c.purpose_code AND n.submitted_at>=c.submitted_at) OR (n.declared_status='no' AND n.submitted_at>=c.submitted_at))) AS superseded
+   FROM lead_consent_claims c JOIN leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id WHERE c.tenant_id=? AND c.id=?`).get(tid,consent.consent.claimId);
+  assert.equal(submittedClaim.declared_status,'yes');
+  assert.equal(submittedClaim.consent_type,'explicit');
+  assert.equal(submittedClaim.purpose_code,'internal_ai_test');
+  assert.equal(submittedClaim.channel,'other');
+  assert.equal(submittedClaim.destination,submittedClaim.currentMobile);
+  assert.notEqual(submittedClaim.consentStatus,'denied');
+  assert.notEqual(submittedClaim.dndStatus,'blocked');
+  assert.equal(submittedClaim.optedOut,0);
+  assert.equal(submittedClaim.erased,0);
+  assert.equal(submittedClaim.superseded,0);
+  const reviewNow=Math.max(now,Date.parse(submittedClaim.captured_at)+1000);
+  assert.ok(Date.parse(submittedClaim.captured_at)>0&&Date.parse(submittedClaim.captured_at)<=reviewNow);
+  assert.ok(Date.parse(submittedClaim.expires_at)>reviewNow);
+  assert.equal(f.r.db.prepare('SELECT review_status FROM lead_consent_claims WHERE id=?').get(consent.consent.claimId).review_status,'pending');
+  const approval=await handleFirstPartyConsentAdmin(req('/v1/human/consent-claims/'+consent.consent.claimId+'/review','POST',
+   {tenantId:tid,decision:'approve',reason:''}),f.env,admin,{now:reviewNow});
+  assert.equal(approval.status,200,await approval.clone().text());
+  const approved=await expect(await internal('GET',undefined,reviewNow),200);
+  assert.equal(approved.consent.status,'approved');
+
+  const prepared=await expect(await internal('POST',{tenantId:tid,action:'prepare',agentId:v.id,revision:v.revision,
+   configDigest:v.digest,manifestDigest:pack.manifestSha256,confirm:'PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST'},reviewNow),201);
+  assert.equal(prepared.state,'reviewed');
+  assert.equal(prepared.callsStarted,0);
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
+  const job=f.r.db.prepare('SELECT * FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=?').get(tid,prepared.jobId);
+  assert.equal(job.purpose_code,'internal_ai_test');
+  assert.equal(job.caller,'+918000000000');
+  assert.equal(job.max_seconds,90);
+  assert.equal(job.state,'reviewed');
+  assert.equal(await behaviorReviewDigest(job),job.review_sha256,'prepared review digest must remain stable');
+  assert.equal(await currentIndustryDispatchAuthorizer(f.c.wrap,admin,tid,reviewNow),true,'Super Admin MFA must authorize the one-job release');
+  assert.ok(await behaviorDispatchConfig(f.env,{now:reviewNow,purposeCode:'internal_ai_test'}),'service caller and funded dispatch readiness');
+  await currentBehaviorPack(f.env,job,{latest:true});
+
+  const startNow=reviewNow+60000;
+  const started=await expect(await internal('POST',{tenantId:tid,action:'start',jobIds:[prepared.jobId],confirmDialing:true},startNow),202);
+  assert.equal(started.authorized,1);
+  assert.equal(started.callsStarted,0);
+  assert.equal(f.r.db.prepare('SELECT state FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=?').get(tid,prepared.jobId).state,'authorized');
+  assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
+
+  const funded=await fundBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:startNow+2000});
+  assert.equal(funded.state,'funded');
+  const dispatched=await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:startNow+3000,
+   fetcher:async()=>Response.json({request_uuid:requestUuid},{status:202})});
+  assert.equal(dispatched.state,'submitted');
+  const submitted=jobRow(f,prepared.jobId);
+  const session=f.c.db.prepare('SELECT * FROM scripted_phone_pilots WHERE job_id=?').get(prepared.jobId);
+  assert.equal(session.phase,'requested');
+  assert.equal(JSON.parse(session.survey_json).phoneMeta.streamState,'ready');
+  const answer=await handleScriptedPhoneCallback(signed(f,submitted,'answer'),f.env,{now:startNow+4000});
+  const answerXml=await answer.text();
+  assert.ok(answerXml.includes('behavior-audio/system_consent.wav'));
+  assert.equal(answerXml.includes('opening.mp3'),false);
+  const consentCall=await handleScriptedPhoneCallback(signed(f,submitted,'behavior-consent',{Digits:'1'}),f.env,{now:startNow+5000});
+  const consentXml=await consentCall.text();
+  assert.match(consentXml,/<Stream bidirectional="true"/);
+  assert.doesNotMatch(consentXml,/<Record/);
+
+  const normalRelease=await handleBehaviorCallJobs(req('/v1/human/ai-behavior-jobs','POST',{
+   tenantId:tid,action:'start',jobIds:[prepared.jobId],confirmDialing:true
+  }),f.env,admin,{now:startNow+1000});
+  assert.equal(normalRelease.status,403);
+ }finally{f.close()}
+});
+
 async function liveFixture(f,recognitionKeyterms=undefined,{maxSeconds=90,customConfig=liveConfig,fetcherOverride=null}={}){
  setupCallFixture(f);const {v,pack}=await approvedLivePack(f,recognitionKeyterms,customConfig);
  const selected=await expect(await jobReq(f,{action:'pack',agentId:v.id,revision:v.revision}),200);
