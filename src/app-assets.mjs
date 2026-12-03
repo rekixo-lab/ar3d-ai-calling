@@ -2794,8 +2794,9 @@ function unifiedCallResultsPanel(tenantId,content,role){
   }catch(error){asError(error)}finally{exportBtn.disabled=!total}
  }
  card.append(div('formrow',lab('Category',category),lab('Outcome',outcome)),
-  div('formrow',lab('From date',from),lab('To date',to),lab('Customer name',search),refreshBtn),
-  div('formrow',exportBtn),status,output,div('formrow',previous,next));
+  div('formrow',lab('From date',from),lab('To date',to),lab('Customer name',search),refreshBtn));
+ if(role==='client_admin'||role==='super_admin')card.append(div('formrow',exportBtn));
+ card.append(status,output,div('formrow',previous,next));
  content.append(card);
  content.addEventListener('workspace-tab-shown',()=>load().catch(asError));
  if(!content.hidden)load().catch(asError);
