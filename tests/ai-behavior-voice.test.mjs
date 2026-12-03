@@ -8,7 +8,8 @@ import {behaviorDispatchReadiness,fundBehaviorJob,dispatchBehaviorJob,recoverBeh
 import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE,prioritizeBehaviorRecovery} from '../src/ai-behavior-queue.mjs';
 import {handleScriptedPhoneCallback,finishCampaignOptOut} from '../src/scripted-phone-pilot.mjs';
 import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
-import {behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorCommunicationType} from '../src/ai-behavior-jobs-common.mjs';
+import {behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorCommunicationType,currentBehaviorPack,behaviorReviewDigest} from '../src/ai-behavior-jobs-common.mjs';
+import {currentIndustryDispatchAuthorizer} from '../src/industry-dispatch-authority.mjs';
 import {approvedCampaignPhone} from '../src/scripted-phone-pilot.mjs';
 import {handleAiBehaviorRequest} from '../src/ai-behavior-routes.mjs';
 import {handleAiBehaviorVoiceRequest,readApprovedBehaviorPack,readPinnedBehaviorPrompt} from '../src/ai-behavior-voice-routes.mjs';
@@ -636,6 +637,10 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   assert.equal(job.caller,'+918000000000');
   assert.equal(job.max_seconds,90);
   assert.equal(job.state,'reviewed');
+  assert.equal(await behaviorReviewDigest(job),job.review_sha256,'prepared review digest must remain stable');
+  assert.equal(await currentIndustryDispatchAuthorizer(f.c.wrap,admin,tid,reviewNow),true,'Super Admin MFA must authorize the one-job release');
+  assert.ok(await behaviorDispatchConfig(f.env,{now:reviewNow,purposeCode:'internal_ai_test'}),'service caller and funded dispatch readiness');
+  await currentBehaviorPack(f.env,job,{latest:true});
 
   const started=await expect(await internal('POST',{tenantId:tid,action:'start',jobIds:[prepared.jobId],confirmDialing:true},reviewNow),202);
   assert.equal(started.authorized,1);
