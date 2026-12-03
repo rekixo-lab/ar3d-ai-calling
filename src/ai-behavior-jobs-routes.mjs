@@ -107,6 +107,7 @@ async function submitInternalTestConsent(env,user,tenantId,d,now){
  if(scope.consentStatus==='pending')return reply({consent:{status:'pending',claimId:scope.claim.id,expiresAt:scope.claim.expiresAt},callsStarted:0,replayed:true});
  const id=crypto.randomUUID(),at=new Date(now).toISOString(),expiresAt=new Date(now+86400000).toISOString(),
   evidenceReference='internal-ai-test-owner:'+id,sourceReference='AR3D internal test recipient confirmation';
+ if(!await currentSuperAdminMfa(env.CONTROL_DB,user,now))return err('forbidden',403);
  await env.CRM_DB.batch([
   env.CRM_DB.prepare("INSERT INTO lead_consent_claims(tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,expires_at,source_name,source_reference,submitted_by,submitted_at,review_status) VALUES(?,?,?,?,'yes','explicit',?,'other',?,?,?,?,?,?,?,'pending')")
    .bind(tenantId,id,scope.leadId,scope.destination,INTERNAL_TEST_PURPOSE,evidenceReference,at,expiresAt,'AR3D Internal Test',sourceReference,user.id,at),
