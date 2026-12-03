@@ -1,5 +1,7 @@
 name: AR3D AI Calling - production readiness and recovery acceptance
 on:
+  schedule:
+    - cron: '23 */6 * * *'
   workflow_dispatch:
     inputs:
       backup_and_restore:

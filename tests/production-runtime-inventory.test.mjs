@@ -72,3 +72,22 @@ test('active issuer shard metadata distinguishes missing, invalid and intentiona
   assert.ok(!renderRuntimeInventory(rows).includes('UNKNOWN_PRIVATE_SELECTOR'));
  }
 });
+
+
+test('production inventory explicitly detects the separate Sarvam Conversation key and semantic funding controls',()=>{
+ const now=Date.parse('2026-01-01T00:00:00Z');
+ const values=[
+  {name:'SARVAM_CONVERSATION_API_KEY',type:'secret_text'},
+  {name:'AR3D_SEMANTIC_FUNDING_APPROVAL_REFERENCE',type:'plain_text',text:'AR3D-INTERNAL-SEMANTIC-TEST-2026'},
+  {name:'AR3D_SEMANTIC_DAILY_MAX',type:'plain_text',text:'10'},
+  {name:'AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL',type:'plain_text',text:'2026-01-02T00:00:00Z'}
+ ];
+ const rows=inspectRuntimeBindings(values,credentials,now);
+ const status=Object.fromEntries(rows.map(x=>[x.name,x.status]));
+ assert.equal(status.SARVAM_CONVERSATION_API_KEY,'secret present; value unverified');
+ assert.equal(status.AR3D_SEMANTIC_FUNDING_APPROVAL_REFERENCE,'present; value unverified');
+ assert.equal(status.AR3D_SEMANTIC_DAILY_MAX,'present; value unverified');
+ assert.equal(status.AR3D_SEMANTIC_FUNDING_APPROVAL_UNTIL,'future expiry; approval unverified');
+ const missing=inspectRuntimeBindings([],credentials,now);
+ assert.equal(missing.find(x=>x.name==='SARVAM_CONVERSATION_API_KEY').status,'missing');
+});

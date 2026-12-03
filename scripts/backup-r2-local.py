@@ -13,6 +13,21 @@ SOURCE = "callingr2:ar3d-calling-recordings"
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class SnapshotFailure(RuntimeError):
+    """A provider/tool failure with a safe, non-sensitive diagnostic code."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def run_stage(run, code, command, **kwargs):
+    try:
+        return run(command, **kwargs)
+    except (OSError, subprocess.SubprocessError):
+        raise SnapshotFailure(code) from None
+
+
 def archive_tag(objects, key):
     """Authenticate membership and bytes even for an empty snapshot."""
     tag = hmac.new(key, b"AR3D R2 archive manifest v1", hashlib.sha256)
@@ -56,8 +71,8 @@ def snapshot(directory, key_file, restore_from=None, run=subprocess.run):
     # rclone's crypt backend handles content and filename encryption. The source
     # account uses a bucket-scoped read-only token in the operator's rclone config.
     password = hmac.new(key, b"AR3D Calling R2 crypt v1", hashlib.sha256).hexdigest()
-    secret = run(["rclone", "obscure", "-"], input=password, text=True,
-                 capture_output=True, check=True).stdout.strip()
+    secret = run_stage(run, "rclone_obscure_failed", ["rclone", "obscure", "-"],
+                       input=password, text=True, capture_output=True, check=True).stdout.strip()
     dest = directory / (("restored-" if restore_from else "r2-") + uuid.uuid4().hex)
     with tempfile.TemporaryDirectory(dir=directory, prefix=".calling-r2-") as staging:
         bundle = Path(staging) / "bundle"
@@ -70,9 +85,16 @@ def snapshot(directory, key_file, restore_from=None, run=subprocess.run):
                    RCLONE_CONFIG_CALLINGVAULT_FILENAME_ENCRYPTION="standard",
                    RCLONE_CONFIG_CALLINGVAULT_DIRECTORY_NAME_ENCRYPTION="true")
         source, target = ("callingvault:", str(objects)) if restore_from else (SOURCE, "callingvault:")
-        for command in (["copy", "--metadata"], ["check", "--download"]):
-            run(["rclone", *command, source, target], env=env,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        stages = (
+            ("rclone_restore_copy_failed", ["copy", "--metadata"]),
+            ("rclone_restore_check_failed", ["check", "--download"]),
+        ) if restore_from else (
+            ("rclone_copy_failed", ["copy", "--metadata"]),
+            ("rclone_check_failed", ["check", "--download"]),
+        )
+        for code, command in stages:
+            run_stage(run, code, ["rclone", *command, source, target], env=env,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
         if restore_from:
             objects.rename(dest)
         else:
@@ -91,5 +113,7 @@ if __name__ == "__main__":
         parser.exit(1, "Install rclone and configure the bucket-read-only callingr2 remote.\n")
     try:
         print("Verified local result", snapshot(args.private_directory, args.private_key_file, args.restore_from))
+    except SnapshotFailure as error:
+        parser.exit(1, f"Snapshot failed (safe code: {error.code}). Check private storage and rclone access.\n")
     except (OSError, ValueError, subprocess.SubprocessError):
-        parser.exit(1, "Snapshot failed. Check private storage, source access, and rclone configuration.\n")
+        parser.exit(1, "Snapshot failed (safe code: snapshot_validation_failed). Check private storage and rclone access.\n")
