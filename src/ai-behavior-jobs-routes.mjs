@@ -33,6 +33,7 @@ const INTERNAL_TEST_PREPARE_CONFIRM='PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST';
 async function internalTestScope(env,tenantId,now){
  const leadId=env.AR3D_SCRIPTED_PILOT_LEAD_ID,destination=env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER;
  if(!uuid(tenantId)||!uuid(leadId)||!phone(destination))return {state:'configuration_missing'};
+ if(tenantId!==env.AR3D_SCRIPTED_PILOT_TENANT_ID)return {state:'internal_test_tenant_mismatch'};
  const tenant=await env.CONTROL_DB.prepare("SELECT id,display_name,status,storage_mode FROM tenants WHERE id=? AND status='active' AND storage_mode='shared'").bind(tenantId).first();
  if(!tenant)return {state:'internal_tenant_unavailable'};
  const db=env.CRM_DB,lead=await db.prepare("SELECT id,name,mobile_e164,updated_at,consent_status,dnd_status FROM leads WHERE tenant_id=? AND id=?").bind(tenantId,leadId).first();
