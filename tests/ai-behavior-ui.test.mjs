@@ -15,6 +15,8 @@ test('custom behavior UI is wired into Super Admin client editor, version API an
  assert.ok(js.includes('/v1/human/ai-behavior-jobs/internal-test'));
  assert.ok(js.includes('Legacy fixed-question internal test (uploaded MP3)'));
  assert.ok(js.includes('Authorize and queue one real Custom AI call'));
+ assert.ok(js.includes('Plivo + Sarvam budget estimate'));
+ assert.ok(js.includes('Plivo account acceptance is not independently verified yet'));
  assert.ok(js.includes('I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_AI_PROCESSING_AND_RECORDING'));
  assert.ok(js.includes('Import Multi-Industry AI draft'));
  assert.ok(js.includes('Import as Custom AI draft'));
