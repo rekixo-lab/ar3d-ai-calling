@@ -4,7 +4,7 @@ import {fixture,tid,at,now,admin,client,lead,configureScriptedCampaign} from './
 import {createHmac,randomUUID} from 'node:crypto';
 import {handleBehaviorCallJobs} from '../src/ai-behavior-jobs-routes.mjs';
 import {handleFirstPartyConsentAdmin} from '../src/first-party-consent-admin.mjs';
-import {behaviorDispatchReadiness,fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
+import {behaviorDispatchConfig,behaviorDispatchReadiness,fundBehaviorJob,dispatchBehaviorJob,recoverBehaviorJob,runBehaviorCallTick} from '../src/ai-behavior-dispatch.mjs';
 import {enqueueBehaviorTick,handleBehaviorQueue,BEHAVIOR_TICK_QUEUE,prioritizeBehaviorRecovery} from '../src/ai-behavior-queue.mjs';
 import {handleScriptedPhoneCallback,finishCampaignOptOut} from '../src/scripted-phone-pilot.mjs';
 import {handleBehaviorStreamUpgrade} from '../src/ai-behavior-stream-host.mjs';
