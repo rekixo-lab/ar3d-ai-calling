@@ -591,6 +591,10 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   assert.equal(initial.versions[0].fundingReady,true);
   assert.equal(initial.consent.status,'missing');
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_call_jobs').get().n,0);
+  const foreignConsent=await internal('POST',{tenantId:other,action:'consent',
+   confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_AI_PROCESSING_AND_RECORDING'});
+  assert.equal(foreignConsent.status,409);
+  assert.equal((await foreignConsent.json()).error,'internal_test_tenant_mismatch');
 
   const consent=await expect(await internal('POST',{tenantId:tid,action:'consent',
    confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_AI_PROCESSING_AND_RECORDING'}),201);
