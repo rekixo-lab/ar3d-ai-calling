@@ -296,9 +296,10 @@ function behaviorInternalTestPanel(){
   }else{
    consentArea.append(node('label',{class:'row'},[consentCheck,node('span',{text:'I own or control this number and explicitly agree to one AI test call, live Sarvam speech processing, call recording and saving the test result in AR3D CRM. I can decline or end the call at any time.'})]),consentSubmit);
   }
+  const priorVersion=version.value;
   const options=(snapshot.versions||[]).map(v=>node('option',{value:v.id,text:v.name+' · '+v.category+' · r'+v.revision+' · real-time'}));
   version.replaceChildren(node('option',{value:'',text:options.length?'Choose an approved live conversational agent':'No approved Live conversational agent available'}),...options);
-  if(version.value&&!snapshot.versions.some(v=>v.id===version.value))version.value='';
+  version.value=snapshot.versions.some(v=>v.id===priorVersion)?priorVersion:'';
   const selected=snapshot.versions.find(v=>v.id===version.value);
   versionArea.append(lab('Approved real-time Custom AI',version));
   if(selected)versionArea.append(node('p',{class:selected.naturalReady&&selected.fundingReady?'muted':'note',
