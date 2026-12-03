@@ -219,13 +219,13 @@ function behaviorInternalTestPanel(){
  const status=node('p',{class:'note',role:'status',text:'Loading the AR3D Internal test device and approved real-time agents…'});
  const readiness=div('stack'),consentArea=div('stack'),versionArea=div('stack'),jobArea=div('stack');
  const version=node('select',{class:'field','aria-label':'Approved real-time conversational AI'});
- const consentCheck=node('input',{type:'checkbox','aria-label':'I own this test number and agree to one recorded live AI test call'});
+ const consentCheck=node('input',{type:'checkbox','aria-label':'I own this test number and agree to one live AI test call'});
  let snapshot=null,busy=false;
  const refresh=btn('Refresh internal Custom AI test status',()=>work(load),true);
  const consentSubmit=btn('Record one-time test consent',()=>work(async()=>{
-  if(!snapshot?.tenantId||!consentCheck.checked)throw Error('Confirm that you own or control this test number and agree to this one-time recorded AI test.');
-  if(!confirm('Record your explicit one-time consent for a single internal AI call to number ending '+snapshot.numberLast4+'? Live speech will be processed by Sarvam AI and the call result will be stored in AR3D CRM. This does not place a call.'))return;
-  await api(endpoint,'POST',{tenantId:snapshot.tenantId,action:'consent',confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_AI_PROCESSING_AND_RECORDING'});
+  if(!snapshot?.tenantId||!consentCheck.checked)throw Error('Confirm that you own or control this test number and agree to this one-time live AI test.');
+  if(!confirm('Record your explicit one-time consent for a single live AI call to number ending '+snapshot.numberLast4+'? Your speech will be streamed to Sarvam AI; recognized answers and the call result will be stored in AR3D CRM. Raw call audio is not saved by this real-time test. This does not place a call.'))return;
+  await api(endpoint,'POST',{tenantId:snapshot.tenantId,action:'consent',confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_LIVE_AI_SPEECH_PROCESSING_AND_TRANSCRIPT_RETENTION'});
   consentCheck.checked=false;await load();
  }),true);
  const consentApprove=btn('Approve my one-time internal test consent',()=>work(async()=>{
@@ -244,7 +244,7 @@ function behaviorInternalTestPanel(){
  }),true);
  const start=btn('Authorize and queue one real Custom AI call',()=>work(async()=>{
   const job=currentJob();if(!job||job.state!=='reviewed')throw Error('Prepare one test job first and refresh its status.');
-  if(!confirm('Authorize exactly ONE real call to your configured internal number ending '+snapshot.numberLast4+' using the new real-time Custom AI? Maximum call time: 90 seconds. The existing funded dispatch queue will reserve the AR3D Internal wallet and submit it after final checks. Plivo and Sarvam charges may apply. Live speech is processed by Sarvam AI and the consented result is saved in CRM. No bulk calls will run.'))return;
+  if(!confirm('Authorize exactly ONE real call to your configured internal number ending '+snapshot.numberLast4+' using the new real-time Custom AI? Maximum call time: 90 seconds. The existing funded dispatch queue will reserve the AR3D Internal wallet and submit it after final checks. Plivo and Sarvam charges may apply. Live speech is streamed to Sarvam AI; recognized answers and the consented call result are saved in CRM. Raw call audio is not saved by this real-time test. No bulk calls will run.'))return;
   await api(endpoint,'POST',{tenantId:snapshot.tenantId,action:'start',jobIds:[job.id],confirmDialing:true});
   await load();
  }),true);
@@ -296,7 +296,7 @@ function behaviorInternalTestPanel(){
   }else if(job){
    consentArea.append(node('p',{class:'note',text:'The current test job already uses its one-time consent claim. Do not submit another claim while this job is unresolved.'}));
   }else{
-   consentArea.append(node('label',{class:'row'},[consentCheck,node('span',{text:'I own or control this number and explicitly agree to one AI test call, live Sarvam speech processing, call recording and saving the test result in AR3D CRM. I can decline or end the call at any time.'})]),consentSubmit);
+   consentArea.append(node('label',{class:'row'},[consentCheck,node('span',{text:'I own or control this number and explicitly agree to one AI test call, live speech processing by Sarvam AI, and retention of recognized answers and the call result in AR3D CRM. Raw call audio is not saved by this real-time test. I can decline or end the call at any time.'})]),consentSubmit);
   }
   const priorVersion=version.value;
   const options=(snapshot.versions||[]).map(v=>node('option',{value:v.id,text:v.name+' · '+v.category+' · r'+v.revision+' · real-time'}));
