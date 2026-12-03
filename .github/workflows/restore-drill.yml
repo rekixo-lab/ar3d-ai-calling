@@ -90,9 +90,13 @@ jobs:
           export RCLONE_CONFIG_BACKUPVAULT_REGION=auto
           export RCLONE_CONFIG_BACKUPVAULT_ENV_AUTH=false
           REMOTE="backupvault:$AR3D_BACKUP_R2_BUCKET/ar3d-ai-calling"
-          LATEST="$(rclone lsf "$REMOTE" --dirs-only --log-level ERROR | sed 's:/*$::' | grep -E '^20[0-9]{6}T[0-9]{6}Z$' | sort | tail -n 1 || true)"
+          if ! STAMPS="$(rclone lsf "$REMOTE/completed" --files-only --max-depth 1 --log-level ERROR)"; then
+            echo "::error::Unable to list verified backup markers in the private vault."
+            exit 1
+          fi
+          LATEST="$(awk '/^20[0-9]{6}T[0-9]{6}Z$/' <<< "$STAMPS" | sort | tail -n 1)"
           if [ -z "$LATEST" ]; then
-            echo "::error::No timestamped encrypted production backup exists in the private vault."
+            echo "::error::No completed and verified production backup was found."
             exit 1
           fi
           STAMP_EPOCH="$(date -u -d "${LATEST:0:8} ${LATEST:9:2}:${LATEST:11:2}:${LATEST:13:2} UTC" +%s)"
@@ -102,6 +106,8 @@ jobs:
             exit 1
           fi
           rclone copy "$REMOTE/$LATEST" "$WORK_DIR/latest" --checkers 4 --transfers 4 --log-level ERROR
+          rclone copyto "$REMOTE/completed/$LATEST" "$WORK_DIR/completed.hmac" --log-level ERROR
+          cmp -s "$WORK_DIR/completed.hmac" "$WORK_DIR/latest/backup-manifest.hmac" || { echo "::error::Completion marker mismatch."; exit 1; }
           node scripts/backup-production.mjs verify-fresh-downloaded "$WORK_DIR/latest" "$KEY_FILE" >/dev/null
           R2_DIR="$(node -e "const m=JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8'));process.stdout.write(m.r2.directory)" "$WORK_DIR/latest/backup-manifest.json")"
           if ! [[ "$R2_DIR" =~ ^r2-[a-f0-9]{32}$ ]]; then
