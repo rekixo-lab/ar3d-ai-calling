@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {configurationInventory,readinessReport,renderReadiness} from '../scripts/production-readiness.mjs';
 const valid={CLOUDFLARE_API_TOKEN:'private-token-DO-NOT-PRINT-123456',CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),AR3D_MAIN_CONTROL_DB_ID:'11111111-1111-4111-8111-111111111111',AR3D_MAIN_CRM_DB_ID:'22222222-2222-4222-8222-222222222222'};
@@ -61,4 +62,14 @@ test('readiness distinguishes public exposure from a partial or inaccessible zon
   const rows=await readinessReport(valid,{inspect:async()=>({modes:{CONTROL_DB:'ready',CRM_DB:'ready'}}),verify:async()=>({verified:[]}),auditRoutes:async()=>audit});
   assert.equal(rows.find(x=>x.name==='Private Worker routes in token-visible zones').status,status);
  }
+});
+
+
+test('read-only production readiness inventory runs on a six-hour schedule without enabling backup restore',()=>{
+ const workflow=readFileSync('.github/workflows/production-readiness.yml','utf8');
+ assert.match(workflow,/schedule:\\s+- cron: '23 \\*\\/6 \\* \\* \\*'/);
+ assert.match(workflow,/backup_and_restore:[\\s\\S]*?default: false/);
+ assert.ok(workflow.includes('Check all setup items without disclosing values or writing production'));
+ assert.ok(workflow.includes('Check exact public production revision without calls or writes'));
+ assert.doesNotMatch(workflow,/plivo calls? enabled|dispatch campaign|d1 execute|wrangler deploy/i);
 });
