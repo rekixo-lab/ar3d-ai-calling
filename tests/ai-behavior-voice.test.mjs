@@ -596,6 +596,24 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
    confirm:'I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_AI_PROCESSING_AND_RECORDING'}),201);
   assert.equal(consent.consent.status,'pending');
   assert.equal(consent.callsStarted,0);
+  const submittedClaim=f.r.db.prepare(`SELECT c.*,l.mobile_e164 AS currentMobile,l.consent_status AS consentStatus,l.dnd_status AS dndStatus,l.enquiry_at AS enquiryAt,
+   EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=c.tenant_id AND o.lead_id=c.lead_id) AS optedOut,
+   EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=c.tenant_id AND (e.lead_id=c.lead_id OR e.mobile_e164=c.destination)) AS erased,
+   EXISTS(SELECT 1 FROM lead_consent_claims n WHERE n.tenant_id=c.tenant_id AND n.lead_id=c.lead_id AND n.id<>c.id
+    AND ((n.purpose_code=c.purpose_code AND n.submitted_at>=c.submitted_at) OR (n.declared_status='no' AND n.submitted_at>=c.submitted_at))) AS superseded
+   FROM lead_consent_claims c JOIN leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id WHERE c.tenant_id=? AND c.id=?`).get(tid,consent.consent.claimId);
+  assert.equal(submittedClaim.declared_status,'yes');
+  assert.equal(submittedClaim.consent_type,'explicit');
+  assert.equal(submittedClaim.purpose_code,'internal_ai_test');
+  assert.equal(submittedClaim.channel,'other');
+  assert.equal(submittedClaim.destination,submittedClaim.currentMobile);
+  assert.notEqual(submittedClaim.consentStatus,'denied');
+  assert.notEqual(submittedClaim.dndStatus,'blocked');
+  assert.equal(submittedClaim.optedOut,0);
+  assert.equal(submittedClaim.erased,0);
+  assert.equal(submittedClaim.superseded,0);
+  assert.ok(Date.parse(submittedClaim.captured_at)>0&&Date.parse(submittedClaim.captured_at)<=now);
+  assert.ok(Date.parse(submittedClaim.expires_at)>now);
   assert.equal(f.r.db.prepare('SELECT review_status FROM lead_consent_claims WHERE id=?').get(consent.consent.claimId).review_status,'pending');
   const approval=await handleFirstPartyConsentAdmin(req('/v1/human/consent-claims/'+consent.consent.claimId+'/review','POST',
    {tenantId:tid,decision:'approve',reason:''}),f.env,admin,{now});
