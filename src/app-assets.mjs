@@ -2712,6 +2712,94 @@ function campaignRunProgress(run,jobs){
  if(rows.some(j=>j.state==='failed'||j.state==='blocked'))return 'Attempts have finished with issues. Open customer answers for the reason.';
  return 'Campaign started. Refresh status to see individual attempts.';
 }
+function unifiedCallResultsPanel(tenantId,content,role){
+ const card=div('card',title('All categories · Calling results','h3'),
+  node('p',{class:'muted',text:'One read-only view of verified and recorded call outcomes across Real Estate, School, Appointment, Finance, Banking, Insurance and Custom AI. Full phone numbers, recordings and transcripts are not shown.'}));
+ const category=node('select',{class:'field','aria-label':'Filter results by category'},[
+  ['all','All categories'],['real_estate','Real Estate'],['school','School'],
+  ['appointment','Appointment'],['finance','Finance'],['banking','Banking'],
+  ['insurance','Insurance'],['custom','Custom AI']
+ ].map(([value,text])=>node('option',{value,text})));
+ const outcome=node('select',{class:'field','aria-label':'Filter results by outcome'},[
+  ['all','All outcomes'],['completed','Completed'],['declined','Declined'],
+  ['needs_review','Needs review'],['ended','Ended'],['opted_out','Opted out'],
+  ['callback_requested','Callback requested'],['transfer_requested','Staff assistance requested'],
+  ['announcement_issued','Announcement issued'],['failed','Failed'],['blocked','Blocked'],
+  ['unknown','Unknown'],['submitted','Submitted'],['queued','Queued']
+ ].map(([value,text])=>node('option',{value,text})));
+ const from=input('allResultsFrom','date');from.required=false;
+ const to=input('allResultsTo','date');to.required=false;
+ const search=input('allResultsSearch','search','Customer name');search.required=false;
+ const output=div('stack'),status=node('p',{class:'muted',role:'status',text:'Loading all-category results…'});
+ let offset=0,fetching=false,hasMore=false,total=0,loadedRows=[];
+ const refreshBtn=btn('Apply filters / Refresh',()=>{offset=0;load().catch(asError)},true);
+ const exportBtn=btn('Export filtered results (Excel CSV)',()=>downloadFiltered(),true);
+ const previous=btn('Previous results',()=>{offset=Math.max(0,offset-50);load().catch(asError)},true);
+ const next=btn('Next results',()=>{offset+=50;load().catch(asError)},true);
+ previous.disabled=true;next.disabled=true;exportBtn.disabled=true;
+ const query=({format}={})=>{
+  const params=new URLSearchParams({tenantId,category:category.value,outcome:outcome.value,offset:String(offset),limit:'50'});
+  if(from.value)params.set('from',from.value);
+  if(to.value)params.set('to',to.value);
+  if(search.value.trim())params.set('q',search.value.trim());
+  if(format)params.set('format',format);
+  return params;
+ };
+ function answerCell(result){
+  const answers=result.answers||[];
+  if(!answers.length&&!result.effects?.length)return '—';
+  const details=node('details',{},[node('summary',{text:answers.length?'View '+answers.length+' answers':'View outcome'})]);
+  if(answers.length)details.append(table(['AI question','Customer answer'],answers.map(a=>[a.question,a.answer])));
+  if(result.effects?.length)details.append(node('p',{class:'muted',text:'Outcome: '+result.effects.join(' · ')}));
+  if(result.partial)details.append(node('p',{class:'note',text:result.partialReviewed?'Partial answers reviewed':'Partial answers — review required'}));
+  return details;
+ }
+ async function load(){
+  if(fetching||!card.isConnected)return;
+  fetching=true;refreshBtn.disabled=true;exportBtn.disabled=true;previous.disabled=true;next.disabled=true;
+  try{
+   const data=await api('/v1/human/calling/all-results?'+query());
+   if(!card.isConnected)return;
+   total=data.total||0;hasMore=!!data.hasMore;loadedRows=data.results||[];
+   const label=(value)=>String(value||'—').replaceAll('_',' ');
+   status.textContent=(total?'Showing '+(offset+1)+'–'+(offset+loadedRows.length)+' of '+total+' results':'No calls match these filters')+
+    (data.capped?' · Latest bounded result window; narrow the date/category filter for older records':'');
+   output.replaceChildren(
+    node('p',{class:'muted',text:data.notice||'Verified call results. No call was started or changed.'}),
+    table(['Customer','Number','Category','AI agent','Outcome','Connected','Billed','Call date (IST)','Answers'],loadedRows.map(r=>[
+     r.name,r.destinationLast4?'••••'+r.destinationLast4:'Unavailable',r.category,r.agentName,
+     label(r.outcome||r.state),Number.isSafeInteger(r.connectedSeconds)?r.connectedSeconds+' sec':'—',
+     Number.isSafeInteger(r.chargedSeconds)?r.chargedSeconds+' sec':'—',r.createdAt?formatIst(r.createdAt):'—',answerCell(r)
+    ]))
+   );
+   previous.disabled=offset===0;next.disabled=!hasMore;
+   exportBtn.disabled=!total;
+  }catch(error){
+   if(card.isConnected){status.textContent='All-category results are unavailable. No calling or CRM data was changed.';output.replaceChildren(node('p',{class:'banner err',role:'alert',text:'Refresh to retry.'}))}
+   throw error;
+  }finally{fetching=false;refreshBtn.disabled=false}
+ }
+ async function downloadFiltered(){
+  if(exportBtn.disabled)return;
+  exportBtn.disabled=true;
+  try{
+   const response=await fetch('/v1/human/calling/all-results?'+query({format:'csv'}),{credentials:'same-origin',headers:{Accept:'text/csv'}});
+   if(!response.ok){let message='Export unavailable';try{message=(await response.json()).error||message}catch{}throw Error(message)}
+   const blob=await response.blob(),href=URL.createObjectURL(blob);
+   const anchor=node('a',{href,download:'ar3d-all-category-call-results.csv'});document.body.append(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(href);
+   const count=response.headers.get('X-AR3D-Export-Count')||'0';
+   const capped=response.headers.get('X-AR3D-Export-Truncated')==='true';
+   notice('Exported '+count+' matching call results to an Excel-compatible CSV file.'+(capped?' Narrow the filters to export older records.':''));
+  }catch(error){asError(error)}finally{exportBtn.disabled=!total}
+ }
+ card.append(div('formrow',lab('Category',category),lab('Outcome',outcome)),
+  div('formrow',lab('From date',from),lab('To date',to),lab('Customer name',search),refreshBtn),
+  div('formrow',exportBtn),status,output,div('formrow',previous,next));
+ content.append(card);
+ content.addEventListener('workspace-tab-shown',()=>load().catch(asError));
+ if(!content.hidden)load().catch(asError);
+}
+
 function campaignResultsPanel(tenantId,content,role){
  const card=div('card',title('Campaign results & customer answers')),output=div('stack');
  const answer=div('answer-sheet');answer.hidden=true;
