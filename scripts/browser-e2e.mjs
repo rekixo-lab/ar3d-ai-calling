@@ -85,6 +85,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&path==='/v1/human/tenants')
       return respond(res,200,{tenants:[]});
     if(req.method==='GET'&&path==='/v1/human/scripted-phone-pilot')return respond(res,200,{configured:false});
+    if(req.method==='GET'&&path==='/v1/human/ai-behavior-jobs/internal-test')return respond(res,200,{state:'configuration_missing',configuredNumberLast4:null});
     if(req.method==='POST'&&path==='/v1/human/voice-preview'){
       if(req.headers.origin!=='http://127.0.0.1:'+server.address().port)
         return respond(res,403,{error:'origin required'});
