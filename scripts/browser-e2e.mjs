@@ -161,7 +161,8 @@ try{
     await page.getByText('Dispatch pause status unavailable. Current Super Admin MFA required.',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Pause new campaign calls',exact:true}).isDisabled(),true);
     await page.getByText('Internal test and platform settings',{exact:true}).click();
-    await page.getByRole('heading',{name:'Internal phone test'}).waitFor();
+    await page.getByRole('heading',{name:'New Custom AI · real-time internal test',exact:true}).waitFor();
+    await page.getByRole('heading',{name:'Legacy fixed-question internal test (uploaded MP3)',exact:true}).waitFor();
     await page.getByText('Advanced diagnostics · Plivo go-live readiness',{exact:true}).click();
     await page.getByRole('heading',{name:'Plivo Go-Live Readiness'}).waitFor();
     await page.getByText('Not yet production-ready. Plivo KYC alone is not the remaining step.').waitFor();
