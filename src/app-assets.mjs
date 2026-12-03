@@ -3469,7 +3469,7 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
       importData=null;requestId=null;columnSelects=null;mapBox.replaceChildren();prepare.open=false;importActions.hidden=true;commitBtn.disabled=true;campaignBtn.disabled=true;previewBox.replaceChildren();
     });
     csvBox.append(inspectBtn,previewBtn);upload.append(csvBox,mapBox,previewBox,importActions);
-    upload.append(node('p',{class:'muted',text:'A CSV/Excel upload never grants call permission by itself. Consent evidence must be reviewed, customer opt-outs are blocked, and the official telecom DND check remains a separate final gate.'}));
+    upload.append(node('p',{class:'muted',text:'A CSV/Excel upload never grants call permission by itself. Consent evidence must be reviewed, customer opt-outs are blocked, and the official telecom DND check remains a separate final gate.'}),node('p',{class:'note',text:'For other business categories, configure the category, questions and answer fields in My AI Agents → Custom AI. The imported contacts then appear in Custom AI Calling for the separate recipient review and funded release. The campaign shortcut above is only the existing Real Estate property-information draft.'}));
   }
   content.append(workflow);
   const search=input('search','search','Name, number or location');search.required=false;
