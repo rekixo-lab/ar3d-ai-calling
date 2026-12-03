@@ -22,6 +22,15 @@ async function create(f,token,template='school_admission_v1'){
  const config=defaultIndustryAgentDraft(template);
  return call(f,token,path,'POST',{tenantId:tid,config});
 }
+test('client CRM upload uses a universal contact template and leaves qualification to the AI conversation',()=>{
+ assert.match(js,/Download Universal CSV template/);
+ assert.match(js,/ar3d-universal-customer-template\.csv/);
+ assert.match(js,/Name,Mobile,Lead Source,Source Reference,Enquiry Date,Consent Declared/);
+ assert.match(js,/AI Agent.s configured questions are intended to discover the customer.s needs during the conversation/);
+ assert.doesNotMatch(js,/Name,Mobile,Location,Budget Min,Budget Max,Requirements,Customer Segment,Plot Size,Visit Date,Lead Source/);
+ assert.match(js,/Prepare the existing Real Estate property-information campaign/);
+ assert.match(js,/Other industry contact uploads remain universal/);
+});
 test('catalog is fixed, safe, and has separate regulated demo-only presets',()=>{
  assert.equal(INDUSTRY_TEMPLATES.length,6);
  assert.ok(INDUSTRY_TEMPLATES.every(x=>!x.callable&&!x.publicationAllowed&&x.status==='draft_only'));

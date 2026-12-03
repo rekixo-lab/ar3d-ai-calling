@@ -226,7 +226,7 @@ try{
  await page.getByRole('heading',{name:'Request Changes'}).locator('..').screenshot({path:'artifacts/script-editor-'+viewport.width+'.png'});
 
  await page.getByRole('link',{name:'Customers / Excel',exact:true}).click();
- await page.getByRole('button',{name:'Download CSV / Excel-compatible template',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Download Universal CSV template',exact:true}).waitFor();
  await page.screenshot({path:'artifacts/calling-customers-'+viewport.width+'.png',fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  const file=page.locator('input[type=file]');await file.setInputFiles({name:'customers.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Mobile,Lead Source,Consent Declared\r\nFictional buyer,9000000001,Website,Unknown\r\n')});
@@ -236,7 +236,7 @@ try{
   buffer:Buffer.from('Name,Mobile,Lead Source,Consent Declared\r\nUploaded buyer,9000000005,Website,Unknown\r\n')});
  await page.getByRole('button',{name:'Validate & Preview',exact:true}).click();
  assert.equal(await page.getByLabel('Campaign name for this file').isVisible(),false);
- await page.getByText('Prepare a calling campaign',{exact:true}).click();
+ await page.getByText('Prepare the existing Real Estate property-information campaign',{exact:true}).click();
  await page.getByLabel('Campaign name for this file').fill('Acceptance '+viewport.width);
  await page.getByRole('button',{name:'Import & prepare campaign'}).click();
  await page.getByText(/Campaign prepared with 1 customers from this file/).waitFor();

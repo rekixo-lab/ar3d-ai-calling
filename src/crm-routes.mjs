@@ -61,12 +61,13 @@ export async function handleCrmRequest(req,env,user){
   if(!path.startsWith('/v1/human/'))return null;
   const importMatch=['/v1/human/import/preview','/v1/human/import/commit','/v1/human/import/columns'].includes(path);
   const leadMatch=path.match(/^\/v1\/human\/leads\/([0-9a-f-]{36})$/i);
+  const leadAiResultsMatch=path.match(/^\/v1\/human\/leads\/([0-9a-f-]{36})\/ai-results$/i);
   const optOutMatch=path.match(/^\/v1\/human\/leads\/([0-9a-f-]{36})\/opt-out$/i);
   // Manual single-customer POST belongs to the authenticated addLead handler in
   // human-routes. Previously this router swallowed it with HTTP 405, so the
   // Client Dashboard's "Add customer" form could never work.
   if(path==='/v1/human/leads'&&method==='POST')return null;
-  if(!importMatch&&!leadMatch&&!optOutMatch&&!['/v1/human/leads','/v1/human/visits','/v1/human/notes'].includes(path))return null;
+  if(!importMatch&&!leadMatch&&!leadAiResultsMatch&&!optOutMatch&&!['/v1/human/leads','/v1/human/visits','/v1/human/notes'].includes(path))return null;
   if(!env.CONTROL_DB)return fail('control database unavailable',503);
   try{
     if(importMatch&&method==='POST'){
@@ -266,6 +267,68 @@ export async function handleCrmRequest(req,env,user){
         WHERE e.tenant_id=? AND e.lead_id=? ORDER BY e.created_at DESC LIMIT 50`)
         .bind(access.tid,optOutMatch[1]).all();
       return json({events:events.results});
+    }
+    if(leadAiResultsMatch&&method==='GET'){
+      const access=await resolve(env,user,u.searchParams.get('tenantId'));
+      if(!access)return fail('forbidden',403);
+      const lead=await access.db.prepare('SELECT id FROM leads WHERE tenant_id=? AND id=?')
+        .bind(access.tid,leadAiResultsMatch[1]).first();
+      if(!lead)return fail('lead not found',404);
+      // The verified, settled custom-call job is already the immutable CRM
+      // result record. Read it here instead of copying arbitrary answers into
+      // fixed Real Estate columns or storing transcripts/audio a second time.
+      const jobs=(await access.db.prepare(`SELECT id,agent_id AS agentId,revision,purpose_code AS purposeCode,
+        language,result, result_json AS resultJson,connected_seconds AS connectedSeconds,
+        billed_seconds AS chargedSeconds,verified_at AS verifiedAt
+        FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=? AND state='settled'
+        AND result_json IS NOT NULL ORDER BY verified_at DESC,id DESC LIMIT 25`)
+        .bind(access.tid,lead.id).all()).results;
+      if(!jobs.length)return json({leadId:lead.id,results:[]});
+      const versionKeys=JSON.stringify(jobs.map(j=>({agentId:j.agentId,revision:j.revision})));
+      const versions=(await env.CONTROL_DB.prepare(`SELECT agent_id AS agentId,revision,config_json AS configJson
+        FROM ai_behavior_versions WHERE tenant_id=? AND EXISTS(
+          SELECT 1 FROM json_each(?) v
+          WHERE json_extract(v.value,'$.agentId')=ai_behavior_versions.agent_id
+          AND json_extract(v.value,'$.revision')=ai_behavior_versions.revision)`)
+        .bind(access.tid,versionKeys).all()).results;
+      const configs=new Map();
+      for(const v of versions){
+        try{
+          const config=JSON.parse(v.configJson);
+          const questions=new Map((Array.isArray(config.questions)?config.questions:[])
+            .filter(q=>q&&typeof q.field==='string'&&typeof q.text==='string')
+            .map(q=>[q.field,q.text]));
+          configs.set(v.agentId+':'+v.revision,{category:typeof config.category==='string'?config.category:'Business',
+            name:typeof config.name==='string'?config.name:'Custom AI',questions});
+        }catch{}
+      }
+      const safeField=/^[a-z][a-z0-9_]{0,39}$/;
+      const privateField=/(?:^|_)(?:otp|password|passcode|pin|cvv|aadhaar|aadhar|ssn|account_number|card_number|phone_number|mobile|email|diagnosis)(?:_|$)/i;
+      const privateValue=/(?:[\d०-९][\s-]?){8}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:otp|password|cvv|aadhaar|aadhar|pin number|account number)\b|ओटीपी|पासवर्ड|आधार/iu;
+      const results=jobs.map(j=>{
+        let detail={};try{detail=JSON.parse(j.resultJson)}catch{}
+        const config=configs.get(j.agentId+':'+j.revision);
+        const answers=[];
+        if(detail.fields&&typeof detail.fields==='object'&&!Array.isArray(detail.fields)){
+          for(const [field,value] of Object.entries(detail.fields).slice(0,20)){
+            if(!safeField.test(field)||privateField.test(field)||
+              !(typeof value==='string'||typeof value==='number')||
+              (typeof value==='number'&&!Number.isFinite(value)))continue;
+            const answer=String(value).normalize('NFC').trim();
+            if(!answer||answer.length>160||/[\u0000-\u001f\u007f-\u009f]/u.test(answer)||privateValue.test(answer))continue;
+            const question=config?.questions.get(field);
+            answers.push({field,question:typeof question==='string'&&question.length<=250?question:field,answer});
+          }
+        }
+        const allowedEffects=new Set(['request_callback','request_human_transfer','mark_not_interested','request_human_review','record_opt_out']);
+        const effects=Array.isArray(detail.effects)?detail.effects.filter(x=>allowedEffects.has(x)).slice(0,8):[];
+        return {jobId:j.id,category:config?.category||'Business',agentName:config?.name||'Custom AI',
+          purposeCode:j.purposeCode,language:j.language,result:j.result,
+          connectedSeconds:j.connectedSeconds,chargedSeconds:j.chargedSeconds,
+          capturedAt:Number.isSafeInteger(j.verifiedAt)?new Date(j.verifiedAt).toISOString():null,
+          answers,effects};
+      });
+      return json({leadId:lead.id,results,notice:'Only verified, settled structured answers are shown. No call transcript or audio is exposed.'});
     }
     if(leadMatch&&method==='PATCH'){
       const d=await payload(req),access=await resolve(env,user,d.tenantId,true);

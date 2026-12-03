@@ -3388,9 +3388,9 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
   const workflow=div('card',title('Customer list'));workflow.id='customer-workflow';
   if(editable){
     const upload=div('card import-card',title('Upload customer file'),
-      node('p',{class:'muted',text:'CSV or Excel (.xlsx) · up to 1,000 customers per file · Name, Mobile, Lead Source and Consent Declared are required. For Property Information / Site Visit / School Admission enquiries, include the written/digital Enquiry Date; the follow-up window is at most 7 days. Use Unknown when consent is not known.'}));
+      node('p',{class:'muted',text:'CSV or Excel (.xlsx) · up to 1,000 contacts per file. Required: Name, Mobile, Lead Source and Consent Declared. The AI asks about the customer’s needs and interests during the conversation; do not fill location, budget, property type, class, product, size or appointment preference unless the customer has already provided it. For property_information, site_visit or school_admission consent purposes, include the original Enquiry Date; the purpose-specific follow-up window is at most 7 days. Use Unknown when consent is not known.'}));
     content.prepend(upload);
-    const template=btn('Download CSV / Excel-compatible template',()=>{const header='Name,Mobile,Location,Budget Min,Budget Max,Requirements,Customer Segment,Plot Size,Visit Date,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call';const href=URL.createObjectURL(new Blob([header+'\r\n'],{type:'text/csv;charset=utf-8'}));const a=node('a',{href,download:'ar3d-customer-template.csv'});document.body.append(a);a.click();a.remove();URL.revokeObjectURL(href)},true);upload.append(template);
+    const template=btn('Download Universal CSV template',()=>{const header='Name,Mobile,Lead Source,Source Reference,Enquiry Date,Consent Declared,Consent Type,Consent Purpose,Consent Channel,Consent Evidence Reference,Consent Captured At,Consent Expires At,Do Not Call';const href=URL.createObjectURL(new Blob([header+'\r\n'],{type:'text/csv;charset=utf-8'}));const a=node('a',{href,download:'ar3d-universal-customer-template.csv'});document.body.append(a);a.click();a.remove();URL.revokeObjectURL(href)},true);upload.append(template);
     const picker=node('input',{class:'field',type:'file',accept:'.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),previewBox=div(''),csvBox=div('formrow',lab('Excel .xlsx or CSV file',picker));
     let importData=null,requestId=null,columnSelects=null;
     const mapBox=div('stack');
@@ -3418,12 +3418,12 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         const file=picker.files?.[0];if(!file)throw Error('Choose an Excel or CSV file');
         const result=await api('/v1/human/import/columns','POST',await makeImportPayload(file));
         columnSelects=new Map();
-        const labels={name:'Customer name (required)',mobile:'Mobile number (required)',location:'Location',budgetMin:'Minimum budget',budgetMax:'Maximum budget',requirement:'Requirements',customerSegment:'Customer type',plotSize:'Plot size',visitDate:'Visit preference',leadSource:'Lead source (required)',sourceReference:'Source reference',enquiryDate:'Enquiry date (required for enquiry follow-up)',consentDeclared:'Consent declared (required: Yes / No / Unknown)',consentType:'Consent type',consentPurpose:'Consent purpose code',consentChannel:'Consent channel',consentEvidenceReference:'Consent evidence reference',consentCapturedAt:'Consent captured date/time',consentExpiresAt:'Consent expiry',doNotCall:'Customer Do Not Call (Yes / No)'};
+        const labels={name:'Customer name (required)',mobile:'Mobile number (required)',location:'Optional existing location (AI can ask during the call)',budgetMin:'Optional existing minimum budget',budgetMax:'Optional existing maximum budget',requirement:'Optional information already supplied by customer',customerSegment:'Optional existing customer type',plotSize:'Optional existing size preference',visitDate:'Optional existing visit preference',leadSource:'Lead source (required)',sourceReference:'Source reference',enquiryDate:'Original enquiry date (conditional for selected purposes)',consentDeclared:'Consent declared (required: Yes / No / Unknown)',consentType:'Consent type',consentPurpose:'Consent purpose code',consentChannel:'Consent channel',consentEvidenceReference:'Consent evidence reference',consentCapturedAt:'Consent captured date/time',consentExpiresAt:'Consent expiry',doNotCall:'Customer Do Not Call (Yes / No)'};
         for(const field of result.fields){
           const select=node('select',{class:'field','aria-label':labels[field]||field},[node('option',{value:'',text:'Not mapped'}),...result.columns.map(c=>node('option',{value:String(c.index),text:(c.index+1)+'. '+c.label}))]);
           columnSelects.set(field,select);select.addEventListener('change',invalidateImport);mapBox.append(lab(labels[field]||field,select));
         }
-        mapBox.prepend(node('p',{class:'note',text:'Map Name, Mobile, Lead Source and Consent Declared for every customer. For Property Information / Site Visit / School Admission enquiries also map Enquiry Date and provide the verifiable written/digital enquiry date. Enter Yes, No or Unknown; choose Unknown when consent is not known. Consent=Yes is only the client declaration and remains pending AR3D evidence review; Do Not Call=Yes blocks the number. The follow-up window is at most 7 days from the enquiry and explicit consent. Unmapped columns are ignored. Never import private bank, account or identity details.'}));
+        mapBox.prepend(node('p',{class:'note',text:'Map Name, Mobile, Lead Source and Consent Declared for every contact. The AI Agent’s configured questions are intended to discover the customer’s needs during the conversation; optional location, budget, product, class, size and visit fields are only for information the customer has already supplied. For property_information, site_visit or school_admission consent purposes, map the original Enquiry Date because those purpose-specific follow-ups have a maximum 7-day window. Enter Yes, No or Unknown; choose Unknown when consent is not known. Consent=Yes is only the client declaration and remains pending AR3D evidence review; Do Not Call=Yes blocks the number. Unmapped columns are ignored. Never import private bank, account, identity or medical details.'}));
       }catch(e){columnSelects=null;mapBox.replaceChildren();asError(e)}
       finally{inspectBtn.disabled=false;previewBtn.disabled=false;picker.disabled=false}
     },true);
@@ -3462,14 +3462,14 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
     const commitBtn=btn('Save customers only',()=>commit(false),true);
     const campaignBtn=btn('Import & prepare campaign',()=>commit(true));
     commitBtn.disabled=true;campaignBtn.disabled=true;
-    const prepare=node('details',{},[node('summary',{text:'Prepare a calling campaign'}),div('formrow',lab('Campaign name for this file',importName),lab('Call language',importLanguage),campaignBtn)]);
+    const prepare=node('details',{},[node('summary',{text:'Prepare the existing Real Estate property-information campaign'}),node('p',{class:'muted',text:'This campaign action uses the existing Real Estate property-information workflow only. It creates a draft and does not place calls. Other industry contact uploads remain universal; their live calling workflows must be enabled separately.'}),div('formrow',lab('Campaign name for this file',importName),lab('Call language',importLanguage),campaignBtn)]);
     const importActions=div('stack',commitBtn,prepare);
     importActions.hidden=true;
     picker.addEventListener('change',()=>{
       importData=null;requestId=null;columnSelects=null;mapBox.replaceChildren();prepare.open=false;importActions.hidden=true;commitBtn.disabled=true;campaignBtn.disabled=true;previewBox.replaceChildren();
     });
     csvBox.append(inspectBtn,previewBtn);upload.append(csvBox,mapBox,previewBox,importActions);
-    upload.append(node('p',{class:'muted',text:'A CSV/Excel upload never grants call permission by itself. Consent evidence must be reviewed, customer opt-outs are blocked, and the official telecom DND check remains a separate final gate.'}));
+    upload.append(node('p',{class:'muted',text:'A CSV/Excel upload never grants call permission by itself. Consent evidence must be reviewed, customer opt-outs are blocked, and the official telecom DND check remains a separate final gate.'}),node('p',{class:'note',text:'For other business categories, configure the category, questions and answer fields in My AI Agents → Custom AI. The imported contacts then appear in Custom AI Calling for the separate recipient review and funded release. The campaign shortcut above is only the existing Real Estate property-information draft.'}));
   }
   content.append(workflow);
   const search=input('search','search','Name, number or location');search.required=false;
@@ -3569,6 +3569,28 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         notice('Lead updated');await refresh();
       }catch(err){asError(err)}})}else{form.querySelectorAll('input,select').forEach(el=>el.disabled=true)}
     details.append(form);
+    const aiAnswersCard=div('card',title('Custom AI call answers','h3'),
+      node('p',{class:'muted',text:'Verified answers captured by this customer’s approved custom AI agents. Each category keeps its own questions and answers; call recordings and transcripts are not displayed here.'}));
+    const aiAnswersBody=div('stack');aiAnswersCard.append(aiAnswersBody);details.append(aiAnswersCard);
+    api('/v1/human/leads/'+encodeURIComponent(lead.id)+'/ai-results?tenantId='+encodeURIComponent(tenantId)).then(out=>{
+      if(!aiAnswersCard.isConnected)return;
+      if(!out.results?.length){
+        aiAnswersBody.replaceChildren(node('p',{class:'muted',text:'No verified custom AI answers recorded for this customer yet.'}));
+        return;
+      }
+      aiAnswersBody.replaceChildren(...out.results.map(result=>{
+        const block=div('card',
+          node('p',{class:'note',text:result.category+' · '+result.agentName+' · '+result.purposeCode}),
+          node('p',{class:'muted',text:result.result+' · '+(result.capturedAt?new Date(result.capturedAt).toLocaleString():'Time unavailable')+
+            ' · '+result.connectedSeconds+' seconds connected · '+result.chargedSeconds+' seconds billed'}));
+        if(result.answers?.length)block.append(table(['AI question','Customer answer'],result.answers.map(a=>[a.question,a.answer])));
+        else block.append(node('p',{class:'muted',text:'No structured answers were recorded in this call.'}));
+        if(result.effects?.length)block.append(node('p',{class:'muted',text:'Outcome: '+result.effects.map(x=>x.replaceAll('_',' ')).join(', ')}));
+        return block;
+      }));
+    }).catch(()=>{
+      if(aiAnswersCard.isConnected)aiAnswersBody.replaceChildren(node('p',{class:'muted',text:'Custom AI call answers are currently unavailable.'}));
+    });
     if(editable){
       const team=div('card',title('Assign customer to sales staff','h3'),
        node('p',{class:'muted',text:'Assign an interested customer to someone on your team. This only updates the CRM; it does not place a call.'}));
