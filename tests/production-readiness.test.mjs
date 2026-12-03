@@ -71,5 +71,7 @@ test('read-only production readiness inventory runs on a six-hour schedule witho
  assert.match(workflow,/backup_and_restore:[\s\S]*?default: false/);
  assert.ok(workflow.includes('Check all setup items without disclosing values or writing production'));
  assert.ok(workflow.includes('Check exact public production revision without calls or writes'));
+ assert.ok(workflow.includes('Inspect AR3D Internal legacy and Custom AI evidence without calls'));
+ assert.ok(workflow.includes('run: node scripts/inspect-internal-pilot.mjs'));
  assert.doesNotMatch(workflow,/plivo calls? enabled|dispatch campaign|d1 execute|wrangler deploy/i);
 });
