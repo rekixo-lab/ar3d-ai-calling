@@ -68,6 +68,8 @@ async function internalTestSnapshot(env,tenantId,now){
   notice:'Configure the existing AR3D Internal test tenant, lead and verified test number before preparing a call.'});
  const readiness=await behaviorDispatchReadiness(env,{now,purposeCode:INTERNAL_TEST_PURPOSE});
  const semanticConfigured=!!semanticFundingConfig(env),versions=[];
+ const wallet=await env.CONTROL_DB.prepare('SELECT balance_seconds AS seconds FROM tenant_minute_ledger WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT 1').bind(tenantId).first();
+ const walletSeconds=Number.isSafeInteger(wallet?.seconds)?wallet.seconds:0;
  const rows=await env.CONTROL_DB.prepare("SELECT v.agent_id AS id,v.revision,v.config_sha256 AS digest,v.config_json AS configJson FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tenantId).all();
  for(const row of rows.results){
   try{
@@ -88,7 +90,7 @@ async function internalTestSnapshot(env,tenantId,now){
  return reply({state:'ready',tenantId,tenantName:scope.tenant.display_name,numberLast4:scope.destination.slice(-4),
   consent:{status:scope.consentStatus,blocked:scope.blocked,claimId:scope.claim?.id||null,expiresAt:scope.claim?.expiresAt||null},
   readiness:{carrierReady:!!readiness.ready,reason:readiness.reason,callingWindowOpen:readiness.windowOpen,
-   semanticFundingConfigured:semanticConfigured,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,
+   semanticFundingConfigured:semanticConfigured,walletSeconds,walletReady:walletSeconds>=90,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,
    configuredSharedSlots:realtimeConcurrencyLimit(env),providerAccountLiveVerified:false},
   versions,jobs:jobs.results.map(j=>({...j,verifiedAt:Number.isSafeInteger(j.verifiedAt)?new Date(j.verifiedAt).toISOString():null,
    reviewExpiresAt:Number.isSafeInteger(j.reviewExpiresAt)?new Date(j.reviewExpiresAt).toISOString():null})),
@@ -148,6 +150,8 @@ async function prepareInternalTestJob(env,user,tenantId,d,now){
   return err('internal_test_requires_live_grounded_conversational_agent',409);
  if(!realtimeDurationAllowed(env,90)||!realtimeBudgetOkay(moneyBudgetConfig(readiness.ready.env),pack))
   return err('realtime_funding_or_capacity_required',409);
+ const wallet=await env.CONTROL_DB.prepare('SELECT balance_seconds AS seconds FROM tenant_minute_ledger WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT 1').bind(tenantId).first();
+ if(!Number.isSafeInteger(wallet?.seconds)||wallet.seconds<90)return err('internal_test_wallet_minutes_required',409);
  const active=await env.CRM_DB.prepare("SELECT id,state FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=? AND purpose_code=? AND state NOT IN('settled','revoked','not_submitted','blocked') ORDER BY reviewed_at DESC LIMIT 1")
   .bind(tenantId,scope.leadId,INTERNAL_TEST_PURPOSE).first();
  if(active)return err('previous_internal_test_job_still_active',409);
