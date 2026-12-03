@@ -254,8 +254,15 @@ function behaviorInternalTestPanel(){
  function work(task){
   if(busy||!card.isConnected)return;
   busy=true;for(const x of card.querySelectorAll('button,input,select'))x.disabled=true;
-  return Promise.resolve().then(task).catch(e=>{if(card.isConnected)status.textContent='Action not confirmed: '+e.message+'. Refresh and check the saved state.'})
-   .finally(()=>{busy=false;if(card.isConnected)render()});
+  let failure=null;
+  return Promise.resolve().then(task).catch(e=>{failure=e})
+   .finally(()=>{
+    busy=false;
+    if(!card.isConnected)return;
+    for(const x of card.querySelectorAll('button,input,select'))x.disabled=false;
+    render();
+    if(failure)status.textContent='Action not confirmed: '+String(failure?.message||failure)+'. Refresh and check the saved state.';
+   });
  }
  function render(){
   if(!snapshot||!card.isConnected)return;
