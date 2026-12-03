@@ -11,6 +11,7 @@ import {enableClientCalling,validCallingActivationReference} from './client-call
 import {setManualFundingEnabled} from './manual-provider-balances.mjs';
 import {readCallingAttemptEvidence} from './calling-attempt-evidence.mjs';
 import {releaseUnusedReservation} from './unused-reservation-recovery.mjs';
+import {handleUnifiedCallingResults} from './unified-calling-results.mjs';
 const BASE='/v1/human/calling';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -79,7 +80,7 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
  if(!['GET','POST'].includes(req.method))return fail('method_not_allowed',405);
  if(req.method==='POST'&&!mutationOriginAllowed(req))return fail('same_origin_required',403);
  const admin=['policy','clearances','reconcile','release-unused-reservation'].includes(action);
- if(!['policy','clearances','runs','state','results','reconcile','review-partial','capacity','enable-clients','release-unused-reservation','emergency-pause'].includes(action))return fail('not_found',404);
+ if(!['policy','clearances','runs','state','results','all-results','reconcile','review-partial','capacity','enable-clients','release-unused-reservation','emergency-pause'].includes(action))return fail('not_found',404);
  try{
   const d=req.method==='POST'?await body(req):Object.fromEntries(url.searchParams);
   if(action==='emergency-pause'){
@@ -126,7 +127,7 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
   }
   if(!UUID.test(d.tenantId||''))return fail('invalid_tenant');
   let member;
-  const adminRead=req.method==='GET'&&['state','results'].includes(action)&&user?.globalRole==='super_admin';
+  const adminRead=req.method==='GET'&&['state','results','all-results'].includes(action)&&user?.globalRole==='super_admin';
   if(admin||adminRead){
    if(!await freshAdmin(env,user,now))return fail('current_super_admin_mfa_required',403);
    const t=await env.CONTROL_DB.prepare("SELECT id AS tenant_id,storage_mode,dedicated_binding,status FROM tenants WHERE id=? AND status IN('trial','active')").bind(d.tenantId).first();
@@ -136,6 +137,7 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
    if(!member)return fail('forbidden',403);
   }
   const db=resolveCrmDb(env,member),tid=member.tenant_id,at=new Date(now).toISOString();
+  if(action==='all-results')return handleUnifiedCallingResults(req,{env,user,member,db,tenantId:tid});
   if(action==='release-unused-reservation'){
    if(req.method!=='POST')return fail('method_not_allowed',405);
    if(url.search||Object.keys(d).length!==2||Object.keys(d).some(k=>!['tenantId','jobId'].includes(k))||
