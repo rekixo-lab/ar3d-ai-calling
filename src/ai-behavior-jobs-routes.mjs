@@ -169,26 +169,32 @@ async function prepareInternalTestJob(env,user,tenantId,d,now){
 }
 
 export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
- const url=new URL(req.url);if(url.pathname!==BASE)return null;
+ const url=new URL(req.url),internalTest=url.pathname===BASE+'/internal-test';if(url.pathname!==BASE&&!internalTest)return null;
  if(!['GET','POST'].includes(req.method))return err('method_not_allowed',405);
  let d,tid;
  try{
   if(req.method==='POST'){
    if(url.search||!mutationOriginAllowed(req)||req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return err('invalid_behavior_job_request');
    d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,12000)));tid=d?.tenantId;
-  }else tid=url.searchParams.get('tenantId');
+  }else{if(internalTest&&url.search)return err('invalid_internal_test_query');tid=internalTest?env.AR3D_SCRIPTED_PILOT_TENANT_ID:url.searchParams.get('tenantId')}
  }catch{return err('invalid_behavior_job_request')}
- if(!uuid(tid)||!user?.id)return err('forbidden',403);
+ if(!user?.id)return err('forbidden',403);
  const c=env.CONTROL_DB,db=env.CRM_DB,started=Date.now(),clock=()=>now+Math.max(0,Date.now()-started);
  try{
   const admin=user.globalRole==='super_admin';
   if(admin){if(!await currentSuperAdminMfa(c,user,now))return err('forbidden',403)}
-  else if(!await requireMembership(c,user,tid,req.method==='POST'))return err('forbidden',403);
-  if(!await c.prepare("SELECT 1 AS ok FROM tenants WHERE id=? AND status='active' AND storage_mode='shared'").bind(tid).first())return err('active_shared_tenant_required',403);
+  else if(internalTest||!await requireMembership(c,user,tid,req.method==='POST'))return err('forbidden',403);
+  if(!uuid(tid))return internalTest?err('internal_test_configuration_missing',409):err('forbidden',403);
+  const tenant=await c.prepare("SELECT id,display_name FROM tenants WHERE id=? AND status='active' AND storage_mode='shared'").bind(tid).first();
+  if(!tenant||internalTest&&tenant.display_name!=='AR3D Internal')return internalTest?err('internal_test_tenant_unavailable',409):err('active_shared_tenant_required',403);
+  if(internalTest&&req.method==='GET')return internalTestSnapshot(env,tid,now);
+  if(internalTest&&d?.action==='consent')return submitInternalTestConsent(env,user,tid,d,now);
+  if(internalTest&&d?.action==='prepare')return prepareInternalTestJob(env,user,tid,d,now);
+  if(internalTest&&d?.action!=='start')return err('invalid_internal_test_action');
   if(req.method==='GET'){
    const q=(url.searchParams.get('q')||'').trim(),offset=Number(url.searchParams.get('offset')||0);
    if(q.length>80||!Number.isSafeInteger(offset)||offset<0||offset>10000||[...url.searchParams].some(([k])=>!['tenantId','q','offset'].includes(k)||url.searchParams.getAll(k).length!==1))return err('invalid_behavior_job_query');
-   const jobs=await db.prepare("SELECT j.*,a.state AS handoff_state,a.billed_seconds AS handoff_billed_seconds,a.connected_seconds AS handoff_connected_seconds,a.id AS handoff_id,a.primary_uuid AS handoff_primary_uuid,a.staff_uuid AS handoff_staff_uuid,a.reported_amount AS handoff_reported_amount,a.verified_at AS handoff_verified_at,f.kind AS followup_kind,f.state AS followup_state,f.created_at AS followup_created_at,f.closed_at AS followup_closed_at,f.resolution AS followup_resolution,CASE WHEN "+taskContactScope+" THEN 0 ELSE 1 END AS followup_contact_blocked FROM ai_behavior_call_jobs j LEFT JOIN ai_behavior_followups f ON f.tenant_id=j.tenant_id AND f.job_id=j.id LEFT JOIN ai_handoff_attempts a ON a.tenant_id=j.tenant_id AND a.job_id=j.id WHERE j.tenant_id=? ORDER BY j.reviewed_at DESC,j.id LIMIT 51 OFFSET ?").bind(tid,offset).all();
+   const jobs=await db.prepare("SELECT j.*,a.state AS handoff_state,a.billed_seconds AS handoff_billed_seconds,a.connected_seconds AS handoff_connected_seconds,a.id AS handoff_id,a.primary_uuid AS handoff_primary_uuid,a.staff_uuid AS handoff_staff_uuid,a.reported_amount AS handoff_reported_amount,a.verified_at AS handoff_verified_at,f.kind AS followup_kind,f.state AS followup_state,f.created_at AS followup_created_at,f.closed_at AS followup_closed_at,f.resolution AS followup_resolution,CASE WHEN "+taskContactScope+" THEN 0 ELSE 1 END AS followup_contact_blocked FROM ai_behavior_call_jobs j LEFT JOIN ai_behavior_followups f ON f.tenant_id=j.tenant_id AND f.job_id=j.id LEFT JOIN ai_handoff_attempts a ON a.tenant_id=j.tenant_id AND a.job_id=j.id WHERE j.tenant_id=? AND j.purpose_code<>? ORDER BY j.reviewed_at DESC,j.id LIMIT 51 OFFSET ?").bind(tid,INTERNAL_TEST_PURPOSE,offset).all();
    const versions=admin?await c.prepare("SELECT v.agent_id,v.revision,v.config_sha256,v.config_json FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tid).all():{results:[]};
    const leads=admin?await db.prepare("SELECT id,name,mobile_e164 FROM leads l WHERE tenant_id=? AND consent_status<>'denied' AND dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id) AND NOT EXISTS(SELECT 1 FROM customer_erasure_receipts e WHERE e.tenant_id=l.tenant_id AND (e.lead_id=l.id OR e.mobile_e164=l.mobile_e164)) AND (instr(lower(COALESCE(name,'')),lower(?))>0 OR instr(mobile_e164,?)>0) ORDER BY updated_at DESC,id LIMIT 50").bind(tid,q,q).all():{results:[]};
    const readiness=await behaviorDispatchReadiness(env,{now}),ready=readiness.ready;
@@ -219,6 +225,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
   }
   if(d.action==='review'){
    if(!admin)return err('super_admin_required',403);
+   if(d.purposeCode===INTERNAL_TEST_PURPOSE)return err('internal_test_requires_internal_test_panel',403);
    if(!exact(d,reviewFields)||!uuid(d.agentId)||!Number.isInteger(d.revision)||d.revision<1||d.revision>100||!digest(d.configDigest)||!digest(d.manifestDigest)||
     !purposeCode(d.purposeCode)||!callSeconds(d.maxSeconds)||!ids(d.leadIds)||d.confirmReviewedPublicPurpose!==true||!reference(d.dndReference)||
     !reference(d.providerReference,10)||!Number.isSafeInteger(d.reviewExpiresAt)||d.reviewExpiresAt<=now+d.maxSeconds*1000+30000||d.reviewExpiresAt>now+7*86400000)return err('invalid_behavior_recipient_review');
@@ -265,8 +272,10 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
   }
   if(d.action==='start'){
    if(!exact(d,['tenantId','action','jobIds','confirmDialing'])||!ids(d.jobIds)||d.confirmDialing!==true)return err('invalid_behavior_release');
-   const ready=await behaviorDispatchConfig(env,{now});if(!ready)return err('provider_funding_or_settlement_required',409);
+   const ready=await behaviorDispatchConfig(env,{now,purposeCode:internalTest?INTERNAL_TEST_PURPOSE:null});if(!ready)return err('provider_funding_or_settlement_required',409);
    const jobIds=JSON.stringify(d.jobIds),rows=await db.prepare("SELECT * FROM ai_behavior_call_jobs WHERE tenant_id=? AND id IN(SELECT value FROM json_each(?))").bind(tid,jobIds).all();
+   if(internalTest&&(d.jobIds.length!==1||rows.results.length!==1||rows.results[0].purpose_code!==INTERNAL_TEST_PURPOSE||rows.results[0].lead_id!==env.AR3D_SCRIPTED_PILOT_LEAD_ID||tid!==env.AR3D_SCRIPTED_PILOT_TENANT_ID))return err('internal_test_job_scope_changed',409);
+   if(!internalTest&&rows.results.some(j=>j.purpose_code===INTERNAL_TEST_PURPOSE))return err('internal_test_release_requires_internal_test_panel',403);
    const stamp=clock(),end=Math.min(stamp+55*60000,...rows.results.map(j=>j.review_expires_at)),packages=new Map();
    if(rows.results.length!==d.jobIds.length||rows.results.some(j=>j.state!=='reviewed'||j.revoked_at!==null||end<=stamp+behaviorDeadline(j)||j.provider_account_id!==ready.config.authId||j.caller!==ready.config.caller))return err('review_or_setup_changed',409);
    for(const j of rows.results){
