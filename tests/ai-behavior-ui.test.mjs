@@ -20,6 +20,8 @@ test('custom behavior UI is wired into Super Admin client editor, version API an
  assert.ok(js.includes('I_OWN_THIS_INTERNAL_TEST_NUMBER_AND_CONSENT_TO_LIVE_AI_SPEECH_PROCESSING_AND_TRANSCRIPT_RETENTION'));
  assert.ok(js.includes('Raw call audio is not saved by this real-time test'));
  assert.ok(js.includes('Submit one-time test consent'));
+ assert.ok(js.includes('Latest internal test outcome'));
+ assert.ok(js.includes('A new test requires a fresh one-time consent'));
  assert.ok(js.includes('Import Multi-Industry AI draft'));
  assert.ok(js.includes('Import as Custom AI draft'));
  assert.ok(js.includes('/import-industry'));
