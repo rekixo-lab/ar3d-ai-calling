@@ -44,6 +44,7 @@ async function internalTestScope(env,tenantId,now){
   db.prepare("SELECT id,declared_status AS declaredStatus,consent_type AS consentType,purpose_code AS purpose,channel,evidence_reference AS evidenceReference,captured_at AS capturedAt,expires_at AS expiresAt,review_status AS reviewStatus,submitted_at AS submittedAt FROM lead_consent_claims WHERE tenant_id=? AND lead_id=? AND destination=? AND purpose_code=? ORDER BY submitted_at DESC,id DESC LIMIT 1").bind(tenantId,leadId,destination,INTERNAL_TEST_PURPOSE).first()
  ]);
  const blocked=!!global||!!localOptOut||!!erased||lead.consent_status==='denied'||lead.dnd_status==='blocked';
+ const used=claim?.reviewStatus==='approved'?await db.prepare('SELECT id FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=? AND purpose_code=? AND consent_ref=? LIMIT 1').bind(tenantId,leadId,INTERNAL_TEST_PURPOSE,claim.evidenceReference).first():null;
  let consentStatus='missing';
  if(blocked)consentStatus='blocked';
  else if(claim){
@@ -55,7 +56,7 @@ async function internalTestScope(env,tenantId,now){
     firstPartyConsentExpiry(db,scope,{now}),
     firstPartyDndExpiry(env.CONTROL_DB,db,scope,{now})
    ]);
-   consentStatus=consentUntil!==null&&dndUntil!==null?'approved':'expired_or_suppressed';
+   consentStatus=consentUntil!==null&&dndUntil!==null?(used?'used':'approved'):'expired_or_suppressed';
   }else consentStatus='rejected';
  }
  return {state:'ready',tenant,lead,leadId,destination,blocked,globalSuppressed:!!global,claim,consentStatus};
