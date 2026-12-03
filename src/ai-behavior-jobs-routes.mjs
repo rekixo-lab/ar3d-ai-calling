@@ -62,12 +62,21 @@ async function internalTestScope(env,tenantId,now){
  return {state:'ready',tenant,lead,leadId,destination,blocked,globalSuppressed:!!global,claim,consentStatus};
 }
 
+async function internalTestSemanticCapacity(env,now){
+ const policy=semanticFundingConfig(env);
+ if(!policy||policy.until<=now)return {ready:false,remaining:0};
+ const day=new Date(now).toISOString().slice(0,10);
+ const row=await env.CONTROL_DB.prepare('SELECT COUNT(*) AS n FROM ai_semantic_request_claims WHERE day_utc=?').bind(day).first();
+ const remaining=Math.max(0,policy.limit-Number(row?.n||0));
+ return {ready:remaining>=2,remaining,until:policy.until};
+}
+
 async function internalTestSnapshot(env,tenantId,now){
  const scope=await internalTestScope(env,tenantId,now);
  if(scope.state!=='ready')return reply({state:scope.state,tenantId:uuid(tenantId)?tenantId:null,configuredNumberLast4:typeof env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER==='string'?env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER.slice(-4):null,
   notice:'Configure the existing AR3D Internal test tenant, lead and verified test number before preparing a call.'});
  const readiness=await behaviorDispatchReadiness(env,{now,purposeCode:INTERNAL_TEST_PURPOSE});
- const semanticConfigured=!!semanticFundingConfig(env),versions=[];
+ const semanticCapacity=await internalTestSemanticCapacity(env,now),semanticConfigured=semanticCapacity.ready,versions=[];
  const wallet=await env.CONTROL_DB.prepare('SELECT balance_seconds AS seconds FROM tenant_minute_ledger WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT 1').bind(tenantId).first();
  const walletSeconds=Number.isSafeInteger(wallet?.seconds)?wallet.seconds:0;
  const rows=await env.CONTROL_DB.prepare("SELECT v.agent_id AS id,v.revision,v.config_sha256 AS digest,v.config_json AS configJson FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tenantId).all();
@@ -90,7 +99,7 @@ async function internalTestSnapshot(env,tenantId,now){
  return reply({state:'ready',tenantId,tenantName:scope.tenant.display_name,numberLast4:scope.destination.slice(-4),
   consent:{status:scope.consentStatus,blocked:scope.blocked,claimId:scope.claim?.id||null,expiresAt:scope.claim?.expiresAt||null},
   readiness:{carrierReady:!!readiness.ready,reason:readiness.reason,callingWindowOpen:readiness.windowOpen,
-   semanticFundingConfigured:semanticConfigured,walletSeconds,walletReady:walletSeconds>=90,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,
+   semanticFundingConfigured:semanticConfigured,semanticRequestsRemaining:semanticCapacity.remaining,walletSeconds,walletReady:walletSeconds>=90,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,
    configuredSharedSlots:realtimeConcurrencyLimit(env),providerAccountLiveVerified:false},
   versions,jobs:jobs.results.map(j=>({...j,verifiedAt:Number.isSafeInteger(j.verifiedAt)?new Date(j.verifiedAt).toISOString():null,
    reviewExpiresAt:Number.isSafeInteger(j.reviewExpiresAt)?new Date(j.reviewExpiresAt).toISOString():null})),
@@ -135,7 +144,8 @@ async function prepareInternalTestJob(env,user,tenantId,d,now){
  const readiness=await behaviorDispatchReadiness(env,{now,purposeCode:INTERNAL_TEST_PURPOSE});
  if(!readiness.ready)return err(readiness.reason||'internal_test_dispatch_not_ready',409);
  if(!readiness.ready.windowOpen)return err('outside_calling_hours',409);
- if(!semanticFundingConfig(env))return err('semantic_funding_required',409);
+ const semanticCapacity=await internalTestSemanticCapacity(env,now);
+ if(!semanticCapacity.ready)return err('semantic_funding_required_or_daily_limit_exhausted',409);
  const phoneConfig=readiness.ready.config;
  if(phoneConfig.communicationType!=='service'||phoneConfig.tenant!==tenantId||
   phoneConfig.lead!==scope.leadId||phoneConfig.destination!==scope.destination||
