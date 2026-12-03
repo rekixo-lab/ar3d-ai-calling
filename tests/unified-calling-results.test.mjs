@@ -105,6 +105,8 @@ test('unified result category, outcome, date and customer filters are applied to
   let body=await response.json();assert.equal(body.total,1);assert.equal(body.results[0].id,customJobId);
   response=await route(f,'all-results',{tenantId:tid,category:'finance',outcome:'announcement_issued',q:'fictional'},client,'GET');
   assert.equal(response.status,200);body=await response.json();assert.equal(body.total,1);assert.equal(body.results[0].id,noticeJobId);
+  response=await route(f,'all-results',{tenantId:tid,category:'custom:automobile'},client,'GET');
+  assert.equal(response.status,200);body=await response.json();assert.equal(body.total,1);assert.equal(body.results[0].id,customJobId);
   response=await route(f,'all-results',{tenantId:tid,category:'school'},client,'GET');
   assert.equal(response.status,200);assert.equal((await response.json()).total,0);
  }finally{f.close()}
