@@ -193,9 +193,9 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
   if(!uuid(tid))return internalTest?err('internal_test_configuration_missing',409):err('forbidden',403);
   const tenant=await c.prepare("SELECT id,display_name FROM tenants WHERE id=? AND status='active' AND storage_mode='shared'").bind(tid).first();
   if(!tenant)return internalTest?err('internal_test_tenant_unavailable',409):err('active_shared_tenant_required',403);
-  if(internalTest&&req.method==='GET')return internalTestSnapshot(env,tid,now);
-  if(internalTest&&d?.action==='consent')return submitInternalTestConsent(env,user,tid,d,now);
-  if(internalTest&&d?.action==='prepare')return prepareInternalTestJob(env,user,tid,d,now);
+  if(internalTest&&req.method==='GET')return internalTestSnapshot(env,tid,clock());
+  if(internalTest&&d?.action==='consent')return submitInternalTestConsent(env,user,tid,d,clock());
+  if(internalTest&&d?.action==='prepare')return prepareInternalTestJob(env,user,tid,d,clock());
   if(internalTest&&d?.action!=='start')return err('invalid_internal_test_action');
   if(req.method==='GET'){
    const q=(url.searchParams.get('q')||'').trim(),offset=Number(url.searchParams.get('offset')||0);
