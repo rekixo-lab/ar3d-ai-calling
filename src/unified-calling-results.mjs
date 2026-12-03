@@ -242,7 +242,7 @@ export async function handleUnifiedCallingResults(req,{env,user,member,db,tenant
   const legacy=category==='all'||category==='real_estate'?await readLegacy(db,tenantId):{rows:[],truncated:false};
   const shared=member.storage_mode==='shared'&&env.CONTROL_DB?.prepare;
   const [custom,notices,school]=shared?await Promise.all([
-   category==='all'||category==='custom'?readCustom(db,env.CONTROL_DB,tenantId):{rows:[],truncated:false},
+   category==='all'||category==='custom'||category.startsWith('custom:')?readCustom(db,env.CONTROL_DB,tenantId):{rows:[],truncated:false},
    ['all','appointment','finance','banking','insurance'].includes(category)?readNotices(db,tenantId):{rows:[],truncated:false},
    category==='all'||category==='school'?readSchool(db,env.CONTROL_DB,tenantId):{rows:[],truncated:false}
   ]):[{rows:[],truncated:false},{rows:[],truncated:false},{rows:[],truncated:false}];
