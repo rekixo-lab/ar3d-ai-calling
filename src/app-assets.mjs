@@ -3569,6 +3569,28 @@ async function crmWorkflow(tenantId,content,role,refreshContent=content){
         notice('Lead updated');await refresh();
       }catch(err){asError(err)}})}else{form.querySelectorAll('input,select').forEach(el=>el.disabled=true)}
     details.append(form);
+    const aiAnswersCard=div('card',title('Custom AI call answers','h3'),
+      node('p',{class:'muted',text:'Verified answers captured by this customer’s approved custom AI agents. Each category keeps its own questions and answers; call recordings and transcripts are not displayed here.'}));
+    const aiAnswersBody=div('stack');aiAnswersCard.append(aiAnswersBody);details.append(aiAnswersCard);
+    api('/v1/human/leads/'+encodeURIComponent(lead.id)+'/ai-results?tenantId='+encodeURIComponent(tenantId)).then(out=>{
+      if(!aiAnswersCard.isConnected)return;
+      if(!out.results?.length){
+        aiAnswersBody.replaceChildren(node('p',{class:'muted',text:'No verified custom AI answers recorded for this customer yet.'}));
+        return;
+      }
+      aiAnswersBody.replaceChildren(...out.results.map(result=>{
+        const block=div('card',
+          node('p',{class:'note',text:result.category+' · '+result.agentName+' · '+result.purposeCode}),
+          node('p',{class:'muted',text:result.result+' · '+(result.capturedAt?new Date(result.capturedAt).toLocaleString():'Time unavailable')+
+            ' · '+result.connectedSeconds+' seconds connected · '+result.chargedSeconds+' seconds billed'}));
+        if(result.answers?.length)block.append(table(['AI question','Customer answer'],result.answers.map(a=>[a.question,a.answer])));
+        else block.append(node('p',{class:'muted',text:'No structured answers were recorded in this call.'}));
+        if(result.effects?.length)block.append(node('p',{class:'muted',text:'Outcome: '+result.effects.map(x=>x.replaceAll('_',' ')).join(', ')}));
+        return block;
+      }));
+    }).catch(()=>{
+      if(aiAnswersCard.isConnected)aiAnswersBody.replaceChildren(node('p',{class:'muted',text:'Custom AI call answers are currently unavailable.'}));
+    });
     if(editable){
       const team=div('card',title('Assign customer to sales staff','h3'),
        node('p',{class:'muted',text:'Assign an interested customer to someone on your team. This only updates the CRM; it does not place a call.'}));
