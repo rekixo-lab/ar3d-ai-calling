@@ -48,7 +48,7 @@ async function create(f,c=config){
 }
 function call(f,v,op='',method='GET',payload,user=admin,options={}){
  const t=options.tenantId||tid;
- return handleAiBehaviorVoiceRequest(req('/v1/human/ai-behavior-voice/'+v.id+'/'+v.revision+op+'?tenantId='+t,method,payload,options.headers),f.env,user,
+ return handleAiBehaviorVoiceRequest(req('/v1/human/ai-behavior-voice/'+v.id+'/'+v.revision+op+'?tenantId='+t+(options.ownerTest?'&ownerTest=1':''),method,payload,options.headers),f.env,user,
   {now:options.now??now,fetcher:options.fetcher??(async()=>assert.fail('unexpected provider request'))});
 }
 const reviewed=v=>({digest:v.digest,decision:'approved',reason:'Reviewed the complete static script.',acknowledge:true});
@@ -636,14 +636,41 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   const scoped=await expect(await internal('GET',undefined,reviewNow),200);
   assert.deepEqual(scoped.readiness.testReserveMicros,{plivo:672600,sarvam:9300000});
   assert.equal(scoped.versions[0].fundingReady,true);
-  const prepared=await expect(await internal('POST',{tenantId:tid,action:'prepare',agentId:v.id,revision:v.revision,
-   configDigest:v.digest,manifestDigest:pack.manifestSha256,confirm:'PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST'},reviewNow),201);
+  const draft=await create(f,{...naturalConfig,name:'Internal owner voice test',information:'',
+   questions:[{field:'audio_clear',text:'क्या आवाज़ साफ़ है?',type:'yes_no',choices:[],when:null,rules:[],retries:1,optional:false}],
+   voice:{...naturalConfig.voice,controlReplyVersion:1}});
+  const ownerCall=(op='',method='GET',data,user=admin,extra={})=>call(f,draft,op,method,data,user,{now:reviewNow,ownerTest:true,...extra});
+  assert.equal((await ownerCall('', 'GET',undefined,reviewer)).status,403);
+  assert.equal((await ownerCall('/review','POST',reviewed(draft))).status,201);
+  const script=await expect(await ownerCall(),200);
+  assert.equal(script.prompts.length,11);
+  assert.equal(script.numberLast4,'0001');
+  for(const p of script.prompts){
+   const response=await ownerCall('/prompts/'+p.id+'/generate','POST',quote(draft,p),admin,{
+    fetcher:async()=>new Response(syntheticMulaw,{headers:{'content-type':'audio/mulaw'}})});
+   const ready=await expect(response,201),asset=ready.prompts.find(item=>item.id===p.id).asset;
+   const audio=await ownerCall('/prompts/'+p.id+'/audio');
+   assert.equal(audio.headers.get('content-type'),'audio/wav');
+   assert.deepEqual(new Uint8Array(await audio.arrayBuffer()),telephonyAudioPreview(syntheticMulaw));
+   await expect(await ownerCall('/prompts/'+p.id+'/review','POST',listened(asset)),200);
+  }
+  assert.equal((await expect(await ownerCall(),200)).approvedPrompts,11);
+  assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM ai_behavior_call_jobs').get().n,0);
+  await assert.rejects(readApprovedBehaviorPack(f.env,{tenantId:tid,agentId:draft.id,revision:draft.revision}),/review_required/);
+  const ownerSnapshot=await expect(await internal('GET',undefined,reviewNow),200);
+  const selected=ownerSnapshot.versions.find(item=>item.id===draft.id);
+  assert.ok(selected);
+  const prepared=await expect(await internal('POST',{tenantId:tid,action:'prepare',agentId:draft.id,revision:draft.revision,
+   configDigest:draft.digest,manifestDigest:selected.manifestDigest,confirm:'PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST'},reviewNow),201);
   assert.equal(prepared.state,'reviewed');
   assert.equal(prepared.callsStarted,0);
   assert.equal(f.c.db.prepare('SELECT COUNT(*) AS n FROM scripted_phone_pilots WHERE job_id IS NOT NULL').get().n,0);
   const job=f.r.db.prepare('SELECT * FROM ai_behavior_call_jobs WHERE tenant_id=? AND id=?').get(tid,prepared.jobId);
   assert.equal(job.purpose_code,'internal_ai_test');
   assert.equal(job.caller,'+918000000000');
+  for(const changed of [{destination:'+919000000002'},{purpose_code:'sales'},{max_seconds:120},{reviewed_by:reviewer.id},{consent_ref:'another-consent'}]){
+   await assert.rejects(currentBehaviorPack(f.env,{...job,...changed}),/review_required/);
+  }
   assert.equal(job.max_seconds,90);
   assert.equal(job.state,'reviewed');
   assert.equal(await behaviorReviewDigest(job),job.review_sha256,'prepared review digest must remain stable');

@@ -502,6 +502,9 @@ jobs:
               "${cli[@]}" --file "$migration"
             fi
           done
+      - name: Install isolated owner-number voice review
+        if: github.event_name == 'push' || inputs.operation == 'initialize' || inputs.operation == 'deploy'
+        run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0061_owner_test_voice.sql
       - name: Verify post-initialization schema before proceeding
         if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: node scripts/main-cloudflare.mjs ready
