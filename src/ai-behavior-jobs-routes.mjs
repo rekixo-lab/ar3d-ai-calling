@@ -5,7 +5,7 @@ import {currentSuperAdminMfa,requireMembership,mutationOriginAllowed} from './hu
 import {currentIndustryDispatchAuthorizer} from './industry-dispatch-authority.mjs';
 import {readBoundedBytes} from './scripted-speech.mjs';
 import {approvedCampaignPhone} from './scripted-phone-pilot.mjs';
-import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
+import {readApprovedBehaviorPack,readInternalJobPack,ownerScope} from './ai-behavior-voice-routes.mjs';
 import {assertCurrentPropertyKnowledge} from './ai-behavior-property-knowledge.mjs';
 import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorVoiceEvidence,behaviorCommunicationType} from './ai-behavior-jobs-common.mjs';
 import {behaviorDispatchConfig,behaviorDispatchReadiness,behaviorJobBudget} from './ai-behavior-dispatch.mjs';
@@ -77,7 +77,11 @@ async function internalTestSemanticCapacity(env,now){
  return {ready:remaining>=2,remaining,until:policy.until};
 }
 
-async function internalTestSnapshot(env,tenantId,now){
+function internalPackScope(scope,user){
+ return {tenant_id:scope.tenant.id,lead_id:scope.leadId,destination:scope.destination,reviewed_by:user.id,
+  purpose_code:INTERNAL_TEST_PURPOSE,max_seconds:90,consent_ref:scope.claim?.evidenceReference};
+}
+async function internalTestSnapshot(env,tenantId,now,user){
  const scope=await internalTestScope(env,tenantId,now);
  if(scope.state!=='ready')return reply({state:scope.state,tenantId:uuid(tenantId)?tenantId:null,configuredNumberLast4:typeof env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER==='string'?env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER.slice(-4):null,
   notice:'Configure the existing AR3D Internal test tenant, lead and verified test number before preparing a call.'});
@@ -88,13 +92,13 @@ async function internalTestSnapshot(env,tenantId,now){
  const budgetConfig=readiness.ready?internalTestBudget(readiness.ready.env,scope):null;
  const providerPosition=budgetConfig?await providerBudgetPosition(env.CONTROL_DB,budgetConfig):{ready:false,remainingSeconds:0,reason:'provider_funding_not_configured'};
  const providerFundingReady=providerPosition.ready===true&&providerPosition.remainingSeconds>=90;
- const rows=await env.CONTROL_DB.prepare("SELECT v.agent_id AS id,v.revision,v.config_sha256 AS digest,v.config_json AS configJson FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tenantId).all();
+ const rows=await env.CONTROL_DB.prepare("SELECT v.agent_id AS id,v.revision,v.config_sha256 AS digest,v.config_json AS configJson FROM ai_behavior_versions v JOIN (SELECT tenant_id,agent_id,revision,decision FROM ai_behavior_reviews UNION SELECT tenant_id,agent_id,revision,decision FROM ai_owner_test_reviews) r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tenantId).all();
  for(const row of rows.results){
   try{
    const config=JSON.parse(row.configJson),voice=config.voice||{};
    if(config.mode!=='conversational'||voice.delivery!=='live'||voice.streamAudio!=='mulaw8k'||
       voice.semanticVersion!==1||voice.groundedRepliesVersion!==1)continue;
-   const pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId,agentId:row.id,revision:row.revision,configDigest:row.digest}));
+   const pack=await validatePublicCallPack(await readInternalJobPack(env,{tenantId,agentId:row.id,revision:row.revision,configDigest:row.digest},internalPackScope(scope,user)));
    if(!realtimeBehaviorPack(pack))continue;
    await assertCurrentPropertyKnowledge(env.CRM_DB,tenantId,pack.config);
    const fundingReady=providerFundingReady&&!!budgetConfig&&realtimeBudgetOkay(budgetConfig,pack)&&realtimeDurationAllowed(env,90);
@@ -105,7 +109,8 @@ async function internalTestSnapshot(env,tenantId,now){
   }catch{/* Incomplete, stale, rejected or unverified packages are not testable. */}
  }
  const jobs=await env.CRM_DB.prepare("SELECT id,state,result,connected_seconds AS connectedSeconds,billed_seconds AS billedSeconds,verified_at AS verifiedAt,review_expires_at AS reviewExpiresAt FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=? AND purpose_code=? ORDER BY reviewed_at DESC,id DESC LIMIT 5").bind(tenantId,scope.leadId,INTERNAL_TEST_PURPOSE).all();
- return reply({state:'ready',tenantId,tenantName:scope.tenant.display_name,numberLast4:scope.destination.slice(-4),
+ const ownerVersions=await ownerScope(env,tenantId,user.id)?(await env.CONTROL_DB.prepare("SELECT v.agent_id AS id,v.revision,v.config_sha256 AS digest,json_extract(v.config_json,'$.name') AS name FROM ai_behavior_versions v WHERE v.tenant_id=? AND v.created_by=? AND json_extract(v.config_json,'$.voice.groundedRepliesVersion')=1 AND json_extract(v.config_json,'$.mode')='conversational' AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tenantId,user.id).all()).results:[];
+ return reply({state:'ready',ownerVersions,tenantId,tenantName:scope.tenant.display_name,numberLast4:scope.destination.slice(-4),
   consent:{status:scope.consentStatus,blocked:scope.blocked,claimId:scope.claim?.id||null,expiresAt:scope.claim?.expiresAt||null},
   readiness:{carrierReady:!!readiness.ready,reason:readiness.reason,callingWindowOpen:readiness.windowOpen,
    semanticFundingConfigured:semanticConfigured,semanticRequestsRemaining:semanticCapacity.remaining,walletSeconds,walletReady:walletSeconds>=90,
@@ -170,8 +175,8 @@ async function prepareInternalTestJob(env,user,tenantId,d,now){
   !reference(phoneConfig.callerApprovalReference,10))return err('internal_test_service_caller_not_ready',409);
  let pack;
  try{
-  pack=await validatePublicCallPack(await readApprovedBehaviorPack(env,{tenantId,agentId:d.agentId,revision:d.revision,
-   configDigest:d.configDigest,manifestDigest:d.manifestDigest}));
+  pack=await validatePublicCallPack(await readInternalJobPack(env,{tenantId,agentId:d.agentId,revision:d.revision,
+   configDigest:d.configDigest,manifestDigest:d.manifestDigest},internalPackScope(scope,user)));
   await assertCurrentPropertyKnowledge(env.CRM_DB,tenantId,pack.config);
  }catch{return err('internal_test_voice_package_not_approved_or_current',409)}
  if(pack.config.mode!=='conversational'||!realtimeBehaviorPack(pack)||
@@ -223,7 +228,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
   if(!uuid(tid))return internalTest&&req.method==='GET'?reply({state:'configuration_missing',configuredNumberLast4:typeof env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER==='string'?env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER.slice(-4):null,notice:'Configure the existing AR3D Internal test tenant, lead and verified number settings.'}):internalTest?err('internal_test_configuration_missing',409):err('forbidden',403);
   const tenant=await c.prepare("SELECT id,display_name FROM tenants WHERE id=? AND status='active' AND storage_mode='shared'").bind(tid).first();
   if(!tenant)return internalTest?err('internal_test_tenant_unavailable',409):err('active_shared_tenant_required',403);
-  if(internalTest&&req.method==='GET')return internalTestSnapshot(env,tid,clock());
+  if(internalTest&&req.method==='GET')return internalTestSnapshot(env,tid,clock(),user);
   if(internalTest&&d?.action==='consent')return submitInternalTestConsent(env,user,tid,d,clock());
   if(internalTest&&d?.action==='prepare')return prepareInternalTestJob(env,user,tid,d,clock());
   if(internalTest&&d?.action!=='start')return err('invalid_internal_test_action');

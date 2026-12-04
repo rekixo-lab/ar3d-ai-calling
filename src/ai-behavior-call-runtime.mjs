@@ -51,7 +51,9 @@ function validateGeneralConfig(raw){
 }
 export async function validateCallPack(pack){
  const c=validateGeneralConfig(pack?.config),m=pack?.manifest;
- if(!exact(m,['schemaVersion','tenantId','agentId','revision','configDigest','entries'])||m.schemaVersion!==1||!uuid(m.tenantId)||!uuid(m.agentId)||
+ const keys=['schemaVersion','tenantId','agentId','revision','configDigest','entries'];
+ if(digest(m?.ownerScopeHash))keys.push('ownerScopeHash');
+ if(!exact(m,keys)||m.schemaVersion!==1||!uuid(m.tenantId)||!uuid(m.agentId)||
   !Number.isInteger(m.revision)||m.revision<1||m.revision>100||!digest(m.configDigest)||!digest(pack.manifestSha256)||!Array.isArray(m.entries))invalid();
  if(await sha256hex('ar3d:behavior:v1:'+JSON.stringify([m.tenantId,m.agentId,m.revision,JSON.stringify(c)]))!==m.configDigest||
   await sha256hex('ar3d:behavior-pack:v1:'+JSON.stringify(m))!==pack.manifestSha256)invalid();

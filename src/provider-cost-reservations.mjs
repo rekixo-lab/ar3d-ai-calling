@@ -70,7 +70,7 @@ export function manualCostRows(config){
   LEFT JOIN provider_balance_covered_calls pc ON pc.tenant_id=r.tenant_id AND pc.job_id=r.job_id AND pc.provider='plivo' AND pc.snapshot_sequence<=?
   LEFT JOIN provider_balance_covered_calls sc ON sc.tenant_id=r.tenant_id AND sc.job_id=r.job_id AND sc.provider='sarvam' AND sc.snapshot_sequence<=?
   UNION ALL SELECT CASE WHEN a.state IN('claimed','failed') THEN 'held' ELSE 'settled' END AS state,
-   0 AS plivo,a.reserved_micros AS sarvam,0 AS mismatch FROM ai_behavior_audio_assets a
+   0 AS plivo,a.reserved_micros AS sarvam,0 AS mismatch FROM (SELECT state,reserved_micros,source,finished_at FROM ai_behavior_audio_assets UNION ALL SELECT state,reserved_micros,source,finished_at FROM ai_owner_test_audio_assets) a
    WHERE a.source='generated' AND (a.state IN('claimed','failed') OR NOT EXISTS(
     SELECT 1 FROM provider_balance_snapshots s WHERE s.sequence=? AND s.provider='sarvam'
      AND a.finished_at<=strftime('%Y-%m-%dT%H:%M:%fZ',s.created_at,'-60 seconds')))`,

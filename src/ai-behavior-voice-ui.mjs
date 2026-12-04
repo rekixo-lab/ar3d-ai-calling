@@ -1,7 +1,7 @@
 export const aiBehaviorVoiceJs=String.raw`// Saved-version private voice preparation. All API operations use the selected tenant and immutable version.
-function customBehaviorVoicePanel(tenantId,version,container){
+function customBehaviorVoicePanel(tenantId,version,container,ownerTest=false){
  const base='/v1/human/ai-behavior-voice/'+encodeURIComponent(version.id)+'/'+version.revision;
- const query='?tenantId='+encodeURIComponent(tenantId),card=div('card');
+ const query='?tenantId='+encodeURIComponent(tenantId)+(ownerTest?'&ownerTest=1':''),card=div('card');
  const status=node('p',{class:'note',role:'status',text:'Loading saved voice plan…'}),panel=div('stack');
  const rupees=v=>'₹'+(v/1000000).toFixed(4);
  let state=null,busy=false,promptId='';
@@ -18,10 +18,55 @@ function customBehaviorVoicePanel(tenantId,version,container){
   const note=node('textarea',{class:'field',rows:'2',maxlength:'300','aria-label':label}),ack=node('input',{type:'checkbox','aria-label':ackText});
   const decide=decision=>{
    if(!ack.checked||note.value.trim().length<10){status.textContent='Enter a review reason and check the acknowledgement.';return}
-   return work(async()=>{state=await submit(decision,note.value.trim());if(connected())status.textContent='Independent review recorded.'});
+   return work(async()=>{state=await submit(decision,note.value.trim());if(connected())status.textContent=ownerTest?'आपकी समीक्षा दर्ज हो गई।':'Independent review recorded.'});
   };
   return div('stack',lab(label,note),node('label',{class:'row'},[ack,ackText]),
    div('formrow',btn('Approve '+label.replace(' reason',''),()=>decide('approved')),btn('Reject '+label.replace(' reason',''),()=>decide('rejected'),true)));
+ }
+ function renderOwner(){
+  panel.append(title('मेरे नंबर ••••'+state.numberLast4+' की टेस्ट स्क्रिप्ट','h4'),
+   node('p',{text:'संस्करण '+version.revision+' · '+state.approvedPrompts+'/'+state.prompts.length+' क्लिप मंज़ूर'}));
+  const pending=state.prompts.filter(p=>!p.asset);
+  if(state.canPrepare&&pending.length&&pending.every(p=>Number.isSafeInteger(p.estimatedMicros))){
+   const estimate=pending.reduce((n,p)=>n+p.estimatedMicros,0);
+   const generate=btn('बाकी '+pending.length+' क्लिप बनाएँ · '+rupees(estimate),()=>{
+    if(!confirm('Sarvam से '+pending.length+' क्लिप बनाने का अनुमान '+rupees(estimate)+' है। आगे बढ़ें?'))return;
+    return work(async()=>{
+     for(const p of pending){
+      if(!connected())break;
+      status.textContent=p.label+' की आवाज़ बन रही है…';
+      state=await api(base+'/prompts/'+encodeURIComponent(p.id)+'/generate'+query,'POST',{digest:version.digest,speechSha256:p.speechSha256,expectedMicros:p.estimatedMicros,confirm:'GENERATE_REVIEWED_STATIC_PROMPT_NO_CALLS'});
+     }
+     if(connected())status.textContent='क्लिप की स्थिति नीचे देखें।';
+    });
+   });
+   generate.disabled=!state.generationConfigured||state.availableSarvamMicros<estimate;panel.append(generate);
+  }
+  for(const p of state.prompts){
+   const row=div('card',title(p.label,'h4'),node('p',{text:p.text})),a=p.asset;
+   if(a)row.append(node('p',{text:a.state}));
+   if(a&&['ready','approved','rejected'].includes(a.state)){
+    const endpoint=base+'/prompts/'+encodeURIComponent(p.id);
+    const player=node('audio',{controls:'controls',preload:'none',src:endpoint+'/audio'+query,'aria-label':p.label});
+    row.append(player);
+    if(state.isLatest&&a.canReview){
+     const controls=div('formrow');
+     player.addEventListener('ended',()=>row.append(controls),{once:true});
+     for(const [decision,label] of [['approved','आवाज़ सही है'],['rejected','बदलाव चाहिए']]){
+      controls.append(btn(label,()=>work(async()=>{
+       state=await api(endpoint+'/review'+query,'POST',{audioSha256:a.sha256,decision,reason:decision==='approved'?'Owner listened and accepted this exact test clip.':'Owner listened and rejected this exact test clip.',acknowledgeListened:true});
+      })));
+     }
+     row.append(node('p',{text:'पूरी क्लिप सुनकर अपना फ़ैसला चुनें।'}));
+    }
+   }
+   if(a&&['failed','rejected'].includes(a.state))row.append(node('p',{text:'इस क्लिप को बदलने के लिए नया संस्करण सेव करें।'}));
+   panel.append(row);
+  }
+  if(state.canReview)panel.append(btn('इस स्क्रिप्ट को मेरे नंबर के टेस्ट के लिए मंज़ूर करें',()=>{
+   if(!confirm('क्या आपने इस संस्करण की सभी पंक्तियाँ पढ़ ली हैं और अपने नंबर के टेस्ट के लिए इन्हें मंज़ूर करते हैं?'))return;
+   return work(async()=>{state=await api(base+'/review'+query,'POST',{digest:version.digest,decision:'approved',reason:'Owner reviewed the exact script for the verified internal test number.',acknowledge:true})});
+  }));
  }
  function render(){
   if(!connected()||busy)return;
@@ -30,6 +75,10 @@ function customBehaviorVoicePanel(tenantId,version,container){
   if(state.digest!==version.digest||state.revision!==version.revision){
    panel.append(node('p',{class:'note',text:'Saved version changed. Reopen the exact version.'}));return;
   }
+  if(ownerTest){renderOwner();return}
+  if(state.ownerTestAvailable)panel.append(btn('मेरे नंबर पर टेस्ट के लिए समीक्षा करें',()=>{
+   container.replaceChildren();customBehaviorVoicePanel(tenantId,version,container,true);
+  },true));
   const v=state.voice,stream=v.streamAudio==='mulaw8k',liveConsent=v.streamConsentVersion===1,grounded=v.groundedRepliesVersion===1,fileLabel=stream?'WAV':'MP3',maxUpload=stream?1114112:524288;
   panel.append(node('p',{class:'muted',text:'Version '+state.revision+' · '+state.digest.slice(0,12)+' · '+(state.isLatest?'latest':'historical')}),
    node('p',{text:'Script review: '+(state.review?.decision||'awaiting independent review')}),
@@ -94,7 +143,7 @@ function customBehaviorVoicePanel(tenantId,version,container){
    }else panel.append(node('p',{class:'muted',text:'Synthesis is unavailable for this prompt: MP3-only delivery, unsupported speaker, or private/dynamic-looking text.'}));
   }
  }
- card.append(title('Saved-version voice preparation','h4'),node('p',{class:'note',text:'Upload or generate each exact script prompt, listen and review it independently. Grounded live replies may paraphrase one approved public FAQ only; private account data and unsupported facts use the safe fallback. For sensitive customer-specific data use the verified notice path, not static prompts.'}),refresh,status,panel);
+ card.append(title(ownerTest?'अपने नंबर की टेस्ट समीक्षा':'Saved-version voice preparation','h4'),node('p',{class:'note',text:ownerTest?'यह मंज़ूरी सिर्फ आपके टेस्ट नंबर के लिए है। कॉल अलग से शुरू होती है।':'Upload or generate each exact script prompt, listen and review it independently. Grounded live replies may paraphrase one approved public FAQ only; private account data and unsupported facts use the safe fallback. For sensitive customer-specific data use the verified notice path, not static prompts.'}),refresh,status,panel);
  container.append(card);work(load);
 }
 `;

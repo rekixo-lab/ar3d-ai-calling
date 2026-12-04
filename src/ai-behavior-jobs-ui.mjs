@@ -267,6 +267,12 @@ function behaviorInternalTestPanel(){
  function render(){
   if(!snapshot||!card.isConnected)return;
   readiness.replaceChildren();consentArea.replaceChildren();versionArea.replaceChildren();jobArea.replaceChildren();
+  for(const saved of snapshot.ownerVersions||[]){
+   const reviewBox=div('stack');
+   versionArea.append(btn('मेरे नंबर की स्क्रिप्ट और आवाज़ जाँचें · '+saved.name,()=>{
+    reviewBox.replaceChildren();customBehaviorVoicePanel(snapshot.tenantId,saved,reviewBox,true);
+   },true),reviewBox);
+  }
   if(snapshot.state!=='ready'){
    status.textContent='Internal test is not configured: '+snapshot.state.replaceAll('_',' ')+'. Check the existing AR3D_SCRIPTED_PILOT tenant, lead and verified number settings.';
    prepare.disabled=true;start.disabled=true;return;
@@ -315,7 +321,7 @@ function behaviorInternalTestPanel(){
   if(selected)versionArea.append(node('p',{class:selected.naturalReady&&selected.fundingReady?'muted':'note',
    text:selected.naturalReady&&selected.fundingReady?'Approved live voice package ready · '+selected.prompts+' reviewed audio prompts · grounded conversational replies enabled.':
     (selected.reason||'This agent is not ready for a natural real-time test.')})); 
-  if(!snapshot.versions.length)versionArea.append(node('p',{class:'note',text:'Create a Custom AI in the AR3D Internal tenant with Conversational mode, Live voice, structured FAQ recognition, Semantic and Grounded Replies enabled. Obtain independent script review and approve every audio prompt.'}));
+  if(!snapshot.versions.length&&!snapshot.ownerVersions?.length)versionArea.append(node('p',{class:'note',text:'Create a Custom AI in the AR3D Internal tenant with Conversational mode, Live voice, structured FAQ recognition, Semantic and Grounded Replies enabled. Obtain independent script review and approve every audio prompt.'}));
   prepare.disabled=busy||!!job||c.status!=='approved'||!r.carrierReady||!r.callingWindowOpen||!r.walletReady||!selected?.naturalReady||!selected?.fundingReady;
   if(job){
    jobArea.append(table(['Internal test job','State','Outcome','Connected','Billed','Verified'],[[job.id,job.state.replaceAll('_',' '),job.result||'—',job.connectedSeconds==null?'—':job.connectedSeconds+' sec',job.billedSeconds==null?'—':job.billedSeconds+' sec',job.verifiedAt?formatIst(job.verifiedAt):'—']]));

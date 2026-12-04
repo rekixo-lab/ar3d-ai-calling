@@ -3,7 +3,7 @@ import {positivePropertyFollowup} from './ai-behavior-property-followup.mjs';
 // remains in the verified notice path; a provider/DND purpose is never inferred.
 import {uuid,digest,requestId,reference,exact,iso} from './industry-notice-common.mjs';
 import {sha256hex} from './core.mjs';
-import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
+import {readInternalJobPack} from './ai-behavior-voice-routes.mjs';
 import {beginBehaviorCall,inspectBehaviorCall} from './ai-behavior-call-runtime.mjs';
 import {industryActorPredicate} from './industry-dispatch-authority.mjs';
 import {campaignDispatchInterlock} from './calling-dispatch-pause.mjs';
@@ -53,7 +53,7 @@ export async function validatePublicCallPack(pack){
 }
 export async function currentBehaviorPack(env,j,{latest=false}={}){
  const pin=behaviorPin(j);
- const pack=await readApprovedBehaviorPack(env,{tenantId:pin.tenantId,agentId:pin.agentId,revision:pin.revision,configDigest:pin.configDigest,manifestDigest:pin.manifestDigest,requireLatest:latest});
+ const pack=await readInternalJobPack(env,{tenantId:pin.tenantId,agentId:pin.agentId,revision:pin.revision,configDigest:pin.configDigest,manifestDigest:pin.manifestDigest,requireLatest:latest},j);
  if((pack.config.language==='en'?'en':'hi')!==j.language)throw Error('behavior_job_language_changed');
  if(realtimeBehaviorPack(pack)&&!callSeconds(j.max_seconds))throw Error('behavior_realtime_duration_invalid');
  return validatePublicCallPack(pack);
