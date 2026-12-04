@@ -542,11 +542,13 @@ jobs:
       - name: Deploy only the new AR3D AI Calling Worker
         id: publish
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.auth.outputs.recovered != 'true'
+        env:
+          FUNDED_CLAIM: ${{ secrets.AR3D_INTERNAL_TEST_FUNDED_CLAIM_ID }}
         shell: bash
         run: |
           set -euo pipefail
           node scripts/stamp-production-release.mjs
-          npx --yes wrangler@4.169.0 deploy --keep-vars --config wrangler.jsonc 2>&1 | tee /tmp/ar3d-calling-wrangler-deploy.log
+          npx --yes wrangler@4.169.0 deploy --keep-vars --config wrangler.jsonc --var "AR3D_INTERNAL_TEST_FUNDED_CLAIM_ID:${FUNDED_CLAIM:-disabled}" 2>&1 | tee /tmp/ar3d-calling-wrangler-deploy.log
           # Wrangler's published workers.dev URL is non-secret; never construct
           # a URL from Cloudflare credentials or accept unrelated Worker names.
           URL="$(grep -Eo 'https://ar3d-ai-calling\.[a-z0-9-]+\.workers\.dev/?' /tmp/ar3d-calling-wrangler-deploy.log | head -n 1 || true)"
