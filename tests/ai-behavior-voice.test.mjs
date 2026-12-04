@@ -628,6 +628,14 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   const approved=await expect(await internal('GET',undefined,reviewNow),200);
   assert.equal(approved.consent.status,'approved');
 
+  await sync(f,'plivo',20000000);await sync(f,'sarvam',20000000);
+  f.env.AR3D_INTERNAL_TEST_FUNDED_CLAIM_ID=crypto.randomUUID();
+  const unmatched=await expect(await internal('GET',undefined,reviewNow),200);
+  assert.equal(unmatched.versions[0].fundingReady,false);
+  f.env.AR3D_INTERNAL_TEST_FUNDED_CLAIM_ID=consent.consent.claimId;
+  const scoped=await expect(await internal('GET',undefined,reviewNow),200);
+  assert.deepEqual(scoped.readiness.testReserveMicros,{plivo:672600,sarvam:9300000});
+  assert.equal(scoped.versions[0].fundingReady,true);
   const prepared=await expect(await internal('POST',{tenantId:tid,action:'prepare',agentId:v.id,revision:v.revision,
    configDigest:v.digest,manifestDigest:pack.manifestSha256,confirm:'PREPARE_ONE_INTERNAL_CUSTOM_AI_TEST'},reviewNow),201);
   assert.equal(prepared.state,'reviewed');
@@ -652,6 +660,9 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
 
   const funded=await fundBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:startNow+2000});
   assert.equal(funded.state,'funded');
+  const reserved=f.c.db.prepare('SELECT plivo_micros,sarvam_micros FROM provider_cost_reservations WHERE job_id=?').get(prepared.jobId);
+  assert.equal(reserved.plivo_micros,672600);
+  assert.equal(reserved.sarvam_micros,9300000);
   const dispatched=await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:startNow+3000,
    fetcher:async()=>Response.json({request_uuid:requestUuid},{status:202})});
   assert.equal(dispatched.state,'submitted');

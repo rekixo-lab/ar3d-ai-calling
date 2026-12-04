@@ -292,6 +292,7 @@ function behaviorInternalTestPanel(){
    node('p',{class:r.semanticFundingConfigured?'muted':'note',
     text:r.semanticFundingConfigured?'Separate Sarvam conversation funding is configured · '+r.semanticRequestsRemaining+' daily requests remain.':'Natural replies require the separate Sarvam Conversation API key, approval reference, daily limit, future expiry and at least two daily requests remaining. Configure these Worker secrets before calling.'}),
    node('p',{class:'muted',text:'The approved consent / greeting / question audio remains a reviewed voice asset. Customer turns use the real-time 8 kHz stream; approved FAQ replies can be selected and spoken dynamically. This is not the legacy fixed-question MP3 engine.'}));
+  if(r.testReserveMicros)readiness.append(node('p',{class:'muted',text:'Estimated 90-second reservation: Plivo ₹'+(r.testReserveMicros.plivo/1000000).toFixed(4)+' and Sarvam ₹'+(r.testReserveMicros.sarvam/1000000).toFixed(4)+'. Actual charges are reconciled after the call.'}));
   if(c.status==='pending'){
    consentArea.append(node('p',{class:'note',text:'One-time consent evidence is pending review. Approve it below before preparing a call.'}),consentApprove);
   }else if(c.status==='approved'){

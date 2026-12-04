@@ -8,8 +8,8 @@ import {approvedCampaignPhone} from './scripted-phone-pilot.mjs';
 import {readApprovedBehaviorPack} from './ai-behavior-voice-routes.mjs';
 import {assertCurrentPropertyKnowledge} from './ai-behavior-property-knowledge.mjs';
 import {uuid,digest,exact,reference,purposeCode,callSeconds,behaviorReviewDigest,behaviorEligibility,behaviorJob,validatePublicCallPack,currentBehaviorPack,behaviorDeadline,realtimeBehaviorPack,realtimeBudgetOkay,behaviorRealtimePolicy,realtimeDurationAllowed,realtimeConcurrencyLimit,behaviorVoiceEvidence,behaviorCommunicationType} from './ai-behavior-jobs-common.mjs';
-import {behaviorDispatchConfig,behaviorDispatchReadiness} from './ai-behavior-dispatch.mjs';
-import {moneyBudgetConfig,providerBudgetPosition} from './provider-cost-reservations.mjs';
+import {behaviorDispatchConfig,behaviorDispatchReadiness,behaviorJobBudget} from './ai-behavior-dispatch.mjs';
+import {providerBudgetPosition} from './provider-cost-reservations.mjs';
 import {readBehaviorAccountingRows,behaviorProviderEvidence,staffProviderEvidence} from './ai-behavior-provider-evidence.mjs';
 import {firstPartyConsentExpiry,firstPartyDndExpiry} from './first-party-calling-policy.mjs';
 import {semanticFundingConfig} from './ai-behavior-semantic.mjs';
@@ -63,6 +63,11 @@ async function internalTestScope(env,tenantId,now){
  return {state:'ready',tenant,lead,leadId,destination,blocked,globalSuppressed:!!global,claim,consentStatus};
 }
 
+function internalTestBudget(env,scope){
+ return behaviorJobBudget(env,{tenant_id:scope.tenant.id,lead_id:scope.leadId,destination:scope.destination,
+  purpose_code:INTERNAL_TEST_PURPOSE,max_seconds:90,consent_ref:scope.claim?.evidenceReference});
+}
+
 async function internalTestSemanticCapacity(env,now){
  const policy=semanticFundingConfig(env);
  if(!policy||policy.until<=now)return {ready:false,remaining:0};
@@ -80,7 +85,7 @@ async function internalTestSnapshot(env,tenantId,now){
  const semanticCapacity=await internalTestSemanticCapacity(env,now),semanticConfigured=semanticCapacity.ready,versions=[];
  const wallet=await env.CONTROL_DB.prepare('SELECT balance_seconds AS seconds FROM tenant_minute_ledger WHERE tenant_id=? ORDER BY sequence DESC LIMIT 1').bind(tenantId).first();
  const walletSeconds=Number.isSafeInteger(wallet?.seconds)?wallet.seconds:0;
- const budgetConfig=readiness.ready?moneyBudgetConfig(readiness.ready.env):null;
+ const budgetConfig=readiness.ready?internalTestBudget(readiness.ready.env,scope):null;
  const providerPosition=budgetConfig?await providerBudgetPosition(env.CONTROL_DB,budgetConfig):{ready:false,remainingSeconds:0,reason:'provider_funding_not_configured'};
  const providerFundingReady=providerPosition.ready===true&&providerPosition.remainingSeconds>=90;
  const rows=await env.CONTROL_DB.prepare("SELECT v.agent_id AS id,v.revision,v.config_sha256 AS digest,v.config_json AS configJson FROM ai_behavior_versions v JOIN ai_behavior_reviews r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision AND r.decision='approved' WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC LIMIT 25").bind(tenantId).all();
@@ -104,6 +109,7 @@ async function internalTestSnapshot(env,tenantId,now){
   consent:{status:scope.consentStatus,blocked:scope.blocked,claimId:scope.claim?.id||null,expiresAt:scope.claim?.expiresAt||null},
   readiness:{carrierReady:!!readiness.ready,reason:readiness.reason,callingWindowOpen:readiness.windowOpen,
    semanticFundingConfigured:semanticConfigured,semanticRequestsRemaining:semanticCapacity.remaining,walletSeconds,walletReady:walletSeconds>=90,
+   testReserveMicros:budgetConfig?.plivo.currency==='INR'&&budgetConfig.sarvam.currency==='INR'?{plivo:3*budgetConfig.plivo.pulseMicros,sarvam:3*budgetConfig.sarvam.pulseMicros}:null,
    providerBudgetReady:providerFundingReady,providerRemainingSeconds:providerPosition.remainingSeconds,providerBudgetReason:providerPosition.reason||null,realtimeMaxSeconds:behaviorRealtimePolicy(env).maxSeconds,
    configuredSharedSlots:realtimeConcurrencyLimit(env),providerAccountLiveVerified:false},
   versions,jobs:jobs.results.map(j=>({...j,verifiedAt:Number.isSafeInteger(j.verifiedAt)?new Date(j.verifiedAt).toISOString():null,
@@ -171,7 +177,7 @@ async function prepareInternalTestJob(env,user,tenantId,d,now){
  if(pack.config.mode!=='conversational'||!realtimeBehaviorPack(pack)||
   pack.config.voice.semanticVersion!==1||pack.config.voice.groundedRepliesVersion!==1)
   return err('internal_test_requires_live_grounded_conversational_agent',409);
- const budgetConfig=moneyBudgetConfig(readiness.ready.env),providerPosition=await providerBudgetPosition(env.CONTROL_DB,budgetConfig);
+ const budgetConfig=internalTestBudget(readiness.ready.env,scope),providerPosition=await providerBudgetPosition(env.CONTROL_DB,budgetConfig);
  if(!providerPosition.ready||providerPosition.remainingSeconds<90)return err('provider_balance_or_budget_insufficient',409);
  if(!realtimeDurationAllowed(env,90)||!realtimeBudgetOkay(budgetConfig,pack))
   return err('realtime_funding_or_capacity_required',409);
@@ -189,10 +195,10 @@ async function prepareInternalTestJob(env,user,tenantId,d,now){
   provider_ref:phoneConfig.callerApprovalReference,provider_account_id:phoneConfig.authId,caller:phoneConfig.caller,
   reviewed_by:user.id,reviewed_at:stamp,review_expires_at:reviewExpiresAt,updated_at:stamp};
  job.review_sha256=await behaviorReviewDigest(job);
- const saved=await env.CRM_DB.prepare("INSERT INTO ai_behavior_call_jobs(tenant_id,id,lead_id,agent_id,revision,config_sha256,manifest_sha256,purpose_code,max_seconds,language,destination,lead_updated_at,consent_ref,dnd_ref,provider_ref,provider_account_id,caller,reviewed_by,reviewed_at,review_expires_at,updated_at,review_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+ const saved=await env.CRM_DB.prepare("INSERT INTO ai_behavior_call_jobs(tenant_id,id,lead_id,agent_id,revision,config_sha256,manifest_sha256,purpose_code,max_seconds,language,destination,lead_updated_at,consent_ref,dnd_ref,provider_ref,provider_account_id,caller,reviewed_by,reviewed_at,review_expires_at,updated_at,review_sha256) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM ai_behavior_call_jobs WHERE tenant_id=? AND lead_id=? AND purpose_code=? AND consent_ref=?)")
   .bind(job.tenant_id,job.id,job.lead_id,job.agent_id,job.revision,job.config_sha256,job.manifest_sha256,job.purpose_code,
    job.max_seconds,job.language,job.destination,job.lead_updated_at,job.consent_ref,job.dnd_ref,job.provider_ref,
-   job.provider_account_id,job.caller,job.reviewed_by,job.reviewed_at,job.review_expires_at,job.updated_at,job.review_sha256).run();
+   job.provider_account_id,job.caller,job.reviewed_by,job.reviewed_at,job.review_expires_at,job.updated_at,job.review_sha256,job.tenant_id,job.lead_id,job.purpose_code,job.consent_ref).run();
  if(Number(saved.meta?.changes||0)!==1)return err('internal_test_job_conflict',409);
  return reply({jobId:job.id,state:'reviewed',maxSeconds:job.max_seconds,destinationLast4:job.destination.slice(-4),
   callsStarted:0,notice:'One reviewed real-time Custom AI test job is ready. No call has been placed. Use Start one test call to authorize the single call.'},201);
@@ -321,7 +327,7 @@ export async function handleBehaviorCallJobs(req,env,user,{now=Date.now()}={}){
     const pack=packages.get(key);
     if(realtimeBehaviorPack(pack)){
      if(!realtimeDurationAllowed(env,j.max_seconds))return err('behavior_realtime_duration_exceeds_reviewed_capacity',409);
-     if(!realtimeBudgetOkay(moneyBudgetConfig(ready.env),pack))return err('behavior_realtime_funding_rate_required',409);
+     if(!realtimeBudgetOkay(behaviorJobBudget(ready.env,j),pack))return err('behavior_realtime_funding_rate_required',409);
     }
    }
    if(!await currentIndustryDispatchAuthorizer(c,user,tid,clock()))return err('forbidden',403);

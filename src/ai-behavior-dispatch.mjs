@@ -13,6 +13,18 @@ import {readVerifiedPlivoCdr} from './plivo-verified-cdr.mjs';
 const state=s=>({state:s});
 const clockFrom=now=>{const start=Date.now();return ()=>now+Math.max(0,Date.now()-start)};
 const enabled=behaviorCallsEnabled;
+// The production operator may fund one owner-consented internal test at the
+// higher live-reply rate. All balance, snapshot and wallet guards still apply.
+export function behaviorJobBudget(env,job){
+ const base=moneyBudgetConfig(env),claim=env.AR3D_INTERNAL_TEST_FUNDED_CLAIM_ID;
+ if(!uuid(claim)||job.consent_ref!=='internal-ai-test-owner:'+claim||
+    job.purpose_code!=='internal_ai_test'||job.max_seconds!==90||
+    job.tenant_id!==env.AR3D_SCRIPTED_PILOT_TENANT_ID||job.lead_id!==env.AR3D_SCRIPTED_PILOT_LEAD_ID||
+    job.destination!==env.AR3D_SCRIPTED_PILOT_VERIFIED_NUMBER)return base;
+ if(base?.fundingGuard?.kind!=='manual_balance'||base.plivo.currency!=='INR'||base.sarvam.currency!=='INR'||
+    base.plivo.pulseMicros>224200||base.sarvam.pulseMicros>3100000)return null;
+ return {...base,sarvam:{...base.sarvam,pulseMicros:3100000}};
+}
 export async function behaviorDispatchReadiness(baseEnv,{now=Date.now(),purposeCode=null}={}){
  const blocked=reason=>({ready:null,reason,windowOpen:inCallingWindow(now)});
  try{
@@ -66,14 +78,15 @@ export async function fundBehaviorJob(baseEnv,{tenantId:tid,jobId:id,now=Date.no
  j=await behaviorJob(db,tid,id);
  if(!j||j.state!=='authorized'||j.release_expires_at<=now+behaviorDeadline(j))return state('release_unavailable');
  const approved=await currentBehaviorJob(env,j,now,{latest:true});
- if(!approved||realtimeBehaviorPack(approved.pack)&&!realtimeBudgetOkay(moneyBudgetConfig(env),approved.pack))return state('release_unavailable');
+ const budget=behaviorJobBudget(env,j);
+ if(!budget||!approved||realtimeBehaviorPack(approved.pack)&&!realtimeBudgetOkay(budget,approved.pack))return state('release_unavailable');
  const settings=await dispatchSettings(env),stamp=clock(),liveCap=realtimeBehaviorPack(approved.pack)?Math.min(realtimeConcurrencyLimit(env),settings.maxConcurrent):settings.maxConcurrent;
  if(!inCallingWindow(stamp)||j.release_expires_at<=stamp+behaviorDeadline(j))return state('release_unavailable');
  const claim=await db.prepare("UPDATE ai_behavior_call_jobs SET state='claiming',claimed_at=?,updated_at=? WHERE tenant_id=? AND id=? AND state='authorized' AND updated_at=? AND revoked_at IS NULL AND release_expires_at>? AND "+behaviorEligibility+" AND "+sharedTenantUnknown+" AND "+sharedTenantCapacityCount+"<? AND "+sharedCapacityCount+"<? AND NOT EXISTS(SELECT 1 FROM ("+commercialCapacityRows+") occupied WHERE occupied.tenant_id=ai_behavior_call_jobs.tenant_id AND occupied.lead_id=ai_behavior_call_jobs.lead_id)").bind(stamp,stamp,tid,id,j.updated_at,stamp+behaviorDeadline(j),tid,tid,Math.min(liveCap,settings.maxPerCompany),liveCap).run();
  if(claim.meta.changes!==1)return state('capacity_or_scope_changed');
  j={...j,state:'claiming',claimed_at:stamp,updated_at:stamp};
  try{
-  const held=await reserveBudgetedMinutes(env.CONTROL_DB,{tenantId:tid,job:id,maxSeconds:j.max_seconds,now:stamp,globalCap:fundingCap(env),config:moneyBudgetConfig(env)});
+  const held=await reserveBudgetedMinutes(env.CONTROL_DB,{tenantId:tid,job:id,maxSeconds:j.max_seconds,now:stamp,globalCap:fundingCap(env),config:budget});
   const fresh=await behaviorJob(db,tid,id);
   if(!fresh||fresh.state!=='claiming')return state('locked');
   if(!held.ok||held.replayed){
