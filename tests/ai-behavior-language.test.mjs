@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {normalizeBehaviorAnswer,matchBehaviorKnowledge,matchBehaviorKnowledgeTurn,behaviorStopRequested,safeBehaviorKnowledgeAlias,behaviorDirectHumanRequest} from '../src/ai-behavior-language.mjs';
 import {transcribeSarvamRecordedAnswer} from '../src/scripted-speech.mjs';
 const q=type=>({type,choices:[]});
+test('the advertised standalone STOP command is distinct from a question about a stop',()=>{
+ for(const phrase of ['STOP!', ' स्टॉप। ', 'स्टाप'])assert.equal(behaviorStopRequested(phrase),true,phrase);
+ for(const phrase of ['where is the bus stop?', 'बस स्टॉप कहाँ है?', 'do not stop'])assert.equal(behaviorStopRequested(phrase),false,phrase);
+});
 test('natural Indian spoken quantities are canonical only when unambiguous',()=>{
  for(const [speech,expected] of [
   ['पंद्रह लाख रुपये','1500000'],['१५ लाख','1500000'],['two lakh fifty thousand','250000'],['डेढ़ लाख','150000'],
