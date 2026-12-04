@@ -482,6 +482,26 @@ jobs:
       - name: Install append-only platform-wide Do Not Call registry for new databases
         if: (github.event_name == 'push' && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: npx --yes wrangler@4.169.0 d1 execute ar3d-calling-control --remote --yes --config wrangler.jsonc --file migrations/control/0059_global_call_suppressions.sql
+      - name: Upgrade existing phone constraints to D1-compatible patterns
+        if: github.event_name == 'push' || inputs.operation == 'initialize' || inputs.operation == 'deploy'
+        run: |
+          for store in control crm; do
+            if [[ "$store" == control ]]; then
+              db=ar3d-calling-control
+              probe_table=global_call_suppressions
+              migration=migrations/control/0060_d1_phone_checks.sql
+            else
+              db=ar3d-calling-shared-crm
+              probe_table=lead_consent_claims
+              migration=migrations/crm/0038_d1_phone_checks.sql
+            fi
+            cli=(npx --yes wrangler@4.169.0 d1 execute "$db" --remote --yes --config wrangler.jsonc)
+            probe="SELECT COUNT(*) AS legacy FROM sqlite_schema WHERE name='$probe_table' AND instr(sql, '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]') > 0"
+            count=$("${cli[@]}" --json --command "$probe" | jq -er '.[0] | select(.success == true) | .results[0].legacy')
+            if [[ "$count" != 0 ]]; then
+              "${cli[@]}" --file "$migration"
+            fi
+          done
       - name: Verify post-initialization schema before proceeding
         if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')) && steps.schema.outputs.schema_state == 'fresh') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'initialize')
         run: node scripts/main-cloudflare.mjs ready

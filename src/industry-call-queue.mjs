@@ -15,7 +15,7 @@ const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Re
 const reply=(d,status=200)=>Response.json(d,status===200?{headers}:{status,headers});
 const error=(code,status=400)=>reply({error:code},status);
 const fail=x=>{throw Error(x)};
-const localEligibility="v.decision='cleared' AND v.revision=(SELECT MAX(r.revision) FROM industry_recipient_reviews r WHERE r.tenant_id=v.tenant_id AND r.campaign_id=v.campaign_id AND r.lead_id=v.lead_id) AND v.destination=l.mobile_e164 AND v.lead_updated_at=l.updated_at AND l.mobile_e164 GLOB '+91[6-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' AND l.consent_status<>'denied' AND l.dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)";
+const localEligibility="v.decision='cleared' AND v.revision=(SELECT MAX(r.revision) FROM industry_recipient_reviews r WHERE r.tenant_id=v.tenant_id AND r.campaign_id=v.campaign_id AND r.lead_id=v.lead_id) AND v.destination=l.mobile_e164 AND v.lead_updated_at=l.updated_at AND (l.mobile_e164 GLOB '+91[6-9]?????????' AND substr(l.mobile_e164,4) NOT GLOB '*[^0-9]*' AND length(CAST(l.mobile_e164 AS BLOB))=13) AND l.consent_status<>'denied' AND l.dnd_status<>'blocked' AND NOT EXISTS(SELECT 1 FROM lead_opt_out_events o WHERE o.tenant_id=l.tenant_id AND o.lead_id=l.id)";
 async function access(env,user,tid,write,now){
  if(!uuid(tid)||!user)return null;
  if(user.globalRole==='super_admin'){

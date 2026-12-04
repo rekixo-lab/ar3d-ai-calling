@@ -122,12 +122,19 @@ async function submitInternalTestConsent(env,user,tenantId,d,now){
  const id=crypto.randomUUID(),at=new Date(now).toISOString(),expiresAt=new Date(now+86400000).toISOString(),
   evidenceReference='internal-ai-test-owner:'+id,sourceReference='AR3D internal test recipient confirmation';
  if(!await currentSuperAdminMfa(env.CONTROL_DB,user,now))return err('forbidden',403);
- await env.CRM_DB.batch([
-  env.CRM_DB.prepare("INSERT INTO lead_consent_claims(tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,expires_at,source_name,source_reference,submitted_by,submitted_at,review_status) VALUES(?,?,?,?,'yes','explicit',?,'other',?,?,?,?,?,?,?,'pending')")
-   .bind(tenantId,id,scope.leadId,scope.destination,INTERNAL_TEST_PURPOSE,evidenceReference,at,expiresAt,'AR3D Internal Test',sourceReference,user.id,at),
-  env.CRM_DB.prepare("INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at) VALUES(?,?,'human:'||?,'consent_claim.submitted',?,?)")
+ const [insert]=await env.CRM_DB.batch([
+  env.CRM_DB.prepare("INSERT INTO lead_consent_claims(tenant_id,id,lead_id,destination,declared_status,consent_type,purpose_code,channel,evidence_reference,captured_at,expires_at,source_name,source_reference,submitted_by,submitted_at,review_status) SELECT ?,?,?,?,'yes','explicit',?,'other',?,?,?,?,?,?,?,'pending' WHERE (SELECT id FROM lead_consent_claims WHERE tenant_id=? AND lead_id=? AND destination=? AND purpose_code=? ORDER BY submitted_at DESC,id DESC LIMIT 1) IS ?")
+   .bind(tenantId,id,scope.leadId,scope.destination,INTERNAL_TEST_PURPOSE,evidenceReference,at,expiresAt,'AR3D Internal Test',sourceReference,user.id,at,tenantId,scope.leadId,scope.destination,INTERNAL_TEST_PURPOSE,scope.claim?.id??null),
+  env.CRM_DB.prepare("INSERT INTO crm_audit_events(tenant_id,id,actor,action,target_id,created_at) SELECT ?,?,'human:'||?,'consent_claim.submitted',?,? WHERE changes()=1")
    .bind(tenantId,crypto.randomUUID(),user.id,scope.leadId,at)
  ]);
+ if(insert.meta.changes===0){
+  const latest=await internalTestScope(env,tenantId,now);
+  if(latest.consentStatus==='pending'||latest.consentStatus==='approved'){
+   return reply({consent:{status:latest.consentStatus,claimId:latest.claim.id,expiresAt:latest.claim.expiresAt},callsStarted:0,replayed:true});
+  }
+  return err('internal_test_consent_changed',409);
+ }
  return reply({consent:{status:'pending',claimId:id,expiresAt},consentGranted:false,executionAllowed:false,callsStarted:0,
   notice:'One-time internal test consent evidence was recorded as pending. Review it before preparing the call.'},201);
 }
