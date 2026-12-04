@@ -10,7 +10,11 @@ const skip=/^(?:skip|skip question|छोड़िए|छोड़ दो|नह
 // Additional explicit suppression requests in natural English/Hindi/Hinglish.
  // Keep ordinary refusals, unanswered calls and callback requests distinct.
 const moreStop=/(?:\b(?:stop (?:contacting|phoning|ringing) me|never (?:call|contact|ring|phone) me again|do not ring me again|don['’]?t ring me again|i (?:do not|don['’]?t) want (?:to receive )?(?:any more|any further) calls|(?:take|remove) (?:me|my number) (?:off|from) (?:your|the) (?:calling|call|contact|marketing) list)\b|(?:कॉल|फोन|फ़ोन)\s+(?:न\s*(?:करें|करे|करना|कीजिए|लगाएं|लगाएँ)|नहीं\s*(?:लगाना|लगाइए)|ना\s*(?:करें|करना|कीजिए))|(?:call|phone)\s+na\s+(?:karna|karo|karein|karen|kariye|lagana)\b|(?:mera|mere)\s+(?:number|nambar)\s+(?:ko\s+)?(?:calling|call|contact)\s+list\s+se\s+hata)/iu;
-export const behaviorStopRequested=s=>typeof s==='string'&&s.length<=2000&&!bad.test(s)&&(stop.test(behaviorSpokenKey(s))||moreStop.test(behaviorSpokenKey(s)));
+export function behaviorStopRequested(s){
+ if(typeof s!=='string'||s.length>2000||bad.test(s))return false;
+ const phrase=behaviorSpokenKey(s);
+ return phrase==='stop'||phrase==='स्टॉप'||phrase==='स्टाप'||stop.test(phrase)||moreStop.test(phrase);
+}
 export const behaviorEndRequested=s=>end.test(behaviorSpokenKey(s));
 export const behaviorRepeatRequested=s=>repeat.test(behaviorSpokenKey(s));
 export const behaviorSkipRequested=s=>skip.test(behaviorSpokenKey(s));
