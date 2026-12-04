@@ -127,7 +127,7 @@ export async function handleIndustryCampaigns(req,env,user,{now=Date.now()}={}){
    if(!member)return fail('client_admin_required',403);
    // Parameterized literal substring: percent/underscore in search are literal.
    const rows=await db.prepare(`SELECT l.id,l.name,substr(l.mobile_e164,-4) AS destinationLast4 FROM leads l WHERE l.tenant_id=?
-    AND NOT ${suppressed} AND l.mobile_e164 GLOB '+91[6-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
+    AND NOT ${suppressed} AND (l.mobile_e164 GLOB '+91[6-9]?????????' AND substr(l.mobile_e164,4) NOT GLOB '*[^0-9]*' AND length(CAST(l.mobile_e164 AS BLOB))=13)
     AND NOT EXISTS(SELECT 1 FROM industry_campaign_candidates a WHERE a.tenant_id=l.tenant_id AND a.campaign_id=? AND a.lead_id=l.id)
     AND (?='' OR instr(lower(l.name),lower(?))>0 OR instr(l.mobile_e164,?)>0)
     ORDER BY l.created_at DESC,l.id LIMIT 51 OFFSET ?`).bind(tid,campaign.id,page.q,page.q,page.q,page.offset).all();
@@ -148,7 +148,7 @@ export async function handleIndustryCampaigns(req,env,user,{now=Date.now()}={}){
      AND EXISTS(SELECT 1 FROM industry_campaigns c WHERE c.tenant_id=l.tenant_id AND c.id=? AND c.archived_at IS NULL)
      AND (SELECT COUNT(*) FROM industry_campaign_candidates a WHERE a.tenant_id=l.tenant_id AND a.campaign_id=?)+?<=1000
      AND (SELECT COUNT(*) FROM leads l WHERE l.tenant_id=? AND l.id IN(SELECT value FROM json_each(?)) AND NOT ${suppressed}
-      AND l.mobile_e164 GLOB '+91[6-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
+      AND (l.mobile_e164 GLOB '+91[6-9]?????????' AND substr(l.mobile_e164,4) NOT GLOB '*[^0-9]*' AND length(CAST(l.mobile_e164 AS BLOB))=13)
       AND NOT EXISTS(SELECT 1 FROM industry_campaign_candidates a WHERE a.tenant_id=l.tenant_id AND a.campaign_id=? AND a.lead_id=l.id))=?`)
      .bind(campaign.id,user.id,at,tid,ids,campaign.id,campaign.id,data.leadIds.length,tid,ids,campaign.id,data.leadIds.length),
     audit(db,tid,user,'industry.candidates_added',campaign.id,at,true)
@@ -197,7 +197,7 @@ export async function handleIndustryCampaigns(req,env,user,{now=Date.now()}={}){
     FROM industry_campaign_candidates a JOIN industry_campaigns c ON c.tenant_id=a.tenant_id AND c.id=a.campaign_id JOIN leads l ON l.tenant_id=a.tenant_id AND l.id=a.lead_id
     WHERE a.tenant_id=? AND a.campaign_id=? AND a.lead_id=? AND c.archived_at IS NULL
     AND COALESCE((SELECT MAX(v.revision) FROM industry_recipient_reviews v WHERE v.tenant_id=a.tenant_id AND v.campaign_id=a.campaign_id AND v.lead_id=a.lead_id),0)=?
-    AND (?=0 OR (l.updated_at=? AND l.mobile_e164=? AND NOT ${suppressed} AND l.mobile_e164 GLOB '+91[6-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'))`)
+    AND (?=0 OR (l.updated_at=? AND l.mobile_e164=? AND NOT ${suppressed} AND (l.mobile_e164 GLOB '+91[6-9]?????????' AND substr(l.mobile_e164,4) NOT GLOB '*[^0-9]*' AND length(CAST(l.mobile_e164 AS BLOB))=13)))`)
     .bind(data.baseRevision,data.decision,+clear,+clear,clear?consentReference:null,clear?data.dndReference.trim():null,clear?data.expiresAt:null,revoke?data.reason.trim():null,user.id,at,tid,campaign.id,data.leadId,data.baseRevision,+clear,target?.updated_at??null,target?.mobile_e164??null),
    audit(db,tid,user,'industry.recipient_'+data.decision,data.leadId,at,true)
   ]);
