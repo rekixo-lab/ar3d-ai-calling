@@ -18,6 +18,7 @@ Object.assign(iconPaths,{
  building:'M3 21h18 M5 21V5l8-2v18 M13 9h6v12 M8 8v1 M8 12v1 M8 16v1 M16 13v1 M16 17v1',
  check:'m5 12 4 4L19 6',close:'m6 6 12 12 M18 6 6 18',
  edit:'m15 5 4 4 M4 20l4-1L20 7l-4-4L4 15z',eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12 M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+ eyeOff:'M3 3l18 18 M10.6 10.6a2 2 0 0 0 2.8 2.8 M9.5 5.3A12.9 12.9 0 0 1 12 5c6.5 0 10 7 10 7a15.2 15.2 0 0 1-2.1 2.9 M6.2 6.2C3.5 8.2 2 12 2 12s3.5 7 10 7a10 10 0 0 0 5.1-1.3',
  download:'M12 3v13 M7 11l5 5 5-5 M4 17v4h16v-4',chevronLeft:'m15 6-6 6 6 6',chevronRight:'m9 6 6 6-6 6',
  alert:'M12 8v4 M12 16h.01 M10.3 3.9 2.5 18a1.4 1.4 0 0 0 1.3 2h16.4a1.4 1.4 0 0 0 1.3-2L13.7 3.9a2 2 0 0 0-3.4 0',
  history:'M3 12a9 9 0 1 0 3-6.7L3 8 M3 3v5h5 M12 7v5l3 2'
@@ -45,6 +46,22 @@ function buttonIcon(label){
 const btn=(label,fn,secondary=false)=>node('button',{class:'btn'+(secondary?' secondary':''),type:'button',onclick:fn},[icon(buttonIcon(label)),node('span',{text:label})]);
 const input=(name,type='text',placeholder='')=>node('input',{class:'field',name,type,placeholder,required:'required'});
 const lab=(text,control)=>node('label',{},[node('span',{class:'label',text}),control]);
+let passwordFieldId=0;
+function passwordLab(text,control,description='password'){
+ const id='auth-password-'+(++passwordFieldId);
+ control.id=id;
+ const toggle=node('button',{class:'password-visibility',type:'button','aria-controls':id,
+  'aria-label':'Show '+description,title:'Show '+description},icon('eye'));
+ toggle.addEventListener('click',()=>{
+  const reveal=control.type==='password';
+  control.type=reveal?'text':'password';
+  const action=(reveal?'Hide ':'Show ')+description;
+  toggle.setAttribute('aria-label',action);toggle.title=action;
+  toggle.replaceChildren(icon(reveal?'eyeOff':'eye'));
+ });
+ return div('password-label',node('label',{class:'label',for:id,text}),
+  div('password-control',control,toggle));
+}
 function notice(msg,isError=false){state.notice=msg;const old=document.getElementById('notice');if(old)old.remove();const area=document.getElementById('notice-anchor')||root;area.prepend(node('div',{id:'notice',class:'banner '+(isError?'err':'success'),text:msg}))}
 async function api(path,method='GET',payload){const r=await fetch(path,{method,credentials:'same-origin',headers:payload?{'Content-Type':'application/json'}:{},body:payload?JSON.stringify(payload):undefined,cache:'no-store'});const data=await r.json();if(!r.ok){const error=Error(data.error||data.code||data.notice||'Request failed');error.status=r.status;error.code=data.code;throw error}return data}
 function asError(e){notice(e instanceof Error?e.message:'Unexpected error',true)}
@@ -82,7 +99,7 @@ function login(emailValue='',message=''){
  const email=input('email','email','you@company.com'),pass=input('password','password','Enter your password');
  email.value=emailValue;email.autocomplete='username';pass.autocomplete='current-password';
  const submit=node('button',{class:'btn',type:'submit',text:'Sign in'});
- const form=node('form',{class:'stack'},[lab('Email address',email),lab('Password',pass),submit]);
+ const form=node('form',{class:'stack'},[lab('Email address',email),passwordLab('Password',pass),submit]);
  form.addEventListener('submit',async e=>{
   e.preventDefault();if(submit.disabled)return;submit.disabled=true;
   try{
@@ -100,8 +117,8 @@ function login(emailValue='',message=''){
 function teamPasswordView(email,temporaryPassword){
  const password=input('newPassword','password'),again=input('confirmPassword','password'),code=teamCode();
  for(const field of [password,again]){field.autocomplete='new-password';field.minLength=12;field.maxLength=128}
- const form=teamForm('Save new password',[lab('New password (12 or more characters)',password),
-  lab('Confirm new password',again),lab('Your authenticator code',code)],async()=>{
+ const form=teamForm('Save new password',[passwordLab('New password (12 or more characters)',password,'new password'),
+  passwordLab('Confirm new password',again,'confirmation password'),lab('Your authenticator code',code)],async()=>{
   if(password.value!==again.value)throw Error('The two passwords must match.');
   await api('/v1/human/team/finish-password-reset','POST',{email,temporaryPassword,password:password.value,code:code.value});
   openSignIn(email,'Password changed. Sign in with your new password and the next code from your authenticator.');
@@ -158,7 +175,7 @@ function inviteView(token){
  const email=input('email','email','invited@company.com'),pass=input('password','password','Minimum 8 characters');
  email.autocomplete='username';pass.minLength=8;pass.maxLength=128;pass.autocomplete='new-password';
  const submit=node('button',{class:'btn',type:'submit',text:'Activate client account'});
- const form=node('form',{class:'stack'},[lab('Invited email',email),lab('Create password',pass),submit]);
+ const form=node('form',{class:'stack'},[lab('Invited email',email),passwordLab('Create password',pass),submit]);
  form.addEventListener('submit',async e=>{
   e.preventDefault();if(submit.disabled)return;submit.disabled=true;
   try{
@@ -769,7 +786,7 @@ function teamEnrollView(token){
  password.autocomplete='off';password.maxLength=128;
  const card=div('card',title('Join the Super Admin team','h1'));
  root.replaceChildren(div('auth',card));
- card.append(teamForm('Set up authenticator',[lab('Invited email',email),lab('Password (existing password or 12+ characters for a new account)',password)],async()=>{
+ card.append(teamForm('Set up authenticator',[lab('Invited email',email),passwordLab('Password (existing password or 12+ characters for a new account)',password)],async()=>{
   const details={email:email.value,password:password.value,token};
   const setup=await api('/v1/human/team/setup','POST',details);
   const code=teamCode();

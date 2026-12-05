@@ -34,7 +34,17 @@ const nextCode=async secret=>{offset+=30000;return totpAt(secret,Math.floor(Date
 async function signIn(page,email,secret,pwd=password){
  await page.goto(origin+'/app#team');
  await page.getByLabel('Email address').fill(email);
- await page.getByLabel('Password',{exact:true}).fill(pwd);
+ const field=page.getByLabel('Password',{exact:true});
+ await field.fill(pwd);
+ assert.equal(await field.getAttribute('type'),'password');
+ const show=page.getByRole('button',{name:'Show password',exact:true});
+ assert.equal(await show.getAttribute('type'),'button');
+ await show.focus();await page.keyboard.press('Space');
+ assert.equal(await field.getAttribute('type'),'text');
+ assert.equal(await field.inputValue(),pwd);
+ await page.getByRole('button',{name:'Hide password',exact:true}).click();
+ assert.equal(await field.getAttribute('type'),'password');
+ assert.equal(await field.inputValue(),pwd);
  await page.getByRole('button',{name:'Sign in',exact:true}).click();
  await page.getByLabel('Verification code').fill(await nextCode(secret));
  await page.getByRole('button',{name:'Verify and sign in'}).click();
@@ -96,6 +106,18 @@ try{
  const personal='New-boss-personal-password-42';
  await resetting.getByLabel('New password (12').fill(personal);
  await resetting.getByLabel('Confirm new password').fill(personal);
+ const newField=resetting.getByLabel('New password (12');
+ const confirmationField=resetting.getByLabel('Confirm new password');
+ await resetting.getByRole('button',{name:'Show new password',exact:true}).click();
+ assert.equal(await newField.getAttribute('type'),'text');
+ assert.equal(await confirmationField.getAttribute('type'),'password');
+ await resetting.getByRole('button',{name:'Show confirmation password',exact:true}).click();
+ assert.equal(await confirmationField.getAttribute('type'),'text');
+ await resetting.getByRole('button',{name:'Hide new password',exact:true}).click();
+ assert.equal(await confirmationField.getAttribute('type'),'text');
+ await resetting.getByRole('button',{name:'Hide confirmation password',exact:true}).click();
+ assert.equal(await newField.inputValue(),personal);
+ assert.equal(await confirmationField.inputValue(),personal);
  await resetting.getByLabel('Your authenticator code').fill(await nextCode(bossSecret));
  await resetting.getByRole('button',{name:'Save new password'}).click();
  await resetting.getByText('Password changed.',{exact:false}).waitFor();
