@@ -25,8 +25,8 @@ const freshRow=(db,id)=>db.prepare('SELECT * FROM scripted_phone_pilots WHERE id
 const clockFrom=now=>{const start=Date.now();return ()=>now+Math.max(0,Date.now()-start)};
 function activeRow(a,b){return !!b&&b.hangup_at===null&&b.phase===a.phase&&b.turn===a.turn&&b.survey_json===a.survey_json&&b.provider_call_id===a.provider_call_id&&b.provider_request_id===a.provider_request_id}
 function deadline(j,row){return Math.min(row.expires_at,Date.parse(row.created_at)+behaviorDeadline(j),j.review_expires_at,j.release_expires_at)}
-async function current(env,row,now,{pack=true}={}){
- const j=await behaviorJob(env.CRM_DB,row.tenant_id,row.job_id);
+async function current(env,row,now,{pack=true,submittedJob=null}={}){
+ const j=submittedJob??await behaviorJob(env.CRM_DB,row.tenant_id,row.job_id);
  if(!j||!states.has(j.state)||!exactBehaviorSession(j,row)||row.hangup_at!==null||now>=deadline(j,row)||now<Date.parse(row.created_at))throw Error('behavior_call_unavailable');
  const live=await currentBehaviorJob(env,j,now,{hold:true,pack});
  if(!live)throw Error('behavior_call_scope_changed');
@@ -61,13 +61,12 @@ async function speech(config,row,c,now,env){
  if(waiting)out+='<Record action="'+esc(href(config,row,'behavior-turn/'+row.turn))+'" method="GET" fileFormat="mp3" maxLength="12" timeout="3" finishOnKey="#" playBeep="false"/>';
  return xml(out+(c.view.status==='transfer_requested'&&liveHandoffConfigured(env)?handoffRedirect(config,row):'<Hangup/>'));
 }
-export async function serveBehaviorVoiceAudio(req,env,config,id,arg,now){
+export async function serveBehaviorVoiceAudio(req,env,config,row,arg,now){
  const clock=clockFrom(now);
  try{
   const q=new URL(req.url).searchParams,match=/^([a-z][a-z0-9_]{0,39})\.(mp3|wav)$/.exec(arg||''),prompt=match?.[1],raw=q.get('expires'),sig=q.get('sig'),expires=Number(raw);
   if(!prompt||[...q].length!==2||q.getAll('expires').length!==1||q.getAll('sig').length!==1||!/^\d{13}$/.test(raw||'')||
    !Number.isSafeInteger(expires)||expires<=now||expires>now+60000||!digest(sig))return err('behavior_audio_unavailable',404);
-  const row=await freshRow(env.CONTROL_DB,id);
   if(!row||!isBehaviorCallSession(row)||row.provider_account_id!==config.authId||row.caller!==config.caller||
    !uuid(row.provider_call_id)||!['consent','question','completed','declined','needs_review'].includes(row.phase)||row.hangup_at!==null)return err('behavior_audio_unavailable',404);
   const pin=JSON.parse(row.survey_json).behavior?.progress?.pin;
@@ -79,7 +78,7 @@ export async function serveBehaviorVoiceAudio(req,env,config,id,arg,now){
    prompt!=='system_consent'&&c.view.play.includes(prompt)&&(row.phase==='question')===(c.view.status==='awaiting_reply');
   if(expires>c.deadline||!allowed)return err('behavior_audio_unavailable',404);
   const bytes=await readBehaviorPackPrompt(env,c.pack,prompt);
-  const fresh=await freshRow(env.CONTROL_DB,id),at=clock();
+  const fresh=await freshRow(env.CONTROL_DB,row.id),at=clock();
   if(!activeRow(row,fresh)||expires<=at)return err('behavior_audio_unavailable',404);
   const final=await current(env,fresh,at,{pack:false});
   if(final.company!==c.company)return err('behavior_audio_unavailable',404);
@@ -146,7 +145,9 @@ export async function handleBehaviorVoiceCallback(env,config,original,step,arg,p
   if(row.hangup_at!==null||row.expires_at<=now)return end();
   if(step==='answer'){
    if(!target(row,p)||request!==row.provider_request_id)return end();
-   const c=await current(env,row,clock());
+   // currentBehaviorJob still checks the live state and updated_at. During
+   // submission the job can move from posting to submitted, so reload it.
+   const c=await current(env,row,clock(),{submittedJob:j.state==='submitted'?j:null});
    if(row.provider_call_id)return row.provider_call_id===call&&row.phase==='consent'&&row.turn===0?await disclosure(config,row,c,clock()):end();
    const saved=await db.prepare("UPDATE scripted_phone_pilots SET provider_call_id=?,phase='consent' WHERE id=? AND phase IN('requested','unknown') AND provider_call_id IS NULL AND provider_request_id=? AND hangup_at IS NULL AND survey_json=?").bind(call,row.id,row.provider_request_id,row.survey_json).run();
    return saved.meta.changes===1?await disclosure(config,{...row,provider_call_id:call,phase:'consent'},c,clock()):end();

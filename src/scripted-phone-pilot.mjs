@@ -1005,7 +1005,7 @@ export async function handleScriptedPhoneCallback(req,env,{now=Date.now(),fetche
    const mediaConfig=callbackPhoneConfiguration(env,mediaRow,config);
    if(!mediaConfig||mediaRow.caller!==mediaConfig.caller)return error('not_found',404);
    if(step==='industry-audio')return serveSchoolVoiceAudio(req,env,mediaConfig,id,arg,now);
-   if(step==='behavior-audio')return serveBehaviorVoiceAudio(req,env,mediaConfig,id,arg,now);
+   if(step==='behavior-audio')return serveBehaviorVoiceAudio(req,env,mediaConfig,mediaRow,arg,now);
    if(!arg)return handleBehaviorStreamUpgrade(req,env,mediaConfig,id,{now,fetcher,finishOptOut:finishCampaignOptOut});
    return error('not_found',404);
   }
