@@ -27,6 +27,16 @@ test('client-declared consent mode is rejected and legacy declarations cannot st
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM calling_runs').get().n,0);
   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM calling_jobs').get().n,0);
   assert.equal(f.r.db.prepare("SELECT COUNT(*) AS n FROM crm_audit_events WHERE action='calling.consent_declared'").get().n,0);
+  const policy=()=>f.r.db.prepare('SELECT * FROM calling_policies WHERE tenant_id=?').get(tid);
+  const before=policy();
+  assert.equal((await route(f,'reviewed-consent',{tenantId:tid},client)).status,403);
+  assert.equal((await route(f,'reviewed-consent',{tenantId:tid,enabled:true},admin)).status,400);
+  for(let attempt=0;attempt<2;attempt++)assert.equal((await route(f,'reviewed-consent',{tenantId:tid},admin)).status,200);
+  assert.equal((await (await route(f,'policy',{tenantId:tid},admin,'GET')).json()).consentMode,'reviewed');
+  assert.deepEqual(policy(),before);
+  assert.equal(f.c.db.prepare("SELECT COUNT(*) AS n FROM tenant_audit_events WHERE tenant_id=? AND action='calling.consent_mode_reviewed'").get(tid).n,1);
+  for(const table of ['calling_clearances','calling_runs','calling_jobs'])
+   assert.equal(f.r.db.prepare('SELECT COUNT(*) AS n FROM '+table).get().n,0);
  }finally{f.close()}
 });
 

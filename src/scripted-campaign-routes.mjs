@@ -79,8 +79,8 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
  const action=path.slice(BASE.length+1);
  if(!['GET','POST'].includes(req.method))return fail('method_not_allowed',405);
  if(req.method==='POST'&&!mutationOriginAllowed(req))return fail('same_origin_required',403);
- const admin=['policy','clearances','reconcile','release-unused-reservation'].includes(action);
- if(!['policy','clearances','runs','state','results','all-results','reconcile','review-partial','capacity','enable-clients','release-unused-reservation','emergency-pause'].includes(action))return fail('not_found',404);
+ const admin=['policy','reviewed-consent','clearances','reconcile','release-unused-reservation'].includes(action);
+ if(!['policy','reviewed-consent','clearances','runs','state','results','all-results','reconcile','review-partial','capacity','enable-clients','release-unused-reservation','emergency-pause'].includes(action))return fail('not_found',404);
  try{
   const d=req.method==='POST'?await body(req):Object.fromEntries(url.searchParams);
   if(action==='emergency-pause'){
@@ -144,6 +144,15 @@ export async function handleScriptedCallingRequest(req,env,user,{now=Date.now()}
       !(UUID.test(d.jobId||'')||/^[a-f0-9]{32}$/i.test(d.jobId||'')))return fail('invalid_reservation_selection');
    const result=await releaseUnusedReservation(env,db,{tenantId:tid,jobId:d.jobId},user.id,now);
    return result.ok?json(result):fail(result.state,409);
+  }
+  if(action==='reviewed-consent'){
+   if(req.method!=='POST')return fail('method_not_allowed',405);
+   if(Object.keys(d).length!==1||url.search)return fail('invalid_consent_mode_change');
+   await env.CONTROL_DB.batch([
+    env.CONTROL_DB.prepare("INSERT INTO tenant_audit_events(id,tenant_id,actor,action,target_id,created_at) SELECT ?,tenant_id,?,'calling.consent_mode_reviewed',tenant_id,? FROM calling_company_settings WHERE tenant_id=? AND consent_mode='client_declared'").bind(crypto.randomUUID(),user.id,at,tid),
+    env.CONTROL_DB.prepare("UPDATE calling_company_settings SET consent_mode='reviewed',updated_by=?,updated_at=? WHERE tenant_id=? AND consent_mode='client_declared'").bind(user.id,at,tid)
+   ]);
+   return json({consentMode:'reviewed'});
   }
   if(action==='policy'&&req.method==='GET')return json({consentMode:await consentMode(env,tid),policy:await db.prepare('SELECT enabled,approval_reference AS approvalReference,expires_at AS expiresAt,daily_limit AS dailyLimit,max_seconds AS maxSeconds FROM calling_policies WHERE tenant_id=? AND flow_id=?').bind(tid,SCRIPTED_CALLING_POLICY).first(),configuration:await scriptedCampaignConfiguration(env)});
   if(action==='policy'){
