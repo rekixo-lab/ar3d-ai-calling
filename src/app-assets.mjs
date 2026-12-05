@@ -3208,7 +3208,18 @@ async function callingAdminPanel(main,client=null){
    seconds.value=String(p.policy?.maxSeconds||180);consentModeSel.value='reviewed';
    status.append(node('strong',{text:!p.configuration.ready?'Platform setup required':!p.policy?.enabled?'Next step: enable company calling':Date.parse(p.policy.expiresAt)<=Date.now()?'Next step: renew calling activation':'Company calling enabled'}));
    status.append(node('p',{class:'note',text:p.configuration.ready?'Fixed-question customer calling configured.':p.configuration.missing.join(', ')}));
-   if(p.consentMode==='client_declared')status.append(node('p',{class:'note',text:'Legacy client-declared consent is blocked. Save this policy in reviewed mode and approve only recipients with independent consent evidence.'}));
+   if(p.consentMode==='client_declared'){
+    const switchMode=btn('Switch to independently reviewed consent',async()=>{
+     if(company.value!==tenantId||switchMode.disabled)return;
+     switchMode.disabled=true;
+     try{
+      await api('/v1/human/calling/reviewed-consent','POST',{tenantId});
+      notice('Consent mode updated. Each recipient requires independent consent evidence.');
+      await refresh();
+     }catch(error){asError(error);switchMode.disabled=false}
+    },true);
+    status.append(node('p',{class:'note',text:'The retired consent mode blocks campaign starts. Switch this company to independent review to keep its current activation dates and call limits.'}),switchMode);
+   }
    for(const l of c.leads){const checkbox=node('input',{type:'checkbox',value:l.id});if(l.consentStatus==='denied'||l.dndStatus==='blocked')checkbox.disabled=true;choices.append(lab(l.name+' — '+l.id.slice(0,8),checkbox))}
    clearanceHistory.append(table(['Customer','Purpose','Approval expires'],c.clearances.map(x=>[x.name,x.purpose,x.expiresAt])));
    if(locked){
