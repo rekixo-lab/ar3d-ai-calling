@@ -690,9 +690,9 @@ test('Super Admin internal Custom AI test requires one-time owner consent and a 
   const reserved=f.c.db.prepare('SELECT plivo_micros,sarvam_micros FROM provider_cost_reservations WHERE job_id=?').get(prepared.jobId);
   assert.equal(reserved.plivo_micros,672600);
   assert.equal(reserved.sarvam_micros,9300000);
-  const dispatched=await dispatchBehaviorJob(f.env,{tenantId:tid,jobId:prepared.jobId,now:startNow+3000,
-   fetcher:async()=>Response.json({request_uuid:requestUuid},{status:202})});
-  assert.equal(dispatched.state,'submitted');
+  const dispatched=await runBehaviorCallTick(f.env,{jobScope:{tenantId:tid,jobId:prepared.jobId},lane:'dial',maxQueries:40,now:startNow+3000,
+   apiFetch:async()=>Response.json({request_uuid:requestUuid},{status:202})});
+  assert.equal(dispatched.state,'submitted',JSON.stringify(dispatched));
   const submitted=jobRow(f,prepared.jobId);
   const session=f.c.db.prepare('SELECT * FROM scripted_phone_pilots WHERE job_id=?').get(prepared.jobId);
   assert.equal(session.phase,'requested');

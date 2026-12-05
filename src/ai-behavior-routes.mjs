@@ -24,7 +24,7 @@ async function body(req){
  }finally{reader.releaseLock()}
  try{const d=JSON.parse(raw);if(!d||typeof d!=='object'||Array.isArray(d))throw Error();return d}catch{throw Error('invalid_behavior_payload')}
 }
-async function verify(row){
+export async function verifyBehaviorVersion(row){
  if(!row||!revision(row.revision)||await digest(row.tenant_id,row.agent_id,row.revision,row.config_json)!==row.config_sha256)
   throw Error('behavior_version_integrity');
  let config;
@@ -41,7 +41,7 @@ async function row(db,tid,id,rev=null){
 export async function readBehaviorVersion(db,tid,id,rev){
  if(!uuid(tid)||!uuid(id)||!revision(rev))throw Error('invalid_behavior_scope');
  const selected=await row(db,tid,id,rev);
- return selected?{...await verify(selected),createdBy:selected.created_by}:null;
+ return selected?{...await verifyBehaviorVersion(selected),createdBy:selected.created_by}:null;
 }
 export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
  const url=new URL(req.url),path=url.pathname;
@@ -134,13 +134,13 @@ export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
  }
   if(method==='GET'&&!id){
    const records=await db.prepare("SELECT v.* FROM ai_behavior_versions v WHERE v.tenant_id=? AND v.revision=(SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) ORDER BY v.created_at DESC,v.agent_id LIMIT 25").bind(tid).all();
-   const agents=await Promise.all(records.results.map(async r=>summary(await verify(r))));
+   const agents=await Promise.all(records.results.map(async r=>summary(await verifyBehaviorVersion(r))));
    return json({agents,callable:false,published:false});
   }
   if(method==='GET'){
    const selected=await row(db,tid,id,Object.hasOwn(d,'revision')?Number(d.revision):null);
    if(!selected)return error('behavior_version_not_found',404);
-   const version=await verify(selected),h=await db.prepare('SELECT revision,config_sha256 AS digest,created_at AS createdAt FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=? ORDER BY revision DESC LIMIT 100').bind(tid,id).all();
+   const version=await verifyBehaviorVersion(selected),h=await db.prepare('SELECT revision,config_sha256 AS digest,created_at AS createdAt FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=? ORDER BY revision DESC LIMIT 100').bind(tid,id).all();
    const draftEditable=admin||!!await db.prepare("SELECT 1 AS ok FROM ai_behavior_versions v WHERE v.tenant_id=? AND v.agent_id=? AND v.revision=? AND v.created_by=? AND NOT EXISTS(SELECT 1 FROM ai_behavior_reviews r WHERE r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.decision='approved')").bind(tid,id,h.results[0].revision,user.id).first();
    return json({version:{...version,draftEditable},latestRevision:h.results[0].revision,history:h.results});
   }
@@ -148,7 +148,7 @@ export async function handleAiBehaviorRequest(req,env,user,{now=Date.now()}={}){
    if(!exact(d,['tenantId','revision','answers'])||!revision(d.revision))return error('invalid_behavior_rehearsal');
    const selected=await row(db,tid,id,d.revision);
    if(!selected)return error('behavior_version_not_found',404);
-   const v=await verify(selected);
+   const v=await verifyBehaviorVersion(selected);
    return json({version:summary(v),...runBehaviorRehearsal(v.config,{answers:d.answers})});
   }
   if(!id&&!exact(d,['tenantId','config'])||id&&(!exact(d,['tenantId','baseRevision','config'])||!revision(d.baseRevision)))
