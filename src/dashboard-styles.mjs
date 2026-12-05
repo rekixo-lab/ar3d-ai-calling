@@ -107,6 +107,19 @@ h2 > .icon, h3 > .icon { color: #93b9ff; }
 }
 .field::placeholder { color: #a3a3a3; }
 .field:focus { border-color: #72a7ff; }
+.password-label { min-width: 0; }
+.password-control { position: relative; min-width: 0; }
+.password-control > .field { padding-inline-end: 50px; }
+.password-control > .field::-ms-reveal { display: none; }
+.password-visibility {
+  position: absolute; inset-inline-end: 1px; top: 1px; bottom: 1px;
+  width: 44px; padding: 0; border: 0; border-radius: 7px;
+  background: transparent; color: #b5b5b5;
+  display: flex; align-items: center; justify-content: center;
+}
+.password-visibility:hover { color: #f5f5f5; background: #ffffff0d; }
+.password-visibility:focus-visible { outline-offset: -3px; }
+.password-visibility .icon { width: 20px; height: 20px; }
 textarea.field { min-height: 84px; resize: vertical; }
 input[type=file] { padding: 6px 8px; }
 input[type=file]::file-selector-button { border: 0; border-radius: 5px; background: #303030; padding: 4px 9px; color: #dbe9ff; margin-right: 8px; }

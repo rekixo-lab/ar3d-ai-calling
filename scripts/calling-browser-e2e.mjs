@@ -732,12 +732,30 @@ try{
  };
  const fillInvitation=async password=>{
   await loginPage.getByLabel('Invited email',{exact:true}).fill(loginEmail);
-  await loginPage.getByLabel('Create password',{exact:true}).fill(password);
+  const field=loginPage.getByLabel('Create password',{exact:true});
+  await field.fill(password);
+  assert.equal(await field.getAttribute('type'),'password');
+  await loginPage.getByRole('button',{name:'Show password',exact:true}).click();
+  assert.equal(await field.getAttribute('type'),'text');
+  await loginPage.getByRole('button',{name:'Hide password',exact:true}).click();
+  assert.equal(await field.getAttribute('type'),'password');
+  assert.equal(await field.inputValue(),password);
   await loginPage.getByRole('button',{name:'Activate client account',exact:true}).click();
  };
  const signIn=async()=>{
   await loginPage.getByLabel('Email address',{exact:true}).fill(loginEmail);
-  await loginPage.getByLabel('Password',{exact:true}).fill(loginPassword);
+  const field=loginPage.getByLabel('Password',{exact:true});
+  await field.fill(loginPassword);
+  assert.equal(await field.getAttribute('type'),'password');
+  const show=loginPage.getByRole('button',{name:'Show password',exact:true});
+  const fieldBox=await field.boundingBox(),buttonBox=await show.boundingBox();
+  assert.ok(fieldBox&&buttonBox&&buttonBox.width>=44&&buttonBox.x>=fieldBox.x&&buttonBox.x+buttonBox.width<=fieldBox.x+fieldBox.width+1,'Mobile password toggle fits field');
+  await show.click();
+  assert.equal(await field.getAttribute('type'),'text');
+  assert.equal(await field.inputValue(),loginPassword);
+  await loginPage.getByRole('button',{name:'Hide password',exact:true}).click();
+  assert.equal(await field.getAttribute('type'),'password');
+  assert.equal(await field.inputValue(),loginPassword);
   await loginPage.getByRole('button',{name:'Sign in',exact:true}).click();
   await dashboard();
   assert.equal(loginPage.url(),origin+'/app');
