@@ -2,7 +2,7 @@
 // Never submits a phone call. No live customer data, provider request retry or client-minute debit.
 import {mutationOriginAllowed} from './human-auth.mjs';
 import {industryEditorDenied} from './industry-editor-access.mjs';
-import {readBehaviorVersion} from './ai-behavior-routes.mjs';
+import {readBehaviorVersion,verifyBehaviorVersion} from './ai-behavior-routes.mjs';
 import {sha256hex} from './core.mjs';
 import {behaviorVoicePlan,sarvamSpeechRequest} from './ai-behavior-voice-plan.mjs';
 import {audioSha,validMP3Header,SCHOOL_AUDIO_MAX} from './industry-school-voice-plan.mjs';
@@ -222,23 +222,30 @@ export async function readApprovedBehaviorPack(env,{tenantId:tid,agentId:id,revi
  if(!uuid(tid)||!uuid(id)||!Number.isInteger(rev)||rev<1||rev>100||
   (!requireLatest&&(!digest(configDigest)||!digest(manifestDigest))))throw Error('behavior_pack_scope_invalid');
  const db=env.CONTROL_DB;
- const tenant=await db.prepare("SELECT id,display_name FROM tenants WHERE id=? AND status='active'").bind(tid).first();
- if(!tenant)throw Error('behavior_pack_tenant_unavailable');
- const v=await readBehaviorVersion(db,tid,id,rev);
- if(!v||configDigest!==null&&configDigest!==v.digest)throw Error('behavior_pack_version_changed');
+ // Load the pinned version, current revision and its review in one snapshot.
+ // This check runs twice around the dispatch claim, under the queue's D1 budget.
+ const row=await db.prepare(`SELECT v.*,t.display_name,
+   (SELECT MAX(w.revision) FROM ai_behavior_versions w WHERE w.tenant_id=v.tenant_id AND w.agent_id=v.agent_id) AS latest,
+   r.decision,r.config_sha256 AS reviewed_digest,r.reviewed_by,${owner?'r.scope_hash':'NULL'} AS review_scope
+   FROM tenants t LEFT JOIN ai_behavior_versions v ON v.tenant_id=t.id AND v.agent_id=? AND v.revision=?
+   LEFT JOIN ${reviewTable({owner})} r ON r.tenant_id=v.tenant_id AND r.agent_id=v.agent_id AND r.revision=v.revision
+   WHERE t.id=? AND t.status='active'`).bind(id,rev,tid).first();
+ if(!row)throw Error('behavior_pack_tenant_unavailable');
+ if(!row.agent_id||configDigest!==null&&configDigest!==row.config_sha256)throw Error('behavior_pack_version_changed');
+ const v=await verifyBehaviorVersion(row);
  if(requireLatest){
-  if(v.config.voice.consentCompany!==undefined&&v.config.voice.consentCompany!==String(tenant.display_name||'').normalize('NFC').trim())throw Error('behavior_pack_consent_company_changed');
-  const latest=await db.prepare('SELECT MAX(revision) AS revision FROM ai_behavior_versions WHERE tenant_id=? AND agent_id=?').bind(tid,id).first();
-  if(latest?.revision!==rev)throw Error('behavior_pack_version_changed');
+  if(v.config.voice.consentCompany!==undefined&&v.config.voice.consentCompany!==String(row.display_name||'').normalize('NFC').trim())throw Error('behavior_pack_consent_company_changed');
+  if(row.latest!==rev)throw Error('behavior_pack_version_changed');
  }
- const plan=await behaviorVoicePlan(v.config),s={tid,id,rev,v,plan,owner},r=await review(db,s);
- if(r?.decision!=='approved'||r.config_sha256!==v.digest||(owner?(r.scope_hash!==owner||r.reviewed_by!==v.createdBy):r.reviewed_by===v.createdBy))throw Error('behavior_pack_review_required');
+ if(owner&&(row.review_scope!==owner||row.decision!=='approved'))throw Error('behavior_owner_review_unavailable');
+ if(row.decision!=='approved'||row.reviewed_digest!==v.digest||(owner?row.reviewed_by!==row.created_by:row.reviewed_by===row.created_by))throw Error('behavior_pack_review_required');
+ const plan=await behaviorVoicePlan(v.config),s={tid,id,rev,v,plan,owner};
  const records=await db.prepare('SELECT * FROM '+assetTable(s)+' WHERE tenant_id=? AND agent_id=? AND revision=?').bind(...args(s)).all();
  if(records.results.length!==plan.prompts.length)throw Error('behavior_pack_audio_incomplete');
  const assets=new Map(records.results.map(a=>[a.prompt_id,a]));
  const entries=plan.prompts.map(p=>{
   const a=assets.get(p.id);
-  if(!a||a.state!=='approved'||!a.reviewed_by||(owner?(a.reviewed_by!==v.createdBy||a.claimed_by!==v.createdBy):a.reviewed_by===a.claimed_by)||a.config_sha256!==v.digest||a.speech_sha256!==p.speechSha256||
+  if(!a||a.state!=='approved'||!a.reviewed_by||(owner?(a.reviewed_by!==row.created_by||a.claimed_by!==row.created_by):a.reviewed_by===a.claimed_by)||a.config_sha256!==v.digest||a.speech_sha256!==p.speechSha256||
    !digest(a.audio_sha256)||!Number.isSafeInteger(a.byte_count)||a.byte_count<4||a.byte_count>SCHOOL_AUDIO_MAX)throw Error('behavior_pack_audio_unapproved');
   return {promptId:p.id,speechSha256:p.speechSha256,audioSha256:a.audio_sha256,bytes:a.byte_count};
  });
@@ -254,11 +261,8 @@ export async function readInternalJobPack(env,pin,job){
     job.max_seconds===90&&job.consent_ref==='internal-ai-test-owner:'+claim){
   const owner=await ownerScope(env,pin.tenantId,job.reviewed_by);
   if(owner){
-   const r=await review(env.CONTROL_DB,{tid:pin.tenantId,id:pin.agentId,rev:pin.revision,owner});
-   if(r?.scope_hash===owner&&r.decision==='approved'){
-    try{return await readApprovedBehaviorPack(env,pin,owner)}
-    catch(e){if(!['behavior_pack_digest_changed','behavior_pack_audio_incomplete','behavior_pack_audio_unapproved'].includes(e.message))throw e}
-   }
+   try{return await readApprovedBehaviorPack(env,pin,owner)}
+   catch(e){if(!['behavior_owner_review_unavailable','behavior_pack_digest_changed','behavior_pack_audio_incomplete','behavior_pack_audio_unapproved'].includes(e.message))throw e}
   }
  }
  return readApprovedBehaviorPack(env,pin);
